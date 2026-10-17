@@ -11,7 +11,7 @@ from pathlib import Path
 import gguf
 import numpy as np
 import torch
-from aiter.ops.triton.gmm import gmm
+from aiter.ops.triton.gemm.grouped.gmm import gmm
 
 from tools.aiter_gmm_compat import gmm_config
 from tools.ggtensile.grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec

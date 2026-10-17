@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TypeVar, cast
+from typing import TypeVar
 
 from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, QuantFormat
 from tools.mmq_work_group_mapping import work_group_mapping_shift
@@ -613,10 +613,7 @@ class BackwardKernelSpec:
             keys=frozenset({"WorkGroup", "MIWaveTile", "DepthU", "WorkGroupMapping"}),
         )
         work_group = _integer_tuple(geometry, "WorkGroup", 3)
-        mi_wave_tile = cast(
-            tuple[int, int],
-            _integer_tuple(geometry, "MIWaveTile", 2),
-        )
+        mi_wave_tile = _integer_tuple(geometry, "MIWaveTile", 2)
         if min(*work_group, *mi_wave_tile) <= 0:
             raise SchemaError("backward workgroup and wave tile must be positive")
         thread_count = work_group[0] * work_group[1] * work_group[2]

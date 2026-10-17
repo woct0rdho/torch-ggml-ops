@@ -5,7 +5,7 @@ full-expert group sizes, which is how the production caller invokes AITER gmm.
 """
 
 import torch
-from aiter.ops.triton.gmm import gmm
+from aiter.ops.triton.gemm.grouped.gmm import gmm
 
 from bench.benchmark_common import Implementation
 from bench.benchmark_data import RouteSelection

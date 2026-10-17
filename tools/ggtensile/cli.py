@@ -447,7 +447,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _inspect(arguments.build_manifest, arguments.output)
     if arguments.command == "enumerate-forward":
         raw_groups = arguments.knob_group
-        knob_groups = cast(tuple[ForwardSearchKnobGroup, ...], tuple(raw_groups or ()))
+        knob_groups = tuple(raw_groups or ())
         return _enumerate_forward(
             arguments.quant_type,
             ProblemSize(arguments.m, arguments.n, arguments.k),

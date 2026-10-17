@@ -35,9 +35,7 @@ class GroupedQ2KDecodedWeightLdsLowering(GroupedDecodedWeightLdsLowering):
         registers = physical.registers
         scalar = physical.scalar_registers
         layout = physical.layout
-        activation_metadata = cast(
-            F16D2S6ActivationMetadata, layout.activation_metadata
-        )
+        activation_metadata = layout.activation_metadata
         asm = Assembly()
         name = context.kernel_name
         zero_accumulator = registers.zero_accumulator.first_register
@@ -494,9 +492,7 @@ class GroupedQ2KDecodedWeightLdsLowering(GroupedDecodedWeightLdsLowering):
         physical = self._physical_plan()
         registers = physical.registers
         layout = physical.layout
-        activation_metadata = cast(
-            F16D2S6ActivationMetadata, layout.activation_metadata
-        )
+        activation_metadata = layout.activation_metadata
         weight_q = registers.weight_payload.first_register
         c_base = registers.c_fragments.first_register
         activation_scale_sum = registers.activation_scale_sum.first_register

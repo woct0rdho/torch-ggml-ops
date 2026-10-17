@@ -1,4 +1,4 @@
-import torch  # noqa: F401,I001 Import torch before loading extension.
+import torch  # noqa: F401 Import torch before loading extension.
 
 from . import _C  # noqa: F401 Register native operators before torch.ops use. # ty: ignore[unresolved-import]
 from ._mmq_autograd import (
