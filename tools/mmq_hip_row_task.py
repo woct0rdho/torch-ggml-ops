@@ -10,9 +10,9 @@ capacity covers every valid expert partition of the aggregate row count.
 import ctypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 import torch
-from typing_extensions import Self
 
 from tools.mmq_abi import GROUPED_ROW_TASK_SETUP_ABI
 from tools.mmq_runtime import HIPRuntimeError, _find_installed_kernel, _HIPModule

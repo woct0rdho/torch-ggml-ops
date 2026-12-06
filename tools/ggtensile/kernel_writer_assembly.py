@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import rocisa  # ty: ignore[unresolved-import]
-from rocisa import code  # ty: ignore[unresolved-import]
-from rocisa.enum import SignatureValueKind as SVK  # ty: ignore[unresolved-import]
+import rocisa
+from rocisa import code  # ty: ignore[missing-module-member]
+from rocisa.enum import SignatureValueKind as SVK  # ty: ignore[import-not-found]
 
 from tools.mmq_abi import KernelAbi, KernelArgumentKind
 
@@ -339,7 +339,7 @@ def initialize_rocisa(
     *,
     temporary_prefix: str,
 ) -> None:
-    global_isa = rocisa.rocIsa.getInstance()
+    global_isa = rocisa.rocIsa.getInstance()  # ty: ignore[missing-attribute]
     original_directory = Path.cwd()
     with tempfile.TemporaryDirectory(prefix=temporary_prefix) as temporary:
         os.chdir(temporary)

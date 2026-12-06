@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from rocisa import code  # ty: ignore[unresolved-import]
+from rocisa import code  # ty: ignore[missing-module-member]
 
 from tools.mmq_abi import ORDINARY_FORWARD_ABI
 

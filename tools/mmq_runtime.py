@@ -12,9 +12,9 @@ import os
 import sysconfig
 from pathlib import Path
 from types import TracebackType
+from typing import Self
 
 import torch
-from typing_extensions import Self
 
 from tools.ggtensile.fixed_grouped_mmq_bwd_model import FixedBackwardProblem
 from tools.ggtensile.fixed_grouped_mmq_bwd_spec import (

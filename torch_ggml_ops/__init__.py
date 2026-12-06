@@ -1,6 +1,6 @@
 import torch  # noqa: F401 Import torch before loading extension.
 
-from . import _C  # noqa: F401 Register native operators before torch.ops use. # ty: ignore[unresolved-import]
+from . import _C  # noqa: F401 Register native operators before torch.ops use.
 from ._mmq_autograd import (
     FixedGroupedMMQFunction,
     GroupedMMQFunction,
