@@ -31,6 +31,12 @@ Then run the tests:
 pytest tests/
 ```
 
+The GGTensile codegen line coverage test combines coverage from all xdist workers:
+
+```bash
+pytest tests/ggtensile -n 8 --cov=tools/ggtensile --cov-fail-under=100
+```
+
 ## Expert distribution prior
 
 When optimizing grouped MMQ, you need to know the model and the dataset. By definition, a grouped MMQ kernel's running time depends on the input expert partition. We fit a prior distribution of expert partitions from the model and the dataset, and use the median time over the distribution as the optimization target, see `docs/expert_distribution_prior.md`.

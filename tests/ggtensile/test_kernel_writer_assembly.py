@@ -1,13 +1,9 @@
-"""Targeted branch and complete executable-line coverage for shared assembly support."""
+"""Shared assembly primitives and deterministic register-plan behavior."""
 
 from pathlib import Path
 
 import pytest
 
-from tests.ggtensile.support import (
-    SHARED_WRITER_SOURCE_PATH,
-    assert_writer_methods_have_complete_line_coverage,
-)
 from tools.ggtensile.digest import sha256_hex
 from tools.ggtensile.kernel_writer_assembly import (
     Assembly,
@@ -159,7 +155,3 @@ def test_deterministic_register_pool_rejects_invalid_state() -> None:
     pool._owners[assignment.first_register] = "other"
     with pytest.raises(AssertionError):
         pool.checkin("owned")
-
-
-def test_writer_methods_have_complete_line_coverage() -> None:
-    assert_writer_methods_have_complete_line_coverage(SHARED_WRITER_SOURCE_PATH)

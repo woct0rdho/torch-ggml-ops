@@ -282,6 +282,7 @@ Changes to selected keys, bundle generation, launch packing, or public wrappers 
 - native validation tests for dtype, device, contiguity, shape, element count, and effective-pointer alignment.
 - packed-reference and independent numerical checks for affected forward/backward families.
 - autograd and `torch.compile(fullgraph=True)` checks for ordinary, grouped paired, and fixed paths.
+- the GGTensile codegen line coverage test (`pytest tests/ggtensile -n 8 --cov=tools/ggtensile --cov-fail-under=100`).
 - the complete project test suite, pre-commit, and `git diff --check`.
 
 A new selected kernel must first pass the generation and tuning process in `ggtensile_plan.md`. Integration then adds exactly one typed winner, rebuilds the generated table and artifacts, and extends the exact compatibility matrix in this document.

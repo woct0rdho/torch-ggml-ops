@@ -133,27 +133,24 @@ def test_public_inventory_has_the_complete_numerical_matrix() -> None:
     assert sum(counts.values()) == len(CASES)
 
 
-@pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(case, id=case_id, marks=pytest.mark.xdist_group(case.identity))
-        for case, case_id in zip(CASES, CASE_IDS, strict=True)
-    ],
-)
-def test_deployment_route_matches_external_oracle(
-    case: DeploymentCase, route: str
-) -> None:
-    if route == "ggtensile":
-        artifact = public_artifact_path(case)
-        if not artifact.is_file():
-            pytest.skip(f"selected GGTensile artifact is unavailable: {artifact}")
-    if route == "hip" and control_root() is None:
-        pytest.skip("HIP control artifacts are unavailable")
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
+def test_deployment_case_matches_external_oracle(case: DeploymentCase) -> None:
+    """Run every available route for one case and report all route failures."""
 
     prepared, expected = _case_state(case)
-    if route == "repeat":
-        _assert_repeatability(case, prepared, expected)
-        return
-    actual = _run(case, route, prepared)
-    _assert_reference(actual, expected, f"{route}/{case.identity}")
+    failures: list[str] = []
+    for route in ROUTES:
+        if route == "ggtensile" and not public_artifact_path(case).is_file():
+            continue
+        if route == "hip" and control_root() is None:
+            continue
+        try:
+            if route == "repeat":
+                _assert_repeatability(case, prepared, expected)
+            else:
+                actual = _run(case, route, prepared)
+                _assert_reference(actual, expected, f"{route}/{case.identity}")
+        except AssertionError as error:
+            failures.append(f"{route}: {error}")
+    if failures:
+        pytest.fail("deployment route failures:\n" + "\n".join(failures))

@@ -129,7 +129,11 @@ def _find_sibling_tool(tool_dir: Path, name: str) -> Path:
         return candidate
     found = shutil.which(name)
     if found:
-        return Path(found).resolve()
+        # Do not resolve symlinks: LLVM tools such as llvm-readelf are
+        # symlinks to the llvm-readobj multicall binary, which selects its
+        # output format from argv[0]. Resolving would invoke it as
+        # llvm-readobj and change the output format.
+        return Path(found)
     raise ToolchainError(f"cannot find {name} next to {tool_dir} or on PATH")
 
 

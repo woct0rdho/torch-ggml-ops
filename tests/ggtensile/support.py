@@ -1,11 +1,6 @@
-import ast
-import dis
 from dataclasses import dataclass
 from pathlib import Path
-from types import CodeType, FrameType
-from typing import Any, Literal, Protocol
-
-import pytest
+from typing import Literal, Protocol
 
 from tools.ggtensile.campaign import DeploymentCatalog, load_catalog
 from tools.ggtensile.identity import KernelFamily
@@ -46,107 +41,6 @@ WRITER_SOURCE_PATHS = (
     BWD_WRITER_SOURCE_PATH,
     *BWD_IMPLEMENTATION_SOURCE_PATHS,
 )
-WRITER_EXECUTED_LINES = {path: set() for path in WRITER_SOURCE_PATHS}
-_WRITER_LINES_BY_FILENAME = {
-    str(path): WRITER_EXECUTED_LINES[path] for path in WRITER_SOURCE_PATHS
-}
-
-
-def record_writer_line(
-    frame: FrameType,
-    event: str,
-    argument: object,
-) -> Any:
-    del argument
-    lines = _WRITER_LINES_BY_FILENAME.get(frame.f_code.co_filename)
-    if lines is None:
-        return None
-    if event == "line":
-        lines.add(frame.f_lineno)
-    return record_writer_line
-
-
-def _code_lines(code: CodeType) -> set[int]:
-    lines = {line for _, line in dis.findlinestarts(code) if line is not None}
-    for constant in code.co_consts:
-        if isinstance(constant, CodeType):
-            lines.update(_code_lines(constant))
-    return lines
-
-
-def _writer_body_lines(path: Path) -> set[int]:
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source, filename=str(path))
-    executable = _code_lines(compile(source, str(path), "exec"))
-    body_lines: set[int] = set()
-    protocol_classes = {
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.ClassDef)
-        and any(
-            isinstance(base, ast.Name) and base.id == "Protocol" for base in node.bases
-        )
-    }
-    tracked_classes = {
-        SHARED_WRITER_SOURCE_PATH: {"Assembly"},
-        FWD_WRITER_SOURCE_PATH: {"ForwardKernelWriterAssembly"},
-        FWD_PHYSICAL_SOURCE_PATH: {
-            node.name
-            for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name not in protocol_classes
-        },
-        BWD_WRITER_SOURCE_PATH: {"_Assembly", "BackwardKernelWriterAssembly"},
-    }.get(path, set())
-    if path in FWD_LOWERING_SOURCE_PATHS:
-        tracked_classes = {
-            node.name
-            for node in tree.body
-            if isinstance(node, ast.ClassDef)
-            and node.name != "ForwardBodyLowering"
-            and node.name not in protocol_classes
-        }
-    if path in BWD_IMPLEMENTATION_SOURCE_PATHS:
-        tracked_classes = {
-            node.name
-            for node in tree.body
-            if isinstance(node, ast.ClassDef) and node.name not in protocol_classes
-        }
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if path not in (
-                SHARED_WRITER_SOURCE_PATH,
-                FWD_WRITER_SOURCE_PATH,
-                FWD_PHYSICAL_SOURCE_PATH,
-                *FWD_LOWERING_SOURCE_PATHS,
-                *BWD_IMPLEMENTATION_SOURCE_PATHS,
-            ):
-                continue
-            first_body_line = node.body[0].lineno
-            assert node.end_lineno is not None
-            body_lines.update(range(first_body_line, node.end_lineno + 1))
-            continue
-        if not isinstance(node, ast.ClassDef) or node.name not in tracked_classes:
-            continue
-        for member in node.body:
-            if not isinstance(member, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            first_body_line = member.body[0].lineno
-            assert member.end_lineno is not None
-            body_lines.update(range(first_body_line, member.end_lineno + 1))
-    return executable & body_lines
-
-
-def assert_writer_methods_have_complete_line_coverage(path: Path) -> None:
-    missing = sorted(_writer_body_lines(path) - WRITER_EXECUTED_LINES[path])
-    if not missing:
-        return
-    source_lines = path.read_text(encoding="utf-8").splitlines()
-    details = "\n".join(
-        f"  {line}: {source_lines[line - 1].strip()}" for line in missing
-    )
-    pytest.fail(
-        f"writer method lines not covered in {path.relative_to(_REPO_ROOT)}:\n{details}"
-    )
 
 
 @dataclass(frozen=True)

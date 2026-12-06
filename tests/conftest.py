@@ -4,6 +4,8 @@ import pytest
 # signed 32-bit format. Device-memory accounting plugins record byte counts that
 # are larger than that, and such a value aborts the reporting worker instead of
 # failing a test, which takes the whole parallel session down.
+# We will no longer need this once https://github.com/pytest-dev/execnet/issues/205
+# is released.
 INT32_LIMIT = 2**31
 
 
@@ -24,23 +26,3 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         else (name, value)
         for name, value in properties
     ]
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_cmdline_main(config: pytest.Config) -> None:
-    if hasattr(config, "workerinput"):
-        config.option.loadgroup = True
-        return
-    if config.getoption("numprocesses", default=None):
-        config.option.dist = "loadgroup"
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line(
-        "markers",
-        "xdist_group(name): group tests on one xdist worker for shared state",
-    )
-    if hasattr(config, "workerinput"):
-        config.option.loadgroup = True
-    elif config.getoption("numprocesses", default=None):
-        config.option.dist = "loadgroup"
