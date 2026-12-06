@@ -13,13 +13,14 @@ from tools.aiter_gmm_heuristics import gmm_config
 from tools.mmq_correctness import PreparedCase
 
 
-def _gmm_config(prepared: PreparedCase, prior: str) -> dict[str, int]:
+def _gmm_config(prepared: PreparedCase) -> dict[str, int]:
     case = prepared.case
     forward = "Forward" in case.operation
+    prior = prepared.expert_prior
+    assert prior is not None
     # AITER keys its tuned GMM table by the computed GEMM's letters, `(m, k, n)`
     # with `k` the contracted width and `n` the width the kernel writes, so a
-    # backward case feeds the two problem letters swapped (see
-    # `bench.benchmark._inferred_expert_prior`).
+    # backward case feeds the two problem letters swapped.
     return gmm_config(
         case.rows,
         case.in_features if forward else case.out_features,
@@ -32,7 +33,6 @@ def _gmm_config(prepared: PreparedCase, prior: str) -> dict[str, int]:
 def prepare_baseline(
     prepared: PreparedCase,
     selection: RouteSelection,
-    prior: str | None,
     baseline_label: str,
 ) -> Implementation:
     case = prepared.case
@@ -41,8 +41,6 @@ def prepare_baseline(
         raise ValueError("the baseline requires materialized BF16 weights")
     if input_tensor is None and case.operation.endswith("Forward"):
         raise ValueError("baseline forward input is missing")
-    if case.operation.startswith("Grouped") and prior is None:
-        raise ValueError("grouped baseline requires an expert prior")
 
     if case.operation == "OrdinaryForward":
         assert input_tensor is not None
@@ -66,8 +64,7 @@ def prepare_baseline(
 
     elif case.operation in {"GroupedForward", "GroupedBackward"}:
         forward = case.operation == "GroupedForward"
-        assert prior is not None
-        config = _gmm_config(prepared, prior)
+        config = _gmm_config(prepared)
         lhs = input_tensor if forward else prepared.grad_outputs[0]
         assert lhs is not None
         weight = prepared.logical_weights[0]
@@ -92,9 +89,9 @@ def prepare_baseline(
             )
 
     elif case.operation == "GroupedForwardPair":
-        assert prior is not None and input_tensor is not None
+        assert input_tensor is not None
         lhs: torch.Tensor = input_tensor
-        config = _gmm_config(prepared, prior)
+        config = _gmm_config(prepared)
         rhs_values = tuple(
             weight.transpose(1, 2) for weight in prepared.logical_weights
         )
@@ -119,8 +116,7 @@ def prepare_baseline(
             )
 
     elif case.operation == "GroupedBackwardPair":
-        assert prior is not None
-        config = _gmm_config(prepared, prior)
+        config = _gmm_config(prepared)
         rhs_values = tuple(prepared.logical_weights)
         outputs = tuple(
             torch.empty(

@@ -13,14 +13,14 @@ This note records what layout the GatedDeltaNet weights are in once the forked `
 | --- | ---: | ---: | --- |
 | `in_proj_qkv` | `(8192,2048)` | `(10240,2560)` | tiled -> grouped on the value rows only (rows), applied to the packed blocks |
 | `in_proj_z` | `(4096,2048)` | `(6144,2560)` | tiled -> grouped on all rows, applied to the packed blocks |
-| `out_proj` | `(2048,4096)` | `(2560,6144)` | tiled -> grouped on the *columns*. Deferred |
+| `out_proj` | `(2048,4096)` | `(2560,6144)` | tiled -> grouped on the columns. Deferred |
 
 ## Why a reorder exists
 
-llama.cpp's converter writes the value heads *tiled* per key head (`v0k0 v0k1 v1k0 v1k1 ...`), while the model wants them *grouped* by key head. `transformers/integrations/gguf/gguf_conversion_mapping.py` undoes that in `_qwen35`'s `value_reorder`:
+llama.cpp's converter writes the value heads tiled per key head (`v0k0 v0k1 v1k0 v1k1 ...`), while the model wants them grouped by key head. `transformers/integrations/gguf/gguf_conversion_mapping.py` undoes that in `_qwen35`'s `value_reorder`:
 - `in_proj_qkv` gets `TiledToGroupedRows(..., offset=2*key_dim)`, so only the trailing value block is reordered and the q/k rows are kept.
 - `in_proj_z` gets `TiledToGroupedRows(...)` over all of its rows.
-- `out_proj` gets `TiledToGroupedInputs(...)`, a *column* reorder, and is the only one of the three that would cross quantization blocks.
+- `out_proj` gets `TiledToGroupedInputs(...)`, a column reorder, and is the only one of the three that would cross quantization blocks.
 
 `qwen4exp`'s mapping is `_qwen35_moe(config) + [...]`, and `_qwen35_moe` is `_qwen35 + MoE parts`, so both checkpoints are handled by exactly the same GatedDeltaNet code with the same operations.
 

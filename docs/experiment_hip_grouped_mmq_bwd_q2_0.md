@@ -46,7 +46,7 @@ A register-only bf16 WMMA probe on this part (`~/tmp/torch-ggml-ops/grouped_bwd_
 
 ### Swizzle chunk
 
-The staged tile's swizzle decides which LDS bank each decoded value lands in. A thread writes sixteen *consecutive* weight columns for one of the eight packed rows it owns, so a chunk of sixteen pairs the four writes of a row with itself and the reads collide. Halving the chunk splits the row into four and spreads both. Paired, order-balanced, two passes on the same banks:
+The staged tile's swizzle decides which LDS bank each decoded value lands in. A thread writes sixteen consecutive weight columns for one of the eight packed rows it owns, so a chunk of sixteen pairs the four writes of a row with itself and the reads collide. Halving the chunk splits the row into four and spreads both. Paired, order-balanced, two passes on the same banks:
 
 | Variant | B1 | B4 | B16 |
 | --- | ---: | ---: | ---: |
@@ -69,7 +69,7 @@ Paired in one process, both orders, rotating route banks, both arms pinned by sy
 
 The same screen closed the neighbouring latency hypotheses on this family. Rotating the stage geometry - K64/N2 keeps the shared footprint and the decode calls per thread and halves the barrier count, K64/N4 doubles the footprint, K32/N2 halves the columns - lost on both bodies: `-1.8/-2.5/-2.5 %`, `-12.1/-15.2/-18.8 %` and `-22.6/-20.6/-18.5 %` at B1/B4/B16 for the single, and `-4.6/-4.9/-5.2 %`, `-9.5/-12.4/-15.9 %` and `-15.8/-18.5/-22.6 %` for the pair.
 
-The barrier *count* is therefore not the lever: the wait per barrier scales with the work between barriers, and the variants that buy fewer barriers with registers or shared memory lose more than they save. Hoisting the second projection as well needs a second fragment set and measured neutral (`-0.1/+0.3/-0.3 %`), so only the first projection is hoisted. The `k64n2` column-tile mapping left in the launcher by an earlier session had no recorded measurement. This screen replaces it with one.
+The barrier count is therefore not the lever: the wait per barrier scales with the work between barriers, and the variants that buy fewer barriers with registers or shared memory lose more than they save. Hoisting the second projection as well needs a second fragment set and measured neutral (`-0.1/+0.3/-0.3 %`), so only the first projection is hoisted. The `k64n2` column-tile mapping left in the launcher by an earlier session had no recorded measurement. This screen replaces it with one.
 
 ### Wide task tile
 

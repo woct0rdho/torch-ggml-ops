@@ -4,7 +4,7 @@
 
 This record covers the gfx1151 HIP input-gradient backward kernels for IQ4_XS weights on the Qwen4-Exp checkpoint `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing). The type carries the QSA query projection of 4 of the 12 attention layers, a few key, value and shared-expert tensors, and every GatedDeltaNet projection, 77.5 MiB of packed weights. The 48 layers mix recipes, and a projection family whose type has no body falls back to a dequantizing multiply. GatedDeltaNet `out_proj` is the widest user of this type after the query projection: its `(2560,6144)` key is carried by 17 of the 36 recurrent layers, and with the file's value-head order kept end to end it needs no input permutation (`gdn_tiled_value_heads.py` in the training project).
 
-The type is the only one of the dense backward family with a 256-wide block *and* sub-block scales. `QK_K = 256` weights share a 136-byte block: an fp16 base scale, a 16-bit high plane and a 4-byte low plane carrying eight 6-bit signed sub-block scales, then a 128-byte payload. Each 32-value sub-block has its own scale, and within it the sixteen payload bytes carry both nibble planes: byte `j` holds value `j` in its low nibble and value `j + 16` in its high nibble. Every nibble indexes the same 16-entry level table IQ4_NL uses, and a value is `d * (scale6 - 32) * level`.
+The type is the only one of the dense backward family with a 256-wide block and sub-block scales. `QK_K = 256` weights share a 136-byte block: an fp16 base scale, a 16-bit high plane and a 4-byte low plane carrying eight 6-bit signed sub-block scales, then a 128-byte payload. Each 32-value sub-block has its own scale, and within it the sixteen payload bytes carry both nibble planes: byte `j` holds value `j` in its low nibble and value `j + 16` in its high nibble. Every nibble indexes the same 16-entry level table IQ4_NL uses, and a value is `d * (scale6 - 32) * level`.
 
 ## Final kernel result
 
@@ -31,11 +31,11 @@ The type is the only one of the dense backward family with a 256-wide block *and
 
 ## Kernel implementation
 
-The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), as on every other dense backward record: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type to carry the K-quant tile class *and* the IQ4 codebook: the 256-wide block gives the K-quant geometry, while the payload and its lookup are IQ4_NL's.
+The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), as on every other dense backward record: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type to carry the K-quant tile class and the IQ4 codebook: the 256-wide block gives the K-quant geometry, while the payload and its lookup are IQ4_NL's.
 
 The decode reads the sub-block scale from the two metadata planes, takes the payload byte of its plane, and resolves the nibble through the same permute lookup the forward records deploy. The deployed tile uses the prefetched payload form, where one `uint4` is the whole 16-byte payload of a sub-block, so each 32-bit word feeds one permute pair and the plane selects the half of the pair: sixteen values cost four lookups.
 
-Two details of the layout are worth recording because the first implementation got them wrong: within a sub-block the sixteen payload bytes are *not* split into a low-byte and a high-byte range. The ggml reference reads byte `j` for value `j` and byte `j+16` for value `j+16`, so the two planes share the same sixteen bytes and differ only in which nibble is read. Reading the plane as a byte range rather than a nibble selector is the mistake to avoid here.
+Two details of the layout are worth recording because the first implementation got them wrong: within a sub-block the sixteen payload bytes are not split into a low-byte and a high-byte range. The ggml reference reads byte `j` for value `j` and byte `j+16` for value `j+16`, so the two planes share the same sixteen bytes and differ only in which nibble is read. Reading the plane as a byte range rather than a nibble selector is the mistake to avoid here.
 
 ## Resources
 

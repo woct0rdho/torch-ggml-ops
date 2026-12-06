@@ -38,7 +38,7 @@ The tail body is worth `1.11-1.19x` against the generic control, the sum of the 
 
 `rocprofv3` PC sampling of the plain body at `(8192,2560,640)` reports `15.7%` WMMA with `10.6%` in shifts and logic, against `17.2%` WMMA and `6.5%` shifts for the Q4_0 body at the same geometry: the fifth-bit merge is the largest decode share of any type in the bundle, which is why this type is the one where the level-table mechanism pays most.
 
-The first table attempt was wrong and slower, and the measurement is worth recording: it expanded *both* planes through 256-entry nibble tables, but the nibble plane is already one nibble per byte, so the table replicated each payload byte's nibble over all four output bytes and lost `2.3-3.4%` on top of returning wrong values. The corrected single-table body, one 16-entry fifth-bit spread per group, is bit-exact against the plain body and worth `3.0-4.2%` on all three points, so the deployed keys select it. The table costs `64 B` of LDS behind the weight tile and does not change the number of resident workgroups.
+The first table attempt was wrong and slower, and the measurement is worth recording: it expanded both planes through 256-entry nibble tables, but the nibble plane is already one nibble per byte, so the table replicated each payload byte's nibble over all four output bytes and lost `2.3-3.4%` on top of returning wrong values. The corrected single-table body, one 16-entry fifth-bit spread per group, is bit-exact against the plain body and worth `3.0-4.2%` on all three points, so the deployed keys select it. The table costs `64 B` of LDS behind the weight tile and does not change the number of resident workgroups.
 
 ### Closed mechanisms
 

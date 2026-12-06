@@ -6,6 +6,7 @@ from collections.abc import Iterator
 import pytest
 import torch
 
+from bench.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 from tools.mmq_correctness import (
     PreparedCase,
     assert_changed,
@@ -52,7 +53,11 @@ def _case_state(case: DeploymentCase) -> tuple[PreparedCase, _REFERENCE]:
     if state is None:
         _CASE_STATE.clear()
         torch.cuda.empty_cache()
-        prepared = prepare_case(case, device=torch.device("cuda"))
+        prepared = prepare_case(
+            case,
+            device=torch.device("cuda"),
+            expert_prior=LEARNED_PRIOR_FOR_FAMILY[case.tensor_source.model_family],
+        )
         state = (prepared, external_reference(prepared))
         _CASE_STATE[case.identity] = state
     return state

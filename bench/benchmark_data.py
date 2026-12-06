@@ -140,8 +140,7 @@ def prepare_input(
     route_bank = None
     route_metadata = None
     if case.operation.startswith("Grouped"):
-        if expert_prior is None:
-            raise ValueError("grouped benchmark cases require an expert prior")
+        assert expert_prior is not None
         distributions = fitted_prior_distributions_for_rows(
             expert_prior, case.rows, route_vectors, seed=case_seed
         )
@@ -197,6 +196,7 @@ def prepare_input(
         input_tensor,
         grad_outputs,
         route,
+        expert_prior,
     )
     return BenchmarkInput(
         prepared, tuple(tensor_shapes), route_metadata, case_seed, route_bank

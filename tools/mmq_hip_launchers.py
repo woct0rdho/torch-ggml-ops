@@ -1,7 +1,7 @@
 """Construct deployed HIP controls from catalog choices.
 
-`tools.mmq_hip_deployment` owns *which* body serves a problem. This module owns
-*how* one named body is constructed, so the benchmark, the deployment runner,
+`tools.mmq_hip_deployment` owns which body serves a problem. This module owns
+how one named body is constructed, so the benchmark, the deployment runner,
 and the tests share one construction path for every problem type.
 """
 

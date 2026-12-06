@@ -71,7 +71,7 @@ The capture schema used one record per `(model, checkpoint, physical batch, rout
 
 ## One fitted learned-router law
 
-For the Qwen learned top-8, DeepSeek learned top-6 and Qwen3.8 learned top-10 families, the pooled law samples active support and ranked skew from physical size:
+For the Qwen learned top-8, Qwen4-35B-A3B learned top-8, DeepSeek learned top-6 and Qwen3.8 learned top-10 families, the pooled law samples active support and ranked skew from physical size:
 
 ```text
 x = log(T / 2048)
@@ -83,7 +83,9 @@ q_r = 0, r > A
 sum(q_r) = top_k
 ```
 
-`E` is the model's physical expert count and is the only place the family's expert count enters: `E = 256` for the Qwen top-8 and DeepSeek top-6 families, `E = 512` for the Qwen3.8 top-10 family. For the two migrated families the generalized line is identically the `257*sigmoid(y_A) - 0.5` form they were fitted and validated with.
+`E` is the model's physical expert count and is the only place the family's expert count enters: `E = 256` for the Qwen top-8, Qwen4-35B-A3B top-8 and DeepSeek top-6 families, `E = 512` for the Qwen3.8 top-10 family. For the two migrated families the generalized line is identically the `257*sigmoid(y_A) - 0.5` form they were fitted and validated with.
+
+One law per family, one formula, and `T` is the only size input. No law has a per-batch, per-layer or per-checkpoint variant: `x = log(T / 2048)` is the only place the physical size enters, and B1/S2048, B4/S2048 and B16/S2048 are three evaluation points of that one function (`T` = 2,048 / 8,192 / 32,768), never three fits. Everything below that reports B1/B4/B16 separately is a validation table, not a parameter set.
 
 Each residual is a clipped location-scale Student-t variate. The fitted residual laws were:
 
@@ -95,6 +97,8 @@ Each residual is a clipped location-scale Student-t variate. The fitted residual
 | DeepSeek learned | `epsilon_alpha` | `5.1551932778` | `-0.0071110386` | `0.0923527684` | `[-0.3180690433,0.3604795507]` |
 | Qwen3.8 learned | `epsilon_A` | `7.4647474580` | `0.0130546014` | `0.4915605168` | `[-1.4935692978,1.9212931553]` |
 | Qwen3.8 learned | `epsilon_alpha` | `8469463127.5627` | `0.0002737558` | `0.0870558989` (calibrated) | `[-0.2081819082,0.2166008918]` (calibrated) |
+| Qwen4-35B-A3B learned | `epsilon_A` | `1069202902347.8667` | `-0.0027498560` | `0.5927727071` | `[-1.0075925049,1.6798367861]` |
+| Qwen4-35B-A3B learned | `epsilon_alpha` | `10.8962183391` | `0.0039092932` | `0.1077338437` | `[-0.3351380452,0.2866458983]` |
 
 After solving for `q`, apply the fitted head multiplier:
 
@@ -110,8 +114,9 @@ Constrained largest-remainder rounding of `T*q_r_adjusted` produces `M_g`. One d
 | Qwen learned | `11.5465232873` | `1.1255020052` | `1.3568429238` | `1.1367804236` | `0.7376182182` | `-0.0215993943` | `-0.1730074363` |
 | DeepSeek learned | `6.3223820835` | `1.0643729189` | `2.2468973539` | `0.8906164814` | `0.4081577973` | `-0.0211298377` | `-0.0754167931` |
 | Qwen3.8 learned | `20.7163112483` | `1.1946652586` | `0.7076361999` | `0.9702739281` | `0.7505135414` | `-0.0229817472` | `-0.2302367069` |
+| Qwen4-35B-A3B learned | `15.4902420915` | `1.0606941847` | `0.5731764226` | `0.5661429970` | `1.0193360081` | `-0.0227997873` | `-0.2143646031` |
 
-The active-residual term is part of the single law because support and skew are coupled. The pooled captured correlations were `-0.778` for Qwen, `-0.616` for DeepSeek learned, and `-0.772` for Qwen3.8 learned routes. Removing the term reduced log-alpha regression `R^2` from `0.702` to `0.011` for Qwen, from `0.257` to `0.031` for DeepSeek, and from `0.451` to `0.017` for Qwen3.8. A compact ablation is not a second benchmark law. It is an invalid substitute unless the fit is explicitly changed and requalified.
+The active-residual term is part of the single law because support and skew are coupled. The pooled captured correlations were `-0.778` for Qwen, `-0.616` for DeepSeek learned, `-0.772` for Qwen3.8 learned and `-0.747` for Qwen4-35B-A3B routes. Removing the term reduced log-alpha regression `R^2` from `0.702` to `0.011` for Qwen, from `0.257` to `0.031` for DeepSeek, from `0.451` to `0.017` for Qwen3.8, and from `0.542` to `0.021` for Qwen4-35B-A3B. A compact ablation is not a second benchmark law. It is an invalid substitute unless the fit is explicitly changed and requalified.
 
 ### Qwen3.8 dispersion calibration
 
@@ -175,7 +180,7 @@ From the same captures, 16 profiles per layer:
 | middle 16-31 | `364` | `0.646` | `51.1` | `+0.164` | `-0.014` |
 | late 32-47 | `306` | `0.756` | `32.4` | `-0.368` | `+0.098` |
 
-Routing becomes steadily more concentrated with depth, and early-versus-late KS is `0.53` for the skew residual and `0.63` for the support residual, so the layers are not exchangeable. The law nevertheless pools all layers, exactly as the two migrated families do, because the benchmark family is the *layer population* at a physical size: the exact keys carry no layer or depth input, every MoE layer repeats the same expert shapes, and the marginal over layers is therefore the target.
+Routing becomes steadily more concentrated with depth, and early-versus-late KS is `0.53` for the skew residual and `0.63` for the support residual, so the layers are not exchangeable. The law nevertheless pools all layers, exactly as the two migrated families do, because the benchmark family is the layer population at a physical size: the exact keys carry no layer or depth input, every MoE layer repeats the same expert shapes, and the marginal over layers is therefore the target.
 
 The residual laws are what make that pooled law stochastic, and the depth extremes stay inside the bank rather than outside it: late layers sit at the bank's `10th` percentile of concentration and `79th` of head share, early layers at `71st` and `49th`. The law must not be read per-layer, and depth must not become a dispatch input: for late layers the pooled prediction under-states concentration by about `50%`.
 
@@ -198,11 +203,106 @@ The tile issue count is again far less corpus-sensitive than the shape metrics: 
 
 ### Implementation and consumption status
 
-The law is implemented in `bench/workload_prior.py` (and in `~/test_no_unsloth/expert_distribution_prior.py`, which the AITER tooling imports) with a per-law expert count: `LearnedLaw.experts` is 512 for this law, the support transform is `A = round((E + 1)*sigmoid(y_A) - 0.5)` clipped to `[10, E]`, and `rows_per_expert` / `group_sizes` are 512 entries long. The two modules agree bitwise on the sampled rows and on `expert_prior_metadata()` for every law and seed. `tools/aiter_gmm_compat.py` resolves this family from the `Q2_0`, `IQ4_NL`, and `IQ4_XS` quantization types, and from the geometry alone when no type is given.
+The law is implemented in `bench/workload_prior.py` (and in `~/test_no_unsloth/expert_distribution_prior.py`, which the AITER tooling imports) with a per-law expert count: `LearnedLaw.experts` is 512 for this law, the support transform is `A = round((E + 1)*sigmoid(y_A) - 0.5)` clipped to `[10, E]`, and `rows_per_expert` / `group_sizes` are 512 entries long. The two modules agree bitwise on the sampled rows and on `expert_prior_metadata()` for every law and seed. The prior is declared by the caller (`--expert-prior` for the benchmark, a required argument at adapter registration on the training side). Nothing infers it from a quantization type, as the Qwen4-35B-A3B section explains.
 
 A Qwen3.5-family quantization type never resolves a Qwen3.8 geometry. `tools/aiter_gmm_heuristics.py` carries the 54 measured `qwen3.8-learned` GMM/PTGMM keys over physical B1/B4/B16. The tuning campaign, its probe-screen protocol, and the confirmed gains are documented in `~/test_no_unsloth/docs/aiter_gmm_ptgmm_coefficient_prior_tuning.md`.
 
 The law's alpha residual carries `nu = 8.47e9`. That is the t-fit diverging to "`nu = infinity`" on a near-Gaussian residual (the fit's KS statistic for the t and for a plain normal agree to `5e-6`, and the clipped tail mass differs from the normal by `1.5e-9`). The value is kept exactly as fitted because the tuned route banks are keyed to this sampler, and sampling it is numerically benign: a standard normal numerator over a chi-square denominator that concentrates on `nu` with relative spread `1/sqrt(nu) ~ 3e-6`, followed by the clip to `+/-0.21`, leaves the rank exponent within `[1.04, 2.52]` over the fitted size range.
+
+## Qwen4-35B-A3B (Qwen4-Exp, 256 experts, top-8) learned-router fit
+
+The fourth learned family is `Qwen4-35B-A3B-UD-IQ2_XXS`, a released `qwen4exp` checkpoint with 40 decoder layers (30 GatedDeltaNet, 10 QSA), 256 experts, top-8, expert and shared-expert intermediate 512, and no hash router. It is not a resumption of Qwen3.8-Flash-Next and not a finetune of Qwen3.5/3.6-35B-A3B: it is a different model whose geometry happens to equal Qwen3.6's:
+- Capture: `~/tmp/test_no_unsloth/capture_qwen4_35b_routes.py`, which is `capture_qwen4_routes.py` with the checkpoint, `E = 256` and top-8 changed and nothing else: `load_from_disk(...).shuffle(seed=19260817)` then samples 0..15, the collator's padding mask, a `.mlp.gate` hook reading `router_indices`, and `model.model(...)` so the LM head is not part of the pass. That yields 640 B1/S2048 layer-profiles plus 160 B4 and 40 B16 aggregates.
+- Fit: `~/tmp/test_no_unsloth/fit_qwen4_35b_route_prior.py`, a faithful port of the recovered `v2` module with `E = 256` and top-8. Its outputs are under `~/tmp/test_no_unsloth/qwen4_35b/prior/`.
+- Corpus: the Chinese-dialogue training corpus, the declared fit corpus of the other three learned laws. One model state (the released checkpoint), like Qwen3.8.
+
+Before the captures were used the model was cross-checked against llama.cpp on the same three rows' text: `llama-perplexity -c 2048 --chunks 3` gives PPL `19.66`, and the transformers path gives per-row loss `3.130 / 2.970 / 3.367` (PPL `22.87 / 19.49 / 28.99`), which brackets it. The load path, the fused-tensor splits and the PLE gather therefore agree with an independent implementation, so the concentration below is a property of the router and not of a mis-wiring.
+
+`qwen4-35b-learned` is the most concentrated of the five laws. Its B1 medians are 163 active experts, `max(M_g)/T = 0.87` and 21.8 effective experts, against Qwen's 200 / 0.81 / 26.4 and Qwen3.8's 355 / 0.68 / 48.3: about 87 % of tokens select the single busiest expert, and the support is the smallest of the learned families.
+
+### Prior-predictive quality
+
+Calibrated law with 10,000 draws per size. Each row is one evaluation point of the same law:
+
+| Size | active | `max(M_g)/T` | effective experts | padding inflation | median KS |
+| --- | --- | --- | --- | --- | ---: |
+| B1/S2048 | `163 -> 163` | `0.870 -> 0.884` | `21.83 -> 21.88` | `16.55 -> 16.71` | `0.080` |
+| B4/S2048 | `201 -> 204` | `0.813 -> 0.842` | `24.04 -> 23.34` | `20.27 -> 20.65` | `0.112` |
+| B16/S2048 | `222 -> 229` | `0.806 -> 0.803` | `23.97 -> 24.83` | `21.80 -> 22.32` | `0.181` |
+
+Rank-curve TV (median over profiles, probability space) is `0.0679 / 0.0690 / 0.0715` at B1/B4/B16, against `0.060 / 0.059 / 0.056` for Qwen3.8 and `0.065 / 0.063 / 0.063` for Qwen. Held out by fitting on blocks 0-7 and predicting 8-15, in both directions, the median KS is `0.120 / 0.158` and `0.114 / 0.145` at B1/B4, which is the best held-out record of the four learned laws (`0.147`-`0.176` for Qwen, DeepSeek learned and Qwen3.8). Fitted dispersion calibration is `1.0`: the Qwen3.8-style shrink was scanned over `1.0 ... 0.6` and 1.0 is best on both the prior-predictive KS (`0.1267` against `0.1306 / 0.1398 / 0.1373 / 0.1451`) and the kernel-unit error below, so none is applied.
+
+### Kernel-relevant sensitivity
+
+The grouped kernels' cost is set by tile counts, not by the aggregate row count, so the bank was translated into those units (`tiles(t) = sum_experts ceil(M_g/t)`, `worst(t) = max_experts ceil(M_g/t)`, `static(t) = worst(t) * active`), predicted / observed:
+
+| Size | tiles(32) | tiles(64) | tiles(128) | worst(64) | static(64) | `max(M_g)` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| B1/S2048 | `1.00` | `1.000` | `1.004` | `1.036` | `1.006` | `1.016` |
+| B4/S2048 | `1.00` | `0.994` | `0.998` | `1.029` | `1.028` | `1.036` |
+| B16/S2048 | `1.00` | `0.996` | `0.995` | `0.996` | `1.010` | `0.995` |
+
+The multiply work is exact to `0.6 %` and the tail to `4 %`, which is what makes this law usable for kernel choices rather than only for shape reporting.
+
+### One law, five conventions: what was measured, and which convention wins
+
+The conventions were not inherited on authority. Four axes differ across the recorded fits, and they were crossed into 16 cells, each fitted to this checkpoint's captures and scored by (a) the mean absolute log-ratio of predicted to observed `tiles(64)`, `worst(64)`, `static(64)`, max group and active ("kernel error") and (b) the prior-predictive median KS:
+
+| Rank | `shift` fit set | Head multiplier | Regression weights | Residual law | Kernel error | Median KS |
+| ---: | --- | --- | --- | --- | ---: | ---: |
+| 1 | B16 | head ratio | per-size equal | raw min/max clip | `0.0139` | `0.1261` |
+| 2 | B16 | head ratio | per-size equal | bootstrap + quantile clip | `0.0144` | `0.1267` |
+| 3 | all sizes | head ratio | per-size equal | bootstrap + quantile clip | `0.0187` | `0.1275` |
+| 4 | B16 | head ratio | uniform | bootstrap + quantile clip | `0.0178` | `0.1412` |
+| 5 | all sizes | head ratio | uniform | bootstrap + quantile clip | `0.0176` | `0.1403` |
+| 9-12 | B16 | TV-optimized | either | either | `0.0281`-`0.0350` | `0.1434`-`0.1521` |
+| 13-16 | all sizes | TV-optimized | either | either | `0.1128`-`0.1139` | `0.2917`-`0.3127` |
+| reference | B16 | none, full 256-rank support (v1 family) | uniform | raw min/max | `0.1290` | `0.3358` |
+
+The recorded `v2` conventions are therefore the right ones, and they are reproduced exactly by this family's fit:
+- One observed rank curve per profile, in probability space. `probabilities = sorted(counts) / sum(counts)`, so the curve and its TV sum to 1. Reporting TV in row-share space (curves summing to `top_k`) inflates it by `top_k` and once produced a wrong "the family cannot represent this routing" reading of a `0.069` TV as `0.555`.
+- Shift fitted on the largest aggregate only (B16), by the rank-curve TV. 17-point coarse grid over `[0, 64]` then a bounded refine. Each profile's alpha is solved inside the objective by bounded `minimize_scalar` over `alpha` in `[0.02, 12]` (`xatol 1e-7`) against `sum |p_observed - p_model|`, i.e. twice the TV. B16-only wins `0.0144` against `0.0187`: the head/body transition is identified where the groups are tallest, and a B1-dominated pool moves `shift` from `15.49` to `17.87` for a `30 %` worse bank.
+- The head multiplier is a moment match at B16. `h = clip(exp(mean(log(observed_head / predicted_head))), 1.0, 2.0)` over the B16 profiles, after which `shift` is fitted again. This beats a TV-optimized head by `2.4x` (`0.0144` against `0.0343`) and the TV variant collapses to `0.113` without the B16-only shift, because a rank-curve TV objective trades the head against bodies of incompatible sizes.
+- Each physical size carries equal total regression weight. `w = 1 / count(group_size)`, so the 640 B1 profiles do not outvote the 40 B16 ones in the size term (`0.0144` against `0.0178`, and `0.1267` against `0.1412` on KS). Both the support-logit and log-alpha regressions use these weights, and `R^2` is reported weighted.
+- Residuals are clipped Student-t laws fitted to a 20,000-draw weighted bootstrap, with the clip at the `0.5 %` and `99.5 %` quantiles of that sample and the normal fit's KS recorded alongside to justify the t. On this data the clip choice is not resolvable (raw min/max is `0.0005` of kernel error better, which is noise), so the recorded bootstrap version is kept: it honours the weights, is not moved by a single outlier, and is what all four existing laws use.
+
+Two negative results belong to the record. The v1 family (`fit_model_level_route_prior`: full 256-rank support, no head multiplier, only `shift` plus an exponent distribution) predicts 256 active experts against `163/201/222` observed and carries a kernel error of `0.129`, nine times the v2 family's, which is the measured reason the support regression exists. And the Qwen3.8 dispersion calibration does not transfer: 1.0 is best on both metrics here, so this law carries its residuals exactly as fitted.
+
+### Conventions of the laws that came before
+
+The same recovery was done on the laws that preceded this one, so that "consistent with the existing models" is a statement about their code and not about their prose. The reconstructed sources are `~/tmp/test_no_unsloth/qwen4_35b/prior/session_mine/recovered_fit_model_level_route_prior_v1.py` and `..._v2.py`, replayed from the session transcripts' writes and edits, and `.../v2_module/`, `.../v1_module/` keep the raw fragments.
+
+| Law | Fit source | Conventions |
+| --- | --- | --- |
+| `qwen-learned` (256, top-8) | `fit_model_level_route_prior_v2.py` `main()`, pooled over the base and checkpoint-7400 captures | the v2 set above |
+| `deepseek-learned` (256, top-6) | the same v2 run, component `deepseek_learned` | identical code path |
+| `deepseek-hash` (256, top-6) | v2 artifact: a captured ranked-profile bootstrap keyed by `T`. Deployed law in `bench/workload_prior.py`: the separate parametric head+body formula | deliberately different: the exact token/table projection cannot be a capture-free law |
+| `qwen3.8-learned` (512, top-10) | `fit_qwen4_route_prior.py` = v2 instantiated at `E = 512`, plus a separate calibration script | the v2 set, plus the `0.6` alpha-residual calibration |
+| `qwen4-35b-learned` (256, top-8) | this fit | the v2 set, no calibration |
+| (predecessor) v1 | `fit_model_level_route_prior.py` | full support, no head multiplier |
+
+Two inconsistencies in the historical record are named here so they are not copied: the v2 artifact's `deepseek_hash` component is captured data (implementing it literally as a benchmark law would violate the law-only rule below. The deployed parametric surrogate is the correct artifact), and the v2 artifact's model declaration blends `deepseek_hash` `3/43` with `deepseek_learned` `40/43`, which the normative policy above forbids in one timed family. Neither applies to Qwen4-35B-A3B, which has one learned router per layer and no hash router.
+
+The previously fitted laws are not changed. v1's conventions and Qwen3.8's calibration stay as they are. The only law added is this one, and the only behaviour change is in the dispatch described next.
+
+### The prior is declared, never inferred
+
+Two routed families now share an expert geometry and a routed row count class: `qwen` and `qwen4-35b` are both 256 experts at top-8, with hidden 2048 and expert intermediate 512, and both recipes carry `IQ2_S` experts. Neither a quantization type nor a matrix shape can tell them apart, and attempting it produced a compatibility layer (`tools/aiter_gmm_compat.py`) that guessed a family from a type. That layer is deleted: the prior is a property of the workload family, so every consumer declares it:
+- `bench/workload_prior.py` and `~/test_no_unsloth/expert_distribution_prior.py` carry the laws and the two maps: `LEARNED_PRIOR_FOR_FAMILY` (family to its learned law) and `PRIOR_FAMILIES` (law to family).
+- `bench/benchmark.py` takes `--expert-prior` (checked against `--model-family`) and records it in the report. There is no inferred default: without one, a routed run stops at the prior lookup.
+- `tools/mmq_correctness.py` carries the declared law on the prepared case and hands it to the AITER reference. The quant-type argument that existed only to infer a law is gone.
+- The training side declares it at registration: `register_qwen4_exp_adapters(..., expert_prior=...)` is a required argument, `qwen3.8-learned` for Qwen3.8-Flash-Next and `qwen4-35b-learned` for this checkpoint. The module-level default is gone.
+- `tools/aiter_gmm_heuristics.py` (and its `~/test_no_unsloth/moe_gmm_configs.py` mirror) answer exact `(prior, m, K, N, layout)` keys only. `qwen4-35b-learned` has no entries yet. The campaign that produces them is the next tuning round.
+
+The keys this checkpoint's routed path actually asks for were recorded by driving `fast_moe_lora._lora_grouped_linear` through a forward and a backward with the AITER calls replaced by recorders (`~/tmp/test_no_unsloth/probe_aiter_keys.py`). At B1 the eight GMM shapes are `(2048,4,T)`, `(4,1024,T)`, `(1024,4,F)`, `(4,2048,F)`, `(512,4,T)`, `(4,2048,T)`, `(2048,4,F)`, `(4,512,F)` and the four PTGMM shapes are `(4,1024)`, `(2048,4)`, `(4,2048)`, `(512,4)`. At B4/B16 only the row count changes. Note that the fused gate/up factor's output width is `2 * 512 = 1024`, which is why `(4, 1024, T)` appears for this 512-intermediate model and why `(4, 512, T)` does not appear at all. All 36 keys (12 shapes x 3 row counts) resolve and equal the Qwen seed.
+
+### Fit limitations and re-fit triggers
+
+- One model state (the released checkpoint). A run that trains the routers, or a different checkpoint of this model, triggers a refit.
+- One sequence length, `S = 2048`. Shorter sequences change the routing at equal token count for the Qwen3.8 family, so no other sequence length is in contract here.
+- One corpus, the declared Chinese-dialogue training corpus. A change of training corpus triggers a refit rather than a second law.
+- Depth is pooled by design and measured: active `190 / 162 / 133` and head share `0.877 / 0.831 / 0.885` in the early/middle/late bands, with between-layer variance share `0.986` for `epsilon_active` and `0.717` for `epsilon_alpha`. Depth must not become a dispatch input, exactly as for the other three learned laws.
+- The captures are fit and validation evidence only. Every timed benchmark materializes its bank from the declared law at the exact problem key, records the law identity and the bank seed, and is reproducible without the captures.
 
 ## One fitted hash-router law
 
@@ -297,6 +397,8 @@ The capture-free hash surrogate tracks the observed shape reasonably but is not 
 
 Before claiming production-frequency weighting, extend the corpus with early, middle, and late checkpoints or training states, multiple data seeds, same-batch before/after-update captures where router trainability matters, and explicit layer and projection invocation frequencies. A pooled fit may remain the selected one-law model after that work, but the fit report must show why its pooling and weights represent the declared workload family. These breadth requirements trigger a new fit and requalification of the one-law route-bank benchmark procedure. They do not authorize concurrent laws, medoid banks, or profile mixtures.
 
+The Qwen4-35B-A3B family adds the same open items as Qwen3.8, one for one: it was captured in one model state (the released checkpoint), its captures are at `S = 2048` only, and its fit corpus is the declared Chinese-dialogue corpus. Its routing is outside the parameterization of neither family but at the concentrated end of all of them (`max(M_g)/T = 0.87` at B1), which is why the ablation above was run before the law was adopted.
+
 The Qwen3.8 family adds three open items of its own. It was captured in one model state (the released checkpoint), so no checkpoint-invariance evidence exists for it. Its captures are at `S=2048`, and the routing is measurably flatter at the same token count with a shorter sequence (`B4/S512`: `+14%` active experts and `+25%` effective experts against the same-token `B1/S2048` prediction), so no other sequence length is in contract for this family. The fit corpus is the Chinese-dialogue training corpus, whose sensitivity is recorded above, and a change of training corpus triggers a refit rather than a second law. Depth is deliberately not an open item: it is pooled by design, its measured structure is recorded above, and depth must not become a dispatch input.
 
 ## Historical multi-medoid analysis
@@ -353,6 +455,9 @@ The migrated non-hash prior-predictive medians were:
 | Qwen3.8, B1/S2048 | `(355, 0.682, 1396, 22.6x)` | `(345, 0.627, 1284, 20.7x)` |
 | Qwen3.8, B4/S2048 | `(454, 0.588, 4816, 26.1x)` | `(455, 0.583, 4772, 26.2x)` |
 | Qwen3.8, B16/S2048 | `(496, 0.556, 18207, 27.6x)` | `(496, 0.555, 18191, 27.5x)` |
+| Qwen4-35B-A3B, B1/S2048 | `(163, 0.870, 1802, 16.6x)` | `(163, 0.884, 1811, 16.7x)` |
+| Qwen4-35B-A3B, B4/S2048 | `(201, 0.813, 6686, 20.3x)` | `(204, 0.842, 6898, 20.7x)` |
+| Qwen4-35B-A3B, B16/S2048 | `(222, 0.806, 26426, 21.8x)` | `(229, 0.803, 26305, 22.3x)` |
 
 The prior remained compatible with the Qwen equal-total-token partition check at B1/S2048, B2/S1024, and B4/S512. DeepSeek extrapolation beyond S2048 was not established. These limitations belong in the fit artifact and do not justify changing the one-law route-bank benchmark procedure.
 

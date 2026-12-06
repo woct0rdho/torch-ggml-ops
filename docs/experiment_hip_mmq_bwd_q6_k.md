@@ -8,7 +8,7 @@ Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_featu
 
 ## GatedDeltaNet target shapes
 
-`in_proj_qkv` and `in_proj_z` are in scope. `out_proj` is deferred. Both carry only the tiled -> grouped value-head reorder, which the loader applies to their packed *rows* as whole blocks, so the packed weight as loaded is already in the model's ordinary layout: a kernel takes the packed tensor and the layer input as they are, with no permutation, copy or transpose (`gated_delta_net_layout.md`).
+`in_proj_qkv` and `in_proj_z` are in scope. `out_proj` is deferred. Both carry only the tiled -> grouped value-head reorder, which the loader applies to their packed rows as whole blocks, so the packed weight as loaded is already in the model's ordinary layout: a kernel takes the packed tensor and the layer input as they are, with no permutation, copy or transpose (`gated_delta_net_layout.md`).
 
 Neither checkpoint carries this type in `in_proj_qkv` or `in_proj_z`, so this section adds no key. Still deferred: `out_proj`, which this type carries in the Qwen4-Exp checkpoint as `ssm_out` `(2560,6144)` twice.
 

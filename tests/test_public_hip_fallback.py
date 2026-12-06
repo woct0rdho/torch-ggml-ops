@@ -10,6 +10,7 @@ import hashlib
 import pytest
 import torch
 
+from bench.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 from tools.mmq_correctness import (
     assert_external_reference,
     external_reference,
@@ -133,7 +134,12 @@ def test_every_hip_artifact_is_a_selected_control() -> None:
 @pytest.mark.parametrize("entry", REPRESENTATIVES, ids=_case_id)
 def test_hip_selected_public_route_matches_the_external_oracle(entry) -> None:
     case = _case(entry)
-    prepared = prepare_case(case, device=torch.device("cuda"), mode="synthetic")
+    prepared = prepare_case(
+        case,
+        device=torch.device("cuda"),
+        mode="synthetic",
+        expert_prior=LEARNED_PRIOR_FOR_FAMILY[case.tensor_source.model_family],
+    )
     expected = external_reference(prepared)
     actual = run_implementation(case, prepared, "public", hip_root=None)
     if isinstance(expected, tuple):

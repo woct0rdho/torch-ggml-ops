@@ -68,7 +68,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--model-family", choices=("qwen", "deepseek"), required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--expert-prior", choices=EXPERT_PRIOR_NAMES)
+    parser.add_argument(
+        "--expert-prior",
+        choices=EXPERT_PRIOR_NAMES,
+        help="the fitted law the route bank is drawn from",
+    )
     parser.add_argument("--ggtensile-root", type=Path)
     parser.add_argument("--hip-root", type=Path)
     parser.add_argument(
@@ -105,10 +109,8 @@ def parse_args() -> argparse.Namespace:
         )
     if not args.model.is_file():
         parser.error(f"GGUF model not found: {args.model}")
-    if (
-        spec.routed
-        and args.expert_prior is not None
-        and not args.expert_prior.startswith(f"{args.model_family}-")
+    if args.expert_prior is not None and not args.expert_prior.startswith(
+        f"{args.model_family}-"
     ):
         parser.error("--expert-prior must match --model-family")
     if args.warmup < 0 or args.warmup_seconds < 0 or args.launches_per_sample <= 0:

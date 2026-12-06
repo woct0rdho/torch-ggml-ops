@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from aiter.ops.triton.gemm.grouped.gmm import gmm
 
-from tools.aiter_gmm_compat import gmm_config
+from tools.aiter_gmm_heuristics import gmm_config
 from tools.ggtensile.grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec
 from tools.gguf_dequant_compat import dequantize_logical
 from tools.mmq_deployment_cases import DeploymentCase, model_path
@@ -62,6 +62,9 @@ class PreparedCase:
     input: torch.Tensor | None
     grad_outputs: tuple[torch.Tensor, ...]
     route: RouteData | None
+    # The routed law this case is measured under. Declared by the caller, never derived from the case's
+    # quantization type or shape. A grouped case without one fails closed.
+    expert_prior: str | None
 
 
 _METRIC_CHUNK_VALUES = 1 << 22
@@ -398,10 +401,16 @@ def prepare_case(
     *,
     device: torch.device,
     mode: str | None = None,
+    expert_prior: str | None = None,
 ) -> PreparedCase:
     packed, types = load_case_weights(case, device=device, mode=mode)
     route = _route(case, device)
     grouped = case.operation.startswith("Grouped")
+    if grouped and expert_prior is None:
+        raise ValueError(
+            "grouped correctness cases require an explicit expert prior. The deployment record's "
+            "model family does not name one law on its own"
+        )
     if grouped:
         assert route is not None
         logical_shape = (
@@ -454,7 +463,9 @@ def prepare_case(
         _random_bf16(shape, seed + index + 1, device)
         for index, shape in enumerate(grad_shapes)
     )
-    return PreparedCase(case, packed, logical, types, input_tensor, grads, route)
+    return PreparedCase(
+        case, packed, logical, types, input_tensor, grads, route, expert_prior
+    )
 
 
 def _gmm(
@@ -516,7 +527,7 @@ def routed_forward_reference(
     expert_indices: torch.Tensor,
     group_sizes: torch.Tensor,
     *,
-    quant_type: str | None = None,
+    expert_prior: str,
 ) -> torch.Tensor:
     selected = _active_routed_weight(logical_weight, expert_indices).transpose(1, 2)
     config = gmm_config(
@@ -524,7 +535,7 @@ def routed_forward_reference(
         input_tensor.shape[1],
         selected.shape[-1],
         selected.stride(1) == 1,
-        quant_type=quant_type,
+        expert_prior,
     )
     return _gmm(input_tensor, selected, group_sizes, config)
 
@@ -535,7 +546,7 @@ def routed_backward_reference(
     expert_indices: torch.Tensor,
     group_sizes: torch.Tensor,
     *,
-    quant_type: str | None = None,
+    expert_prior: str,
 ) -> torch.Tensor:
     selected = _active_routed_weight(logical_weight, expert_indices).contiguous()
     config = gmm_config(
@@ -543,7 +554,7 @@ def routed_backward_reference(
         grad_output.shape[1],
         selected.shape[-1],
         selected.stride(1) == 1,
-        quant_type=quant_type,
+        expert_prior,
     )
     return _gmm(grad_output, selected, group_sizes, config)
 
@@ -556,21 +567,21 @@ def routed_backward_pair_reference(
     expert_indices: torch.Tensor,
     group_sizes: torch.Tensor,
     *,
-    quant_type: str | None = None,
+    expert_prior: str,
 ) -> torch.Tensor:
     first = routed_backward_reference(
         first_grad_output,
         first_logical_weight,
         expert_indices,
         group_sizes,
-        quant_type=quant_type,
+        expert_prior=expert_prior,
     )
     second = routed_backward_reference(
         second_grad_output,
         second_logical_weight,
         expert_indices,
         group_sizes,
-        quant_type=quant_type,
+        expert_prior=expert_prior,
     )
     return torch.add(first, second).contiguous()
 
@@ -596,25 +607,25 @@ def fixed_backward_reference(
 
 
 def _routed_forward_reference(
-    case: DeploymentCase,
     input_tensor: torch.Tensor,
     logical: torch.Tensor,
     route: RouteData,
+    expert_prior: str,
 ) -> torch.Tensor:
     return routed_forward_reference(
         input_tensor,
         logical,
         route.expert_indices,
         route.group_sizes,
-        quant_type=case.quant_type,
+        expert_prior=expert_prior,
     )
 
 
 def _routed_backward_reference(
-    case: DeploymentCase,
     grad_outputs: tuple[torch.Tensor, ...],
     logical: tuple[torch.Tensor, ...],
     route: RouteData,
+    expert_prior: str,
 ) -> torch.Tensor:
     if len(logical) == 1:
         return routed_backward_reference(
@@ -622,7 +633,7 @@ def _routed_backward_reference(
             logical[0],
             route.expert_indices,
             route.group_sizes,
-            quant_type=case.quant_type,
+            expert_prior=expert_prior,
         )
     return routed_backward_pair_reference(
         grad_outputs[0],
@@ -631,7 +642,7 @@ def _routed_backward_reference(
         logical[1],
         route.expert_indices,
         route.group_sizes,
-        quant_type=case.quant_type,
+        expert_prior=expert_prior,
     )
 
 
@@ -648,15 +659,19 @@ def external_reference(
         )
     if case.operation in {"GroupedForward", "GroupedForwardPair"}:
         assert prepared.input is not None and prepared.route is not None
+        prior = prepared.expert_prior
+        assert prior is not None
         values = tuple(
-            _routed_forward_reference(case, prepared.input, weight, prepared.route)
+            _routed_forward_reference(prepared.input, weight, prepared.route, prior)
             for weight in prepared.logical_weights
         )
         return values[0] if len(values) == 1 else values
     if case.operation == "GroupedBackward" or case.operation == "GroupedBackwardPair":
         assert prepared.route is not None
+        prior = prepared.expert_prior
+        assert prior is not None
         return _routed_backward_reference(
-            case, prepared.grad_outputs, prepared.logical_weights, prepared.route
+            prepared.grad_outputs, prepared.logical_weights, prepared.route, prior
         )
     logical = prepared.logical_weights[0]
     if case.operation == "FixedGroupedForward":

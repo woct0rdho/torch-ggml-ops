@@ -10,7 +10,7 @@ The type also carries all 144 routed-expert tensors, 32,400 MiB, which are the g
 
 ### Packed format
 
-`GGML_TYPE_Q2_0` (id 42) is `QK2_0 = 64` weights in an 18-byte block: one fp16 `d`, then `uint8_t qs[16]` holding four *consecutive* 2-bit codes per byte with the lowest bits first, where code `q` is the level `q - 1` (so -1, 0, 1, 2, times `d`). Three properties matter for a kernel: the block is 64 wide, not the 32 of the legacy `_0` types or the 256 of the `_K` types. The four codes of one byte are consecutive weights rather than a nibble-plane pair, and the payload has no codebook, no second scale plane and no sign table, so a value costs a spread, a per-byte level offset and one fp32 multiply with the shared scale.
+`GGML_TYPE_Q2_0` (id 42) is `QK2_0 = 64` weights in an 18-byte block: one fp16 `d`, then `uint8_t qs[16]` holding four consecutive 2-bit codes per byte with the lowest bits first, where code `q` is the level `q - 1` (so -1, 0, 1, 2, times `d`). Three properties matter for a kernel: the block is 64 wide, not the 32 of the legacy `_0` types or the 256 of the `_K` types. The four codes of one byte are consecutive weights rather than a nibble-plane pair, and the payload has no codebook, no second scale plane and no sign table, so a value costs a spread, a per-byte level offset and one fp32 multiply with the shared scale.
 
 ## Final kernel result
 

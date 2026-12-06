@@ -244,7 +244,7 @@ Routed inputs have shape `[R,K]`. Packed weights have physical shape `[E,N,packe
 | Paired backward | Q2_0 | `R in {20480,81920}`, `(N,K)=(640,2560)` | Device tasks, 128 rows/task |
 | Paired backward | Q2_0 | `R=327680`, `(N,K)=(640,2560)` | Device tasks, 256 rows/task |
 
-There is no standalone grouped forward for Q3_K or IQ2_XXS, no standalone grouped backward for Q3_K or IQ2_XXS, and no grouped Q6_K or routed Q8_0 deployment. A paired row without a fused body — the Q2_0 gate/up forward — launches the single-projection body once per packed bank over the same route bank and activation workspace.
+There is no standalone grouped forward for Q3_K or IQ2_XXS, no standalone grouped backward for Q3_K or IQ2_XXS, and no grouped Q6_K or routed Q8_0 deployment. A paired row without a fused body - the Q2_0 gate/up forward - launches the single-projection body once per packed bank over the same route bank and activation workspace.
 
 ### Fixed grouped Q8_0
 
