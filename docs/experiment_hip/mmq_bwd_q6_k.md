@@ -4,32 +4,49 @@
 
 This record covers gfx1151 HIP packed-MMQ input-gradient kernels for Q6_K weights.
 
-Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_features, in_features)`. The type carries the Qwen4-Exp checkpoint `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing): the QSA attention key/value and output projections and the shared-expert gate/up projection, at the training token counts of a sequence length 2048 batch (B1/B4/B16), and the chunked language model head of the Qwen3.6-35B-A3B (APEX-I-Mini) checkpoint at 64/128/256 rows. The 48 layers mix recipes - the same projection family is a different quant type in different layers - so every type that appears needs a body, or those layers fall back to a dequantizing multiply.
+Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_features, in_features)`. The type carries the Qwen4-Exp checkpoint `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing): the QSA attention key/value and output projections and the shared-expert gate/up projection, at the training token counts of a sequence length 2048 batch (B1/B4/B16), and the chunked language model head of the Qwen3.6-35B-A3B (APEX-I-Mini) checkpoint at 64/128/256 rows.
+
+It also carries the Qwen4-35B-A3B (APEX-I-Mini) projections: the QSA `q_proj` with the output gate fused into its rows, the `k_proj`/`v_proj` pair, and the `o_proj`/GatedDeltaNet `out_proj` pair, at the same three row counts. The 48 layers mix recipes - the same projection family is a different quant type in different layers - so every type that appears needs a body, or those layers fall back to a dequantizing multiply.
 
 ## GatedDeltaNet target shapes
 
 `in_proj_qkv` and `in_proj_z` are in scope. `out_proj` is deferred. Both carry only the tiled -> grouped value-head reorder, which the loader applies to their packed rows as whole blocks, so the packed weight as loaded is already in the model's ordinary layout: a kernel takes the packed tensor and the layer input as they are, with no permutation, copy or transpose (`gated_delta_net_layout.md`).
 
-Neither checkpoint carries this type in `in_proj_qkv` or `in_proj_z`, so this section adds no key. Still deferred: `out_proj`, which this type carries in the Qwen4-Exp checkpoint as `ssm_out` `(2560,6144)` twice.
+Neither checkpoint carries this type in `in_proj_qkv` or `in_proj_z`, so this section adds no key. The Qwen4-Exp `ssm_out` `(2560,6144)` twice has the shape of the QSA output rows below, so its kernel exists. Only its wiring is deferred, for the activation permutation the Q4_K record names. The Qwen4-35B-A3B `out_proj` is `(2048,4096)`, and that key is added below.
+
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
 
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
-| --- | ---: | ---: | ---: | ---: |
-| Language model head | (64,248320,2048) | 14.340 | 2.174x | `dense_bwd_q6_k_pipesplit_m64_s2` |
-| Language model head | (128,248320,2048) | 23.876 | 2.653x | `dense_bwd_q6_k_pipesplit_m128_s40` |
-| Language model head | (256,248320,2048) | 22.443 | 1.634x | `dense_bwd_q6_k_pipesplit_m256_s40` |
-| QSA key/value | `(2048,512,2560)` | 27.190 | 1.357x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
-| QSA key/value | `(8192,512,2560)` | 29.972 | 1.197x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| QSA key/value | `(32768,512,2560)` | 32.544 | 1.242x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_pad8_sw8_prefetch` |
-| QSA output | `(2048,2560,6144)` | 33.482 | 1.444x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| QSA output | `(8192,2560,6144)` | 35.188 | 1.484x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| QSA output | `(32768,2560,6144)` | 29.827 | 1.205x | `dense_bwd_q6_k_pipe_nt64_ki64_mw4_sw16` |
-| Shared-expert gate/up | `(2048,640,2560)` | 32.540 | 1.565x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
-| Shared-expert gate/up | `(8192,640,2560)` | 34.825 | 1.326x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
-| Shared-expert gate/up | `(32768,640,2560)` | 36.081 | 1.361x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4_pad8` |
+| --- | ---: | ---: | ---: | --- |
+| QSA key/value | `(2048,512,2560)` | 26.390 | 1.481x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(8192,512,2560)` | 28.921 | 1.195x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(32768,512,2560)` | 32.208 | 1.300x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_pad8_sw8_prefetch` |
+| QSA output | `(2048,2560,6144)` | 31.687 | 1.456x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(8192,2560,6144)` | 33.647 | 1.473x | `dense_bwd_q6_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(32768,2560,6144)` | 28.350 | 1.224x | `dense_bwd_q6_k_pipe_nt64_ki64_mw4_sw16` |
+| Shared-expert gate/up | `(2048,640,2560)` | 30.874 | 1.653x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
+| Shared-expert gate/up | `(8192,640,2560)` | 34.567 | 1.362x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
+| Shared-expert gate/up | `(32768,640,2560)` | 33.343 | 1.270x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
+| Language model head | `(64,248320,2048)` | 11.840 | 2.090x | `dense_bwd_q6_k_pipesplit_m64_s2` |
+| Language model head | `(128,248320,2048)` | 21.290 | 2.751x | `dense_bwd_q6_k_pipesplit_m128_s40` |
+| Language model head | `(256,248320,2048)` | 20.462 | 1.734x | `dense_bwd_q6_k_pipesplit_m256_s40` |
+| Qwen4-35B-A3B QSA `q_proj` (output gate fused) | `(2048,8192,2048)` | 22.761 | 1.558x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Qwen4-35B-A3B QSA `q_proj` (output gate fused) | `(8192,8192,2048)` | 25.316 | 1.620x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
+| Qwen4-35B-A3B QSA `q_proj` (output gate fused) | `(32768,8192,2048)` | 22.087 | 1.392x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
+| Qwen4-35B-A3B QSA `k_proj`, `v_proj` | `(2048,512,2048)` | 23.733 | 1.198x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Qwen4-35B-A3B QSA `k_proj`, `v_proj` | `(8192,512,2048)` | 27.403 | 1.252x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Qwen4-35B-A3B QSA `k_proj`, `v_proj` | `(32768,512,2048)` | 29.258 | 1.288x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(2048,2048,4096)` | 29.999 | 1.418x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(8192,2048,4096)` | 27.284 | 1.194x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
+| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(32768,2048,4096)` | 25.616 | 1.107x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
 
-The values use the current Q6_K packed/BF16 kernel matrix and come from one official run. M256 is the primary large chunk, with M64 and M128 as smaller exact geometries. The `Kernel` column names the deployed body for each chunk. All three chunks deploy a split-contraction body. M64 and M128 use the slice bodies measured below, and M256 moved to the pipelined slice body when it measured `1.07x` ahead of the single-pass body that chunk used to keep. The `_full_*` bodies are the unbounded exact variants (`_bounded` builds exist for shapes outside the exact-tile contract).
+Every row is measured at the pin with the twin-paired protocol: five-sample screening, then both measurement orders over a sample count sized from a measured-time budget, with the decision taken from a log-time confidence interval. The `HIP/torch.mm` ratio comes from a separate short BF16 pass on the same prepared gradient, so it is a reference rather than a paired arm.
+
+The Qwen4-Exp rows above the language-model head are the record's original families. The last nine rows are the Qwen4-35B-A3B keys added in this pass: the QSA `q_proj` with the output gate fused into rows `4096:8192`, the `k_proj`/`v_proj` pair, and the `o_proj`/GatedDeltaNet `out_proj` pair whose 40 tensors share one key. They deploy the pipelined 256-column tile in both of its layout forms. The four geometry variants built for them (128- and 256-column workgroups, a 32-column workgroup, and a 32-deep contraction stage) all lost on shared memory or on repeat decode, as the implementation section records.
+
+M256 is the primary large chunk, with M64 and M128 as smaller exact geometries. The `Kernel` column names the deployed body for each chunk. All three head chunks deploy a split-contraction body: M64 and M128 use the slice bodies measured below, and M256 moved to the pipelined slice body when it measured `1.07x` ahead of the single-pass body that chunk used to keep. The `_full_*` bodies are the unbounded exact variants (`_bounded` builds exist for shapes outside the exact-tile contract).
 
 ### Split-contraction deployment
 
@@ -39,15 +56,38 @@ Parity at one slice was the prerequisite, and it needed two changes beyond the Q
 
 A slice whose last stage is shorter than the stage width has to zero-fill the tile columns past the slice: a column beyond the slice would otherwise keep the previous stage's decoded weights and multiply them with real activations. Where a slice body is built but the stage alignment cannot be guaranteed, it is the bounded body that carries the guard.
 
-Measured against the deployed single-pass bodies, the slice bodies gain `1.25x` at M64 with two slices and `1.71x` at M128 with forty. At M256 the same body was worth `1.07x` in the A/B harness and `+2%` under the official protocol, which at the time read as inside the run-to-run spread, so M256 kept its single-pass body. The pipelined slice body later measured `1.07x` ahead of that body at the same chunk and took the key. The A/B slice sweep, all against the same prepared gradient and packed weights: M64 `1.041x` at one slice, `1.251x` at two, `1.169x` at twenty, `1.247x` at forty, with a reproducible dip to `0.72x` at four slices. M128 `1.050x` at one, `1.566x` at four, `1.577x` at sixteen, `1.715x` at forty, `1.749x` at eighty. M256 `1.041x` at one, `0.947x` at sixteen, `1.071x` at forty, `1.077x` at eighty, and `0.239x` at 1,940 slices where the partial workspace dominates.
+Measured against the deployed single-pass bodies, the slice bodies gain `1.25x` at M64 with two slices and `1.71x` at M128 with forty. At M256 the same body was worth `1.07x` in the A/B harness and `+2%` under the official protocol, which at the time read as inside the run-to-run spread, so M256 kept its single-pass body. The pipelined slice body later measured `1.07x` ahead of that body at the same chunk and took the key.
+
+The A/B slice sweep, all against the same prepared gradient and packed weights: M64 `1.041x` at one slice, `1.251x` at two, `1.169x` at twenty, `1.247x` at forty, with a reproducible dip to `0.72x` at four slices. M128 `1.050x` at one, `1.566x` at four, `1.577x` at sixteen, `1.715x` at forty, `1.749x` at eighty. M256 `1.041x` at one, `0.947x` at sixteen, `1.071x` at forty, `1.077x` at eighty, and `0.239x` at 1,940 slices where the partial workspace dominates.
 
 ### Exact-dimension twins
 
 The deployed bodies on this record resolve both the contraction and the result width at runtime. Twins that copy the deployed geometry exactly and only substitute the two compile-time bounds were built and measured against the deployed bodies in one interleaved A/B run: `0.990x` at `(256,248320,2048)`. Exact dimensions are therefore not deployed on these keys. Where the mechanism looked positive on the Q6_K M64 chunk, the measurement also carried the split-contraction body.
 
+### Retune at the pinned clock
+
+The twelve Qwen4-Exp keys were re-measured against every Q6_K body in the catalog under the pinned-clock protocol. Two keys changed body:
+
+| key | from | to | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(2048,512,2560)` | `pipea_nt64_ki64_mw2_sw16` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-6.67 %` | `[-7.04, -6.30]` |
+| `(32768,640,2560)` | `mt256_full_nt64_ki64_mw4_pad8` | `mt256_full_nt64_ki64_mw4` | `-1.89 %` | `[-1.95, -1.83]` |
+
+The `(2048,512,2560)` swap reproduces three times (`-6.48 %`, `-6.77 %`, `-6.67 %`, each with an interval of about `0.4 %`), and it restores the padding form that the row had lost to the swizzle in the earlier padding round. The `(32768,640,2560)` swap reproduces at `-1.94 %` and `-1.81 %` in the two confirmation runs, and it makes the shared-expert family uniform: all three row counts now deploy the swizzle-8 unpadded tile.
+
+The remaining ten keys kept their body. Two of them produced a challenger inside the interval, `(8192,2560,6144)` at `+0.48 %` and `(2048,2560,6144)` at `+0.01 %`, and one key is unstable rather than merely inconclusive: at `(32768,2560,6144)` the `mw2_sw16` challenger measured `-14.35 %`, `+16.53 %` and `-14.60 %` in three runs of the same pinned protocol, so the point estimate flips sign and the key keeps its `pipe_nt64_ki64_mw4_sw16` body.
+
 ## Kernel implementation
 
-The three head chunks use `dense_bwd_q6_k_pipesplit_m64_s2`, `dense_bwd_q6_k_pipesplit_m128_s40`, and `dense_bwd_q6_k_pipesplit_m256_s40`: M64/N32/K64 for M64, M128/N64/K32 for M128, and two M128-style workgroups for M256. The Qwen4-Exp projection keys use the reusable pipelined tile (`csrc/ck/mmq_backward_pipelined.cuh`) at `n_tiles = 4` and a 64-value contraction stage over two shared tiles, with the activation prefetch, at 128 row tiles per wave on the QSA key/value rows and 256 on the QSA output rows, and with the prefetched payload read on four of the five changed keys. The shared-expert gate/up keys keep the first redesign's `mt256_full_nt64_ki64_mw4` single-tile body. The decoded-weight LDS layout, packed extraction, and register lifetime are Q6-specific. The `_bounded` twins, the `nt128_ki16_g2`/`nt256_ki16_g2` generics and the other screened candidates are not in the catalog. Their measurements are in this log.
+The three head chunks use `dense_bwd_q6_k_pipesplit_m64_s2`, `dense_bwd_q6_k_pipesplit_m128_s40`, and `dense_bwd_q6_k_pipesplit_m256_s40`: M64/N32/K64 for M64, M128/N64/K32 for M128, and two M128-style workgroups for M256. The Qwen4-Exp projection keys use the reusable pipelined tile (`csrc/ck/mmq_backward_pipelined.cuh`) at `n_tiles = 4` and a 64-value contraction stage over two shared tiles, with the activation prefetch, at 128 row tiles per wave on the QSA key/value rows and 256 on the QSA output rows, and with the prefetched payload read on four of the five changed keys.
+
+The Qwen4-35B-A3B projection keys use the same tile with two 128-row tiles per wave, the local prefetch and the packed prefetch, in the eight-value padding form on the two `K=2048` families and in the sixteen-value swizzle form on the wide and long-contraction rows. The shared-expert gate/up keys keep the first redesign's `mt256_full_nt64_ki64_mw4` single-tile body. The decoded-weight LDS layout, packed extraction, and register lifetime are Q6-specific. The `_bounded` twins and the `nt128_ki16_g2`/`nt256_ki16_g2` generics are not in the catalog. The four Q6_K geometry variants measured in this pass are catalog entries that carry no deployed key, so they stay buildable as evidence. Their measurements are in this log.
+
+The Qwen4-35B-A3B keys also carried four geometry variants built for them, and all four are rejected by measurement rather than by preference. A 128-column workgroup (`n_tiles = 8`) needs 36 KiB of shared memory and 256 VGPR, so it loses `12-34 %` across the nine keys. A 256-column workgroup (`n_tiles = 16`) needs the full 64 KiB with 256 VGPR, keeps one workgroup per WGP, and loses `3-4x`.
+
+The 32-column workgroup is cheap (`9 KiB`, 119 VGPR) but repeats the packed decode over twice as many workgroups and loses `21-86 %`, and a 32-deep contraction stage (`10 KiB`, 136 VGPR) loses `6-20 %` at every key, most on the longest contraction, where it doubles the stage count without buying back the fill and drain.
+
+The deployed bodies sit at 16-18 KiB with 158-174 VGPR, which is the only point in that neighborhood that keeps two workgroups per WGP with one decode per output tile.
 
 ## Exact-shape closure detail
 
@@ -85,11 +125,15 @@ Global J64, I128, broad K64, activation double buffering, decoded-weight caching
 
 The head lineage does not transfer to the Qwen4-Exp projection shapes. On them its best member reaches only `6-17 TFLOPS` against `28-30` for the BF16 baseline, while a `mt128_nt128_ki32_full` body built from the Q4_K and Q5_K knob set reaches `25-27`. On the shared-expert gate/up at `M=32768` the ratio between the two is `4.5-5.0x`. The projection bodies below are that family.
 
-Its first screen, on all three shapes, compared the deployed knob set (`_k2048`: eight output tiles, 32-wide contract stage, two row tiles per wave, swizzle eight) against a 16-tile and a four-tile variant, a swizzle-zero variant with `8`-word padding, a zero decoder-width and a non-prefetching variant, and 64-wide contract stages. Four output tiles (`64` columns per workgroup) is the large win, `+12-16%` over eight tiles. A 64-wide contract stage and four row tiles per wave add `+10-21%` on the two shapes whose result is 2560 wide, and nothing beyond noise on the 6144-wide one, where four output tiles with the deployed row geometry stay ahead. A zero decoder width and disabling packed prefetch measure within noise, and padding on that first tile or 16 output tiles lose `+7%` and `5x` respectively. The padding result does not carry to the pipelined tile, where the screen at the end of this log moves two rows to it.
+Its first screen, on all three shapes, compared the deployed knob set (`_k2048`: eight output tiles, 32-wide contract stage, two row tiles per wave, swizzle eight) against a 16-tile and a four-tile variant, a swizzle-zero variant with `8`-word padding, a zero decoder-width and a non-prefetching variant, and 64-wide contract stages.
+
+Four output tiles (`64` columns per workgroup) is the large win, `+12-16%` over eight tiles. A 64-wide contract stage and four row tiles per wave add `+10-21%` on the two shapes whose result is 2560 wide, and nothing beyond noise on the 6144-wide one, where four output tiles with the deployed row geometry stay ahead. A zero decoder width and disabling packed prefetch measure within noise, and padding on that first tile or 16 output tiles lose `+7%` and `5x` respectively. The padding result does not carry to the pipelined tile, where the screen at the end of this log moves two rows to it.
 
 ### Pipelined tile
 
-The Q2_0 record showed that a two-tile pipeline, one barrier per contraction stage, pays on the backward skeleton. The pilot here reuses that body (`csrc/ck/mmq_backward_pipelined.cuh`, generalized to the six staged weight types) at the deployed geometry, and includes the same body with the pipeline switched off so the two effects and the width-16 group decode can be read apart. Against the deployed `mt256_full_nt64_ki64_mw4` body: the pipelined body is `1.02x` on the QSA output rows, `1.06-1.52x` on the QSA key/value rows (the narrowest result and the starved grid), and `0.96-1.04x` on the shared-expert gate/up rows, where the contraction is only ten stages deep and the pipeline's fill and drain dominate. Isolating the pipeline at fixed geometry and decode gives `1.003-1.18x` on all six measured points. The width-16 group decode on its own is not better than the deployed per-value path (`0.93-1.08x`), so the deployed bodies keep the pipelined tile with the group decode paired with the 64-value stage and four row tiles per wave. The key/value and output projection keys now deploy `pipe_nt64_ki64_mw4_sw16`. The shared-expert keys keep their single-tile body.
+The Q2_0 record showed that a two-tile pipeline, one barrier per contraction stage, pays on the backward skeleton. The pilot here reuses that body (`csrc/ck/mmq_backward_pipelined.cuh`, generalized to the six staged weight types) at the deployed geometry, and includes the same body with the pipeline switched off so the two effects and the width-16 group decode can be read apart. Against the deployed `mt256_full_nt64_ki64_mw4` body: the pipelined body is `1.02x` on the QSA output rows, `1.06-1.52x` on the QSA key/value rows (the narrowest result and the starved grid), and `0.96-1.04x` on the shared-expert gate/up rows, where the contraction is only ten stages deep and the pipeline's fill and drain dominate.
+
+Isolating the pipeline at fixed geometry and decode gives `1.003-1.18x` on all six measured points. The width-16 group decode on its own is not better than the deployed per-value path (`0.93-1.08x`), so the deployed bodies keep the pipelined tile with the group decode paired with the 64-value stage and four row tiles per wave. The key/value and output projection keys now deploy `pipe_nt64_ki64_mw4_sw16`. The shared-expert keys keep their single-tile body.
 
 ### Split-contraction measurement
 
@@ -105,11 +149,29 @@ The head chunks keep their split-contraction contract but take the pipelined sta
 
 ## Resources
 
-Retained head bodies use `87/138/137 VGPR` for M64/M128/M256, `15/16/15 SGPR`, and 4 KiB LDS. The deployed pipelined projection bodies use `208 VGPR / 22 SGPR` at 16 KiB (128-row) and `216 VGPR / 22 SGPR` at 16 KiB (256-row). The shared-expert gate/up body uses `213 VGPR / 17 SGPR / 8 KiB`.
+Retained head bodies use `87/138/137 VGPR` for M64/M128/M256, `15/16/15 SGPR`, and 4 KiB LDS. When the pipelined tile was first deployed its projection bodies measured `208 VGPR / 22 SGPR` at 16 KiB (128-row) and `216 VGPR / 22 SGPR` at 16 KiB (256-row). The current build, measured from the hash-named code objects, gives:
+
+| Body | VGPR | SGPR | LDS |
+| --- | ---: | ---: | ---: |
+| `pipea_nt64_ki64_mw2_pad8_prefetch` | 174 | 20 | 18 KiB |
+| `pipea_nt64_ki64_mw2_sw16` | 158 | 20 | 16 KiB |
+| `pipea_nt64_ki64_mw4_sw16_prefetch` | 223 | 22 | 16 KiB |
+| `pipea_nt64_ki64_mw4_pad8_sw8_prefetch` | 232 | 20 | 18 KiB |
+| `mt256_full_nt64_ki64_mw4` | 232 | 17 | 8 KiB |
+| `pipe_nt64_ki64_mw4_sw16` | 223 | 22 | 16 KiB |
+| `pipesplit_m64_s2` / `m128_s40` / `m256_s40` | 87 / 138 / 137 | 15 / 16 / 15 | 4 KiB |
+| `pipea_nt128_ki64_mw2_pad8_prefetch` | 256 | 32 | 36 KiB |
+| `pipea_nt256_ki64_mw2_sw16_prefetch` | 256 | 30 | 64 KiB |
+| `pipea_nt32_ki64_mw2_pad8_prefetch` | 119 | 19 | 9 KiB |
+| `pipea_nt64_ki32_mw2_pad8_prefetch` | 136 | 19 | 10 KiB |
+
+The rows below the split bodies are the rejected geometry variants, and the split rows carry the retained head bodies.
 
 ## Next
 
-The pipelined tile is deployed on the key/value and output projections here and on every Q2_0 key. The remaining rollout is one screen per type on the same pattern: Q5_K and Q4_K first (their tiles are 8-10 KiB, so the pipeline costs a workgroup per WGP rather than the occupancy a Q8_0-shaped 4 KiB tile keeps), then Q8_0 (whose decode is as cheap as Q2_0's, so its barrier share should resemble this record's), then Q3_K. Each type needs its own per-key screen afterwards, because this pilot reproduced the Q2_0 finding that the pipeline changes which tile geometry wins: here the pipelined body only pays at the 64-value stage with four row tiles per wave, and the width-16 group decode that comes with it is slower than the deployed per-value path at the smaller geometry.
+The pipelined tile is deployed on the key/value and output projections here, on the Qwen4-35B-A3B keys, and on every Q2_0 key. The remaining rollout is one screen per type on the same pattern: Q5_K and Q4_K first (their tiles are 8-10 KiB, so the pipeline costs a workgroup per WGP rather than the occupancy a Q8_0-shaped 4 KiB tile keeps), then Q8_0 (whose decode is as cheap as Q2_0's, so its barrier share should resemble this record's), then Q3_K. That rollout has since closed for Q4_K and Q5_K backward, whose records carry the pinned-clock retunes.
+
+This record now covers every Qwen4-Exp and Qwen4-35B-A3B Q6_K input-gradient shape the campaign names, with the twenty-one deployed keys above. Each type needs its own per-key screen afterwards, because this pilot reproduced the Q2_0 finding that the pipeline changes which tile geometry wins: here the pipelined body only pays at the 64-value stage with four row tiles per wave, and the width-16 group decode that comes with it is slower than the deployed per-value path at the smaller geometry.
 
 ### Padding on the pipelined tile
 
@@ -119,9 +181,21 @@ Padding is not a general replacement for the swizzle. It wins where the resident
 
 A second layout round screened three further combinations on every officially measured body: sixteen-value padding, four-value padding, and eight-value padding with an eight-value swizzle chunk, each at the deployed row counts. Nothing survives the confirmation except the eight-value pair above: the other candidates measure within `1-3%` in one measurement order and lose in the other, so they are rejected rather than built. The layout neighborhood is closed at the combinations the deployment uses.
 
+Two of the moves recorded in this section did not survive the pinned-clock retune: the shared-expert gate/up row at `M=32768` returns to the unpadded swizzle tile, and the QSA key/value row at `M=2048` returns to padding. The per-key split is still the finding, and it holds in the Qwen4-35B-A3B keys as well. Which side of it a key lands on is exactly what the pinned-clock protocol re-measures, and the deployment now follows the retune rather than the first round.
+
 ## Evidence
 
-The Qwen4-Exp projection rows come from `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_final.txt` (with the screens in `bwd_q6k_v2.txt` and `bwd_q6k_v4.txt`), which uses the deployed preparation, the same `torch.mm` BF16 baseline and the same paired timing as the official protocol, under the same harness as the Q4_K and Q5_K records.
+Every row in the table above is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py` (generated for the Q4_K record and generalized since), which resolves each key's deployed body through `select_hip_control`, synthesizes the case for a key that has no deployment entry yet, screens every candidate body, and then runs the paired protocol in both orders against the deployed body:
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_clock_v1.txt        (twelve Qwen4-Exp keys)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_new_v1.txt          (nine Qwen4-35B-A3B keys)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_screen_v1.txt       (screen of the twelve Qwen4-Exp keys)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_screen_v2.txt       (screen of the nine new keys against the four rejected geometries)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_retune_v1.txt       (retune confirmations and the unstable key)
+```
+
+The earlier Qwen4-Exp projection rows came from `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_final.txt` (with the screens in `bwd_q6k_v2.txt` and `bwd_q6k_v4.txt`), which used the same harness and the same `torch.mm` BF16 reference even before the clock was pinned.
 
 Current measurement evidence for the table above:
 
