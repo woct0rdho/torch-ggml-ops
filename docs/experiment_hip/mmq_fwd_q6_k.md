@@ -8,30 +8,41 @@ Q6_K also carries the QSA attention key/value and output and shared-expert gate/
 
 The type appears in no GatedDeltaNet `in_proj_qkv` or `in_proj_z` tensor, and GatedDeltaNet `out_proj` stays deferred because wiring it needs the activation permutation.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | ---: | --- | --- | --- | --- |
-| Language model head | `(64,248320,2048)` | 20.84 | 2.77x | `dense_fwd_q6_k_k2048_j64_full_hoisted` |
-| Language model head | `(128,248320,2048)` | 22.81 | 2.19x | `dense_fwd_q6_k_k2048_j128_full_hoisted` |
-| Language model head | `(256,248320,2048)` | 22.78 | 1.11x | `dense_fwd_q6_k_k2048_j128_full_hoisted` |
-| QSA key/value | `(2048,512,2560)` | 21.355 | 1.54x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
-| QSA key/value | `(8192,512,2560)` | 24.214 | 1.31x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
-| QSA key/value | `(32768,512,2560)` | 23.608 | 1.17x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
-| QSA output | `(2048,2560,6144)` | 23.922 | 1.04x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
-| QSA output | `(8192,2560,6144)` | 23.688 | 1.18x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
-| QSA output | `(32768,2560,6144)` | 22.375 | 1.15x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
-| Shared-expert gate/up | `(2048,640,2560)` | 21.907 | 1.53x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
-| Shared-expert gate/up | `(8192,640,2560)` | 24.239 | 1.68x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
-| Shared-expert gate/up | `(32768,640,2560)` | 23.479 | 1.56x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| Language model head | `(64,248320,2048)` | 19.817 | 3.60x | `dense_fwd_q6_k_k2048_j64_full_hoisted_staged` |
+| Language model head | `(128,248320,2048)` | 21.929 | 2.43x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| Language model head | `(256,248320,2048)` | 21.979 | 1.22x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA key/value | `(2048,512,2560)` | 18.908 | 1.59x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| QSA key/value | `(8192,512,2560)` | 21.575 | 1.34x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| QSA key/value | `(32768,512,2560)` | 22.122 | 1.26x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| QSA output | `(2048,2560,6144)` | 22.339 | 1.10x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
+| QSA output | `(8192,2560,6144)` | 22.439 | 1.30x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
+| QSA output | `(32768,2560,6144)` | 22.573 | 1.31x | `dense_fwd_q6_k_k6144_j128_full_hoisted` |
+| Shared-expert gate/up | `(2048,640,2560)` | 19.237 | 1.59x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| Shared-expert gate/up | `(8192,640,2560)` | 22.032 | 1.74x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| Shared-expert gate/up | `(32768,640,2560)` | 22.247 | 1.73x | `dense_fwd_q6_k_k2560_j128_full_hoisted` |
+| QSA query (Qwen4-35B-A3B) | `(2048,8192,2048)` | 21.966 | 1.14x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA query (Qwen4-35B-A3B) | `(8192,8192,2048)` | 22.288 | 1.12x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA query (Qwen4-35B-A3B) | `(32768,8192,2048)` | 22.330 | 1.12x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA key/value (Qwen4-35B-A3B) | `(2048,512,2048)` | 18.641 | 1.60x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA key/value (Qwen4-35B-A3B) | `(8192,512,2048)` | 21.427 | 1.36x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA key/value (Qwen4-35B-A3B) | `(32768,512,2048)` | 22.121 | 1.29x | `dense_fwd_q6_k_k2048_j128_full_hoisted_staged` |
+| QSA output / GatedDeltaNet out_proj (Qwen4-35B-A3B) | `(2048,2048,4096)` | 21.992 | 1.31x | `dense_fwd_q6_k_k4096_j128_full_hoisted` |
+| QSA output / GatedDeltaNet out_proj (Qwen4-35B-A3B) | `(8192,2048,4096)` | 22.336 | 1.32x | `dense_fwd_q6_k_k4096_j128_full_hoisted` |
+| QSA output / GatedDeltaNet out_proj (Qwen4-35B-A3B) | `(32768,2048,4096)` | 22.539 | 1.31x | `dense_fwd_q6_k_k4096_j128_full_hoisted` |
 
-The Qwen head shapes beat BF16 `torch.mm` by `2.77x` for the widest and `1.11x` for the narrowest, previously the one losing case. The Qwen4 projection shapes stay above the baseline as well, from `1.04x` up.
+Every row is the deployed HIP body at a pinned `2500 MHz`, with the sample count sized from a `60 ms` measured-time budget per arm. Our bodies are paired against a second instance of themselves. The `HIP/torch.mm` ratio comes from a separate short `torch.mm` pass, because pairing a weight-bound row against the BF16 baseline depresses the measured HIP time. The head chunks beat BF16 `torch.mm` by `3.60x` at `M=64` and `1.22x` at `M=256`, and the projection shapes stay above the baseline from `1.10x` up.
 
 ## Kernel implementation
 
 Q6_K retains the four-wave MMQ foundation. The exact production bodies use J64 for small rows and J128 for larger rows. M256 uses two M128-style workgroups rather than one wider accumulator tile. The deployed bodies use the hoisted epilogue described below: the per-row scale pair is read and converted once per contraction step instead of once per accumulator element and column tile.
 
-The common exact geometry is `I=64`, with 128 threads and K256 reduction steps, and exact wrappers for K2048, K2560, and K6144. Q6-specific state is kept separate from Q3_K, Q4_K, and Q5_K identities. It is not valid to infer Q6 performance from another quant decoder's extraction or LDS layout.
+The common exact geometry is `I=64`, with 128 threads and K256 reduction steps, and exact wrappers for K2048, K2560, K4096 and K6144. The `K4096` wrapper is the one the Qwen4-35B-A3B `o_proj`/`out_proj` shape added, and it is a plain exact specialization of the same body. Q6-specific state is kept separate from Q3_K, Q4_K, and Q5_K identities. It is not valid to infer Q6 performance from another quant decoder's extraction or LDS layout.
 
 ## Optimization log
 
@@ -59,13 +70,36 @@ A dense-forward A/B over all 50 ordinary shapes with the official protocol repor
 
 The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, to the head's `K=2048`. The hoisted epilogue is not a head-only effect: on the nine new projection points it beats the vendored target by `1.247-1.354x`, and it beats the generic control by `1.336-1.404x`, so the new keys deploy the hoisted K2560 and K6144 bodies. On the head it reproduces the recorded movement (`1.286-1.317x` over the vendored target, `2.404x` at `M=64` where the generic control is also stuck on a J128 tile), so the head rows are unchanged. Hoisted and vendored outputs are bitwise identical on all new shapes and both head chunks, which is the expected result of moving loads without touching the arithmetic.
 
+### Staged epilogue on Q6_K, and the Qwen4-35B-A3B projections
+
+Q6_K already deploys the hoisted metadata body. The staged write-back was tested on top of it, in both measurement orders, with the sample count from a `200 ms` per-arm budget and a log-time confidence interval instead of a percentage gate. The candidate is the first arm, so a negative gap means the staged body is faster:
+
+| body | M | gap | 95 % CI | verdict |
+| --- | ---: | ---: | --- | --- |
+| staged vs hoisted, head J64 | 64 | `-0.66 %` | `[-0.76, -0.56]` | staged |
+| staged vs hoisted, head J128 | 128 | `-0.30 %` | `[-0.39, -0.21]` | staged |
+| staged vs hoisted, head J128 | 256 | `-0.40 %` | `[-0.49, -0.32]` | staged |
+| staged vs hoisted, K2048, 512 wide | 2048 | `-0.44 %` | `[-0.69, -0.19]` | staged |
+| staged vs hoisted, K2048, 512 wide | 32768 | `-1.00 %` | `[-1.10, -0.91]` | staged |
+| staged vs hoisted, K2048, 8192 wide | 2048 | `-0.13 %` | `[-0.23, -0.02]` | staged |
+| staged vs hoisted, K2048, 8192 wide | 32768 | `-0.73 %` | `[-0.86, -0.59]` | staged |
+| staged vs hoisted, K2560 | 2048 | `+0.37 %` | `[+0.17, +0.58]` | hoisted |
+| staged vs hoisted, K2560 | 32768 | `-0.17 %` | `[-0.25, -0.08]` | staged |
+| staged vs hoisted, K4096 | 2048 | `+0.72 %` | `[+0.64, +0.80]` | hoisted |
+| staged vs hoisted, K4096 | 32768 | `+0.73 %` | `[+0.53, +0.92]` | hoisted |
+| staged vs hoisted, K6144 | 2048 | `+0.61 %` | `[+0.51, +0.71]` | hoisted |
+
+The `K2048` keys are where the epilogue keeps a visible share of a short contraction, so those deploy the staged write-back: the head at `M=64` uses the J64 staged body and the 128/256 chunks and both Qwen4-35B-A3B `K2048` keys use the J128 one. `K2560`, `K4096` and `K6144` keep the hoisted body, where staging is neutral at best and `0.6-0.7 %` slower at worst. Hoisting itself remains the large effect: a staged-but-not-hoisted twin runs `33 %` slower on `K2048` and `37-39 %` slower on `K4096`.
+
+The same A/B qualified the new keys. `(2048,4096)` is a new wrapper, and the vendored target is `37.9-39.0 %` slower than the hoisted one there, which is the same relationship the head and the `K2560`/`K6144` shapes recorded. The three Qwen4-35B-A3B keys deploy as HIP controls. The public launch still prefers GGTensile where its catalog carries the key, and a HIP-versus-GGTensile speed comparison is deliberately out of scope here.
+
 ### Closed mechanisms
 
 Global J64, I128, workgroup-size, K-unroll, activation double buffering, decoded-weight LDS caching, speculative prefetch, split-K, persistent workgroups, and broad swizzle sweeps are closed. A transient BF16 stage lost by `44.21%` even while excluding decode computation and required about 1.145 GB incremental peak allocation.
 
 ## Resources
 
-Retained Q6_K J128 bodies use `195 VGPR / 27 SGPR / 38,400 B LDS`. The small-row J64 body uses `127 VGPR / 27 SGPR / 28,928 B LDS`.
+Retained Q6_K J128 bodies use `210 VGPR / 27 SGPR / 38,400 B LDS` (`212` staged). The small-row J64 body uses `136 VGPR / 27 SGPR / 28,928 B LDS` (`144` staged). No body spills.
 
 ## Evidence
 
@@ -74,10 +108,15 @@ Retained Q6_K J128 bodies use `195 VGPR / 27 SGPR / 38,400 B LDS`. The small-row
 ~/tmp/torch-ggml-ops/mmq_fwd_final_components.txt
 ```
 
-The Qwen4-Exp points come from outside the public case list, because those shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
+The Qwen4-Exp and Qwen4-35B-A3B points are HIP-only deployment cases: the deployment table carries them by geometry, the public launch resolves them from the HIP catalog, and the harness measures the HIP body the table selects. Their runs use the deployed Q8_1 producer, the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the tracked protocol:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q6k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q6k_v2.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_q6k.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_dense.py
+~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
+~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py
 ```
 
 The source-of-record set also includes the generic Qwen matrix and the exact wrapper bracket used to separate Q6 movement from placement variance:

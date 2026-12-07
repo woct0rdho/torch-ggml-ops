@@ -126,7 +126,7 @@ The Qwen4-Exp, GatedDeltaNet and head points come from outside the public case l
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v2.txt
-~/tmp/torch-ggml-ops/qwen4_fwd/ab_q5.py
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_dense.py
 ~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
 ~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py
 ```
