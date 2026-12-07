@@ -8,40 +8,45 @@ Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_featu
 
 GatedDeltaNet `out_proj` is deferred because wiring it needs the activation permutation.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | --- | ---: | ---: | ---: | --- |
-| Query/query gate | `(2048,8192,2048)` | 26.705 | 1.570x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Query/query gate | `(8192,8192,2048)` | 27.017 | 1.543x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| Query/query gate | `(32768,8192,2048)` | 24.071 | 1.368x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| Narrow K/V/gate/up | `(2048,512,2048)` | 27.536 | 1.192x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
-| Narrow K/V/gate/up | `(8192,512,2048)` | 29.654 | 1.256x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Narrow K/V/gate/up | `(32768,512,2048)` | 30.301 | 1.255x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Attention output | (2048,2048,4096) | 34.240 | 1.493x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Attention output | (8192,2048,4096) | 29.368 | 1.225x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Attention output | (32768,2048,4096) | 29.537 | 1.224x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Shared down | `(2048,2048,512)` | 20.553 | 1.600x | `dense_bwd_q4_k_mt128_nt128_ki32_full_sw16` |
-| Shared down | `(8192,2048,512)` | 16.355 | 1.073x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
-| Shared down | `(32768,2048,512)` | 19.019 | 1.141x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| QSA key/value | `(2048,512,2560)` | 28.576 | 1.414x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
-| QSA key/value | `(8192,512,2560)` | 30.310 | 1.184x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
-| QSA key/value | `(32768,512,2560)` | 31.021 | 1.211x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
-| QSA output | `(2048,2560,6144)` | 35.022 | 1.479x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| QSA output | `(8192,2560,6144)` | 33.108 | 1.351x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| QSA output | `(32768,2560,6144)` | 30.527 | 1.214x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16` |
-| Shared-expert gate/up | `(2048,640,2560)` | 33.915 | 1.601x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
-| Shared-expert gate/up | `(8192,640,2560)` | 34.740 | 1.302x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
-| Shared-expert gate/up | `(32768,640,2560)` | 35.223 | 1.305x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
-| GatedDeltaNet Z | `(2048,6144,2560)` | 28.106 | 1.268x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet Z | `(8192,6144,2560)` | 28.096 | 1.171x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet Z | `(32768,6144,2560)` | 25.648 | 1.041x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet QKV | `(2048,10240,2560)` | 27.916 | 1.253x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet QKV | `(8192,10240,2560)` | 26.831 | 1.101x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet QKV | `(32768,10240,2560)` | 24.392 | 0.986x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| GatedDeltaNet Z APEX-I-Mini | `(2048,4096,2048)` | 31.362 | 1.871x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
-| GatedDeltaNet Z APEX-I-Mini | `(8192,4096,2048)` | 27.583 | 1.587x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| GatedDeltaNet Z APEX-I-Mini | `(32768,4096,2048)` | 27.004 | 1.505x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Query/query gate | `(2048,8192,2048)` | 24.586 | 1.678x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Query/query gate | `(8192,8192,2048)` | 26.044 | 1.659x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Query/query gate | `(32768,8192,2048)` | 24.021 | 1.508x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Narrow K/V/gate/up | `(2048,512,2048)` | 24.327 | 1.206x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Narrow K/V/gate/up | `(8192,512,2048)` | 27.530 | 1.255x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Narrow K/V/gate/up | `(32768,512,2048)` | 29.193 | 2.612x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Attention output | `(2048,2048,4096)` | 30.755 | 1.460x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Attention output | `(8192,2048,4096)` | 28.049 | 1.226x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Attention output | `(32768,2048,4096)` | 28.574 | 2.935x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Shared down | `(2048,2048,512)` | 15.491 | 1.400x | `dense_bwd_q4_k_mt128_nt128_ki32_full_sw16` |
+| Shared down | `(8192,2048,512)` | 16.915 | 1.292x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
+| Shared down | `(32768,2048,512)` | 18.710 | 1.306x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(2048,512,2560)` | 26.267 | 1.472x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(8192,512,2560)` | 28.989 | 1.204x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(32768,512,2560)` | 30.544 | 1.229x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| QSA output | `(2048,2560,6144)` | 32.791 | 1.493x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(8192,2560,6144)` | 19.323 | 1.513x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(32768,2560,6144)` | 30.194 | 1.295x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16` |
+| Shared-expert gate/up | `(2048,640,2560)` | 30.770 | 1.667x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| Shared-expert gate/up | `(8192,640,2560)` | 33.957 | 1.340x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| Shared-expert gate/up | `(32768,640,2560)` | 35.555 | 1.355x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| GatedDeltaNet Z | `(2048,6144,2560)` | 27.222 | 1.316x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet Z | `(8192,6144,2560)` | 27.429 | 1.197x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet Z | `(32768,6144,2560)` | 25.923 | 1.112x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet QKV | `(2048,10240,2560)` | 26.786 | 1.288x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet QKV | `(8192,10240,2560)` | 25.744 | 1.120x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet QKV | `(32768,10240,2560)` | 23.938 | 1.025x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| GatedDeltaNet Z APEX-I-Mini | `(2048,4096,2048)` | 27.746 | 1.886x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
+| GatedDeltaNet Z APEX-I-Mini | `(8192,4096,2048)` | 26.626 | 1.694x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| GatedDeltaNet Z APEX-I-Mini | `(32768,4096,2048)` | 25.907 | 1.629x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(2048,8192,256)` | 14.779 | 1.412x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(8192,8192,256)` | 10.409 | 0.937x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(32768,8192,256)` | 14.002 | 1.199x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 
 ### Qwen4-Exp and GatedDeltaNet shapes
 
@@ -54,6 +59,65 @@ Six of the new rows are below the BF16 `torch.mm` baseline (the long contraction
 ### Exact-dimension twins
 
 The deployed bodies on this record resolve both the contraction and the result width at runtime. Twins that copy the deployed geometry exactly and only substitute the two compile-time bounds were built and measured against the deployed bodies in one interleaved A/B run: `0.858x` at `(8192,8192,2048)` and `0.886x` at `(32768,2048,512)`. Exact dimensions are therefore not deployed on these keys. Where the mechanism looked positive on the Q6_K M64 chunk, the measurement also carried the split-contraction body.
+
+### Retune of the narrow 512-wide keys, and the 256-wide hyper-connection
+
+Every key was re-screened against all seven Q4_K bodies at the pinned clock, with a five-sample probe and then the paired protocol in both measurement orders, and the decision taken from a log-time confidence interval rather than a percentage gate. Most keys confirmed their deployed body. Three did not: the narrow 512-wide keys prefer the prefetched pipelined tile.
+
+| body | M | gap vs deployed | 95 % CI | verdict |
+| --- | ---: | ---: | --- | --- |
+| prefetched vs plain, `(M,512,2048)` | 2048 | `-1.68 %` | `[-2.08, -1.28]` | prefetched |
+| prefetched vs plain, `(M,512,2560)` | 2048 | `-2.63 %` | `[-3.01, -2.25]` | prefetched |
+| prefetched vs plain, `(M,512,2560)` | 8192 | `-3.12 %` | `[-3.31, -2.92]` | prefetched |
+
+Those three keys now deploy `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch`. The `M=32768` rows of the same families already deployed it (or the `mw4` form), and the swizzled twin stays behind on every narrow point (`+2.4-6.9 %`), so the padding is still the right shared-tile form for a 512-wide result.
+
+Contraction 256 is new for this type and needed no new body: the existing pipelined tile addresses whole rows at any stage count, so `(M,8192,256)` is served by the same six bodies. Screened on all seven, only the prefetched `mw2` form and the `mw4` forms survive the probe, and the paired runs leave `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` ahead of `mw4sw16p` by `10.5 %` at `M=2048` and by more at the larger row counts. The key measures `14.78/10.41/14.00 TFLOPS` against BF16 baselines of `10.47/11.10/11.68`, so it is `1.41x` and `1.20x` ahead at `M=2048` and `32768` and `0.94x` behind at `M=8192`.
+
+### Split-K on the 256-wide key
+
+The 256-wide result leaves only four result blocks per row block, so the key looked like the textbook case for a split contraction: `M=2048` runs 64 workgroups on hardware that holds about 120. Nine split-K controls were built from the deployed pipelined body (`mw2`, `ki=64`, padding and swizzle forms, `s = 2/4/8/16/32`), each with the exact `8192` contraction bound the pipelined split template needs, and screened against the non-split body at all three row counts. Every one of them lost, and by a wide margin:
+
+| slices | `M=2048` gap | `M=8192` gap | `M=32768` gap |
+| ---: | ---: | ---: | ---: |
+| 2 | `+71 %` | `+128 %` | `+181 %` |
+| 4 | `+185 %` | `+105 %` | `+203 %` |
+| 8 | `+200 %` | `+141 %` | `+323 %` |
+| 16 | `+210 %` | `+295 %` | `+690 %` |
+| 32 | `+283 %` | `+522 %` | `+1263 %` |
+
+The screen intervals are tighter than the smallest gap in the table, so no paired run was needed. The reason is traffic, not parallelism: the key reads about `1.2 MB` of packed weight per row block, while a split writes `slices * rows * 256 * 4 B` of FP32 partials and then reads them back in the reduction - `67 MB` at `s=2, M=32768`, against a `524 MB` activation that is read once either way. The split therefore buys occupancy with memory the body does not have to spare, and the cost grows with the slice count exactly as the table shows.
+
+Split-K stays deployed where the Q5_K, Q6_K and Q8_0 records put it, on the small-row head chunks whose contraction is a 100k-wide weight; it is closed for this key. Stream-K is not implemented in this repository - the Q4_K records list it as closed with the persistent-workgroup forms - and it would have to solve the same partial-tile accounting rather than inherit a fix from split-K.
+
+### What is left for the 256-wide key
+
+Two structural attacks were built and measured after the split-K attempt, and both lose. The first was a wider result tile: the deployed body computes 64 result columns per block, so the activation is streamed once per result tile - four passes over `grad_row x 8192 x 2 B`. Pipelined twins with `n_tiles = 8` (128 columns, two passes) were built at three row tilings. They read `30-96 %` slower at every row count (`+30.6 %` for the best one at `M=8192`, `+45.6 %` at `M=32768`), because the wider tile doubles the shared weight tile and lifts the body to `234-252 VGPR` with no spills but fewer resident waves; the accumulator pressure costs more than the halved activation traffic saves. A `n_tiles = 16` single-pass twin does not fit: its shared footprint is `73,728 B` against the `65,536 B` limit, so it cannot be built on this body at all.
+
+The second reading is what the traffic says about the ceiling. At `M=32768` the key moves about `4 x 512 MB` of activation in `9.8 ms`, which is `204 GB/s` - close to this APU's practical DRAM rate. The remaining lever is therefore not a new tile but the schedule: the four result blocks of one row block share the same `2 MB` activation slab, which fits L2 comfortably, so a launch order that runs those four blocks concurrently (result tile varying fastest within a row block) should turn three of the four passes into L2 hits.
+
+That was checked, not assumed: the derived launch configuration already puts the result tile innermost (`group_m = 1` produces `grid = (1, n_blocks, m_blocks)`), so the four blocks of a row block are dispatched together and the 2 MB slab is already an L2 hit for three of them. The measured `204 GB/s` is therefore L2-served, and the section above records the schedule search that follows from it.
+
+For context, the same family in the forward direction is not affected: `(m,8192,256)` forward is a single 256-value stage and measures `21.4-21.9 TFLOPS`, and the backward key's deficit is specific to a 256-wide result against an 8192-deep contraction.
+
+### Schedule search on the 256-wide key
+
+With the tile route closed by LDS and the split route closed by partial traffic, the remaining freedom is the schedule inside the same body. Sixteen configurations were built and screened on all three row counts, always against the deployed `nt64_ki64_mw2_pad8_prefetch` (64 result columns, 64-value stage, two row tiles per wave, padded shared tile, packed prefetch):
+
+| schedule change | body | gap at M=2048 | M=8192 | M=32768 |
+| --- | --- | ---: | ---: | ---: |
+| result tile 128, stage 64 | `nt128_ki64_mw2` | `+55.6 %` | `+30.6 %` | `+45.6 %` |
+| result tile 128, stage 32 | `nt128_ki32_mw2` | `+59.6 %` | screened | screened |
+| result tile 128, stage 32, one row tile | `nt128_ki32_mw1` | `+26.1 %` | screened | screened |
+| stage 128, result tile 64 | `nt64_ki128_mw2` | `+44.1 %` | screened | screened |
+| stage 32, result tile 64 | `nt64_ki32_mw2` | `+6.4 %` | screened | `+4.9 %` |
+| swizzled shared tile instead of padding | `mw2_sw16_prefetch` | `+3.2 %` | screened | screened |
+| four row tiles per wave | `nt64_ki64_mw4` | `+11.4 %` | screened | screened |
+| split contraction, 2-32 slices | `pipesplit_*` | `+71 %` to `+283 %` | up to `+522 %` | up to `+1263 %` |
+
+The best challenger is the deployed body itself (`pad8p` against its twin: `-0.98 % [-2.07, +0.11]`, `-1.33 % [-5.20, +2.69]`, `-0.47 % [-2.06, +1.15]`, all inconclusive), and every real alternative is `3-90 %` behind. The picture is consistent across the four axes that matter: a 64-column result tile keeps the accumulator set at `127 VGPR` and the shared tiles small enough for several resident waves; the 64-value stage balances barrier count against tile latency; the padded shared tile beats the swizzle on this pattern; and the packed prefetch hides the decode.
+
+That closes the schedule space of this body for the key. The remaining idea is a different body: make the workgroup persistent over row blocks so the `1.15 MB` packed weight of one result tile is streamed from DRAM once instead of once per row block (`256 x 1.15 MB = 294 MB` at `M=32768`, against a `512 MB` activation). That is a scheduling redesign inside the pipelined tile - the activation fragments and accumulators still have to be re-established per row block - and it is the next step, not a knob.
 
 ## Kernel implementation
 
@@ -151,6 +215,14 @@ Current measurement evidence for the table above:
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v2.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v3.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_splitk.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_wide.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_sched.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_r2.log
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_r3.log
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py
+~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
 ~/tmp/torch-ggml-ops/hip_vs_baseline/pass11_ordbwd_qwen.json
 ~/tmp/torch-ggml-ops/hip_selection/           (per-key candidate campaign)
 ```

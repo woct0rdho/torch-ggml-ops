@@ -241,93 +241,33 @@
       "controls": [
         {
           "m": 2048,
+          "n": 512,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 2048,
+          "n": 512,
+          "k": 2560,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 2048,
+          "n": 640,
+          "k": 2560,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch"
+        },
+        {
+          "m": 2048,
           "n": 2048,
           "k": 512,
           "symbol": "dense_bwd_q4_k_mt128_nt128_ki32_full_sw16"
         },
         {
           "m": 2048,
-          "n": 512,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
-        },
-        {
-          "m": 2048,
-          "n": 8192,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 2048,
           "n": 2048,
           "k": 4096,
           "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 8192,
-          "n": 2048,
-          "k": 512,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
-        },
-        {
-          "m": 8192,
-          "n": 512,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 8192,
-          "n": 8192,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
-        },
-        {
-          "m": 8192,
-          "n": 2048,
-          "k": 4096,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 32768,
-          "n": 2048,
-          "k": 512,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 32768,
-          "n": 512,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 32768,
-          "n": 8192,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
-        },
-        {
-          "m": 32768,
-          "n": 2048,
-          "k": 4096,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
-        },
-        {
-          "m": 2048,
-          "n": 512,
-          "k": 2560,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
-        },
-        {
-          "m": 2048,
-          "n": 640,
-          "k": 2560,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch"
-        },
-        {
-          "m": 2048,
-          "n": 4096,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
         },
         {
           "m": 2048,
@@ -337,9 +277,27 @@
         },
         {
           "m": 2048,
+          "n": 4096,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 2048,
           "n": 6144,
           "k": 2560,
           "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+        },
+        {
+          "m": 2048,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 2048,
+          "n": 8192,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
         },
         {
           "m": 2048,
@@ -350,8 +308,14 @@
         {
           "m": 8192,
           "n": 512,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 8192,
+          "n": 512,
           "k": 2560,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
         },
         {
           "m": 8192,
@@ -361,9 +325,15 @@
         },
         {
           "m": 8192,
-          "n": 4096,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+          "n": 2048,
+          "k": 512,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 2048,
+          "k": 4096,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
         },
         {
           "m": 8192,
@@ -373,8 +343,26 @@
         },
         {
           "m": 8192,
+          "n": 4096,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+        },
+        {
+          "m": 8192,
           "n": 6144,
           "k": 2560,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+        },
+        {
+          "m": 8192,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 8192,
+          "n": 8192,
+          "k": 2048,
           "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
         },
         {
@@ -386,6 +374,12 @@
         {
           "m": 32768,
           "n": 512,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 32768,
+          "n": 512,
           "k": 2560,
           "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch"
         },
@@ -397,9 +391,15 @@
         },
         {
           "m": 32768,
-          "n": 4096,
-          "k": 2048,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+          "n": 2048,
+          "k": 512,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 32768,
+          "n": 2048,
+          "k": 4096,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
         },
         {
           "m": 32768,
@@ -409,8 +409,26 @@
         },
         {
           "m": 32768,
+          "n": 4096,
+          "k": 2048,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+        },
+        {
+          "m": 32768,
           "n": 6144,
           "k": 2560,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
+        },
+        {
+          "m": 32768,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
+        },
+        {
+          "m": 32768,
+          "n": 8192,
+          "k": 2048,
           "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch"
         },
         {
