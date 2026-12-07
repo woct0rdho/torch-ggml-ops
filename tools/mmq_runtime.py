@@ -814,7 +814,7 @@ class FixedQ81F16D2S6QuantizerModule(_HIPModule):
         )
 
 
-class FixedHipForwardModule(ForwardModule):
+class InstalledDenseForwardModule(ForwardModule):
     """Direct prequantized launcher for the deployed dense forward control."""
 
     def __init__(

@@ -2,12 +2,12 @@
 
 import contextlib
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import torch
 
+import torch_ggml_ops
 from tools.ggtensile.family_registry import instance_name
-from tools.ggtensile.kernel_instance import KernelInstance
 from tools.mmq_correctness import CorrectnessPrerequisite, PreparedCase
 from tools.mmq_deployment_cases import DeploymentCase, public_artifact_path
 from tools.mmq_launch import (
@@ -19,8 +19,6 @@ from tools.mmq_launch import (
 
 
 def _public(case: DeploymentCase, prepared: PreparedCase) -> Any:
-    import torch_ggml_ops
-
     quant = int(prepared.tensor_types[0])
     if case.operation == "OrdinaryForward":
         assert prepared.input is not None
@@ -147,7 +145,9 @@ def _deployed(
             stack=stack,
             root=root,
             artifact=artifact,
-            instance=instance_name(cast(KernelInstance, case.instance)),
+            instance=(
+                instance_name(case.instance) if case.instance is not None else None
+            ),
             route_entries=(
                 int(route.expert_indices.numel()) if route is not None else None
             ),

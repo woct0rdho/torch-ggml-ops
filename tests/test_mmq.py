@@ -1,10 +1,10 @@
+import gguf
 import pytest
 import torch
 
 import torch_ggml_ops
-from tests.mmq_test_support import find_tensor, load_packed_rows, random_bf16
+from tests.mmq_test_support import random_bf16, synthetic_packed_weight
 from tests.model_test_cases import QWEN_Q4_DENSE_MMQ_TEST_CASE
-from tests.model_test_support import model_reader
 from torch_ggml_ops.runtime_contract import quant_workspace_elements
 
 _ROWS = 2048
@@ -13,9 +13,8 @@ _OUT_FEATURES = 512
 
 def _q4_weight() -> tuple[torch.Tensor, int]:
     case = QWEN_Q4_DENSE_MMQ_TEST_CASE
-    tensor = find_tensor(model_reader(case.model), case.tensor_name)
-    packed = load_packed_rows(tensor, _OUT_FEATURES)
-    return packed, int(tensor.tensor_type)
+    packed = synthetic_packed_weight(case.quant_type, _OUT_FEATURES, case.in_features)
+    return packed, int(gguf.GGMLQuantizationType[case.quant_type])
 
 
 def test_exact_dense_compiles_with_visible_allocations() -> None:

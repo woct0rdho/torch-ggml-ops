@@ -269,6 +269,28 @@ Expected hard failures include:
 
 The bundle does not provide runtime compilation, architecture substitution, online benchmarking, environment-variable tuning, fallback arithmetic, host reads of route values, or a compatibility dispatcher for removed public native operators.
 
+## Test and benchmark data
+
+Correctness, benchmark, and sweep runs do not read a checkpoint. Packed weights are derived from the deployment identity alone: `synthetic_packed()` draws uniform payload bytes from a seeded generator, normalises each block so the decoded tensor has the root-mean-square of a real checkpoint (`0.02`), and decodes the same bytes to build the reference. The result is finite, heavy-tailed, and reproducible, and it is exactly what the kernel consumed, so NRMSE checks and the BF16 baseline stay meaningful. Measured effect on timing: at `(2048,512,2048)` Q4_K the HIP body reads `21.494` TFLOPS on synthetic weights against `21.373` on a real checkpoint, inside the noise.
+
+## One case inventory, two implementations
+
+`public_deployment_cases()` returns one case per resolved public problem, and each case names the implementation the public launch selects for it:
+- `implementation="ggtensile"` when the GGTensile catalogs carry the key. This preference is deliberate: a tuned GGTensile kernel wins whenever one exists.
+- `implementation="hip"` otherwise: the key is served by a HIP control from the deployment catalog.
+
+The two are treated the same way where the surface is the same. `bench/` times prepared kernels: the activation quantization and the weight dequantization happen outside the timed window, and the compared implementations are the `baseline` BF16 `torch.mm` and the direct kernel (`--implementation hip` or `ggtensile`). It never benchmarks the public operator, because that surface includes the activation producer. Case selection therefore admits only keys with a prepared-kernel launch plan. A HIP-only key is exercised by the correctness tests and the sweep harnesses.
+
+## Test layers
+
+- Kernel correctness (`tests/test_public_deployment_correctness.py`): one case per deployed key, whichever implementation serves it, compared with the external oracle. One launch, one comparison. No re-runs.
+- Public-API contract (`tests/test_public_api.py`): the registered operator on one representative key per operation family. Determinism, dependence on every operand, the autograd edge, and fail-closed behaviour for an unsupported key. These are properties of the API, so they do not need one run per deployed kernel.
+- Deployment and validation (`tests/test_mmq_hip_deployment.py`, `tests/test_mmq_launch_plan.py`, `tests/test_mmq.py`, `tests/test_grouped_mmq.py`): the resolution table, launch plans, argument validation, and compilation.
+
+Splitting the layers is also what keeps the suite fast: enumerating 395 kernels matches the arithmetic (about 145 TFLOP, `7.3 s` at `20 TFLOPS`), while re-running those kernels for API invariants multiplies the launch count for no extra coverage.
+
+Routed cases declare a workload family (`qwen`, `qwen3.8`, `qwen4-35b`, `deepseek`), which selects the expert-prior law. The family is a property of the deployment key and carries no checkpoint path.
+
 ## Validation gates
 
 Changes to selected keys, bundle generation, launch packing, or public wrappers require:

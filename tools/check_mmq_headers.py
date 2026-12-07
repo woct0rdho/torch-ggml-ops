@@ -25,6 +25,8 @@ import sysconfig
 import tempfile
 from pathlib import Path
 
+import torch.utils.cpp_extension
+
 ROOT = Path(__file__).resolve().parents[1]
 CSRC = ROOT / "csrc"
 ARCH = "gfx1151"
@@ -63,8 +65,6 @@ def _is_device(relative: str) -> bool:
 
 
 def _torch_includes() -> list[str]:
-    import torch.utils.cpp_extension
-
     include_dir = Path(sysconfig.get_paths()["include"])
     return [*torch.utils.cpp_extension.include_paths(), str(include_dir)]
 

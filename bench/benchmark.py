@@ -5,7 +5,6 @@ import sys
 from contextlib import ExitStack
 from typing import cast
 
-import gguf
 import torch
 
 from bench.benchmark_baseline import prepare_baseline
@@ -41,7 +40,6 @@ def run() -> None:
         "comparison": {"first": names[0], "second": names[1]},
         "operation": args.operation,
         "device": device_info(),
-        "model": str(args.model),
         "model_family": args.model_family,
         "implementations": list(names),
         "configuration": {
@@ -57,14 +55,12 @@ def run() -> None:
         },
         "results": [],
     }
-    reader = gguf.GGUFReader(args.model)
     write_report(args.output, report)
 
     with torch.inference_mode():
         for case in cases:
             benchmark_input = prepare_input(
                 case,
-                reader,
                 expert_prior=args.expert_prior,
                 seed=args.seed,
                 route_vectors=args.route_vectors,
@@ -137,7 +133,7 @@ def run() -> None:
                     "projections": spec.projections,
                     "logical_flops": logical_flops(case, spec),
                 },
-                "inputs": input_mapping(benchmark_input, args.model),
+                "inputs": input_mapping(benchmark_input),
                 "protocol": {
                     "surface": "prepared_kernel",
                     "weight_dequantization_in_timing": False,

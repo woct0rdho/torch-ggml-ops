@@ -1,10 +1,13 @@
 """Neutral metadata for exact MMQ deployment correctness cases.
 
-This module intentionally has no dependency on `bench`. The selected keys
-come from the checked-in catalogs and deployment inventory. Tensor names are
-the stable checkpoint representatives used to materialize those exact shapes.
+This module intentionally has no dependency on `bench`. The selected keys come
+from the checked-in catalogs and deployment inventory. Each case declares the
+workload family it belongs to, which selects the expert-prior law for routed
+operations and is reported with every result. No checkpoint is referenced,
+because test and benchmark weights are derived from the case identity.
 """
 
+import hashlib
 import os
 from dataclasses import dataclass
 from functools import cache
@@ -15,16 +18,14 @@ from tools.ggtensile.family_registry import (
     problem_size_for_instance,
 )
 from tools.ggtensile.kernel_instance import KernelInstance
-from tools.mmq_deployment_spec import kernels
+from tools.mmq_deployment_spec import (
+    IMPLEMENTATION_GGTENSILE,
+    deployments,
+    kernels,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KERNEL_DIR = ROOT / "torch_ggml_ops" / "kernels" / "gfx1151"
-
-
-@dataclass(frozen=True)
-class TensorSource:
-    model_family: str
-    names: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -36,8 +37,15 @@ class DeploymentCase:
     rows: int
     out_features: int
     in_features: int
-    tensor_source: TensorSource
+    # The workload family the key belongs to. It selects the expert-prior law
+    # for routed operations and is reported with every result.
+    family: str
     instance: KernelInstance | None
+    # Which implementation the public launch selects for this key. GGTensile
+    # wins whenever its catalog carries the key. The HIP control serves the
+    # rest. That asymmetry is deliberate. Everything downstream treats the two
+    # the same way.
+    implementation: str = "ggtensile"
 
     def to_mapping(self) -> dict[str, object]:
         """Return report-safe route metadata without importing `bench`."""
@@ -49,58 +57,81 @@ class DeploymentCase:
             "M": self.rows,
             "N": self.out_features,
             "K": self.in_features,
-            "ModelFamily": self.tensor_source.model_family,
-            "Tensors": list(self.tensor_source.names),
+            "ModelFamily": self.family,
         }
 
 
-_DENSE_TENSORS = {
-    ("Q3_K", 512, 2048): TensorSource("qwen", ("blk.3.attn_k.weight",)),
-    ("Q3_K", 8192, 2048): TensorSource("qwen", ("blk.3.attn_q.weight",)),
-    ("Q4_K", 512, 2048): TensorSource("qwen", ("blk.5.ffn_gate_shexp.weight",)),
-    ("Q4_K", 2048, 512): TensorSource("qwen", ("blk.5.ffn_down_shexp.weight",)),
-    ("Q4_K", 2048, 4096): TensorSource("qwen", ("blk.3.attn_output.weight",)),
-    ("Q4_K", 8192, 2048): TensorSource("qwen", ("blk.39.attn_q.weight",)),
-    ("Q5_K", 512, 2048): TensorSource("qwen", ("blk.0.ffn_gate_shexp.weight",)),
-    ("Q5_K", 2048, 512): TensorSource("qwen", ("blk.0.ffn_down_shexp.weight",)),
-    ("Q6_K", 248320, 2048): TensorSource("qwen", ("output.weight",)),
-    ("Q8_0", 1024, 4096): TensorSource("deepseek", ("blk.0.attn_q_a.weight",)),
-    ("Q8_0", 32768, 1024): TensorSource("deepseek", ("blk.0.attn_q_b.weight",)),
-    ("Q8_0", 512, 4096): TensorSource("deepseek", ("blk.0.attn_kv.weight",)),
-    ("Q8_0", 4096, 8192): TensorSource("deepseek", ("blk.0.attn_output_b.weight",)),
-    ("Q8_0", 2048, 4096): TensorSource("deepseek", ("blk.0.ffn_gate_shexp.weight",)),
-    ("Q8_0", 4096, 2048): TensorSource("deepseek", ("blk.0.ffn_down_shexp.weight",)),
-    ("Q8_0", 129280, 4096): TensorSource("deepseek", ("output.weight",)),
+_DENSE_WORKLOADS: dict[tuple[str, int, int], str] = {
+    ("IQ4_NL", 2560, 640): "qwen3.8",
+    ("IQ4_XS", 512, 2560): "qwen3.8",
+    ("IQ4_XS", 640, 2560): "qwen3.8",
+    ("IQ4_XS", 2560, 2560): "qwen3.8",
+    ("IQ4_XS", 2560, 6144): "qwen3.8",
+    ("IQ4_XS", 6144, 2560): "qwen3.8",
+    ("IQ4_XS", 10240, 2560): "qwen3.8",
+    ("IQ4_XS", 12288, 2560): "qwen3.8",
+    ("Q2_0", 640, 2560): "qwen3.8",
+    ("Q2_0", 2560, 640): "qwen3.8",
+    ("Q2_0", 6144, 2560): "qwen3.8",
+    ("Q2_0", 10240, 2560): "qwen3.8",
+    ("Q2_0", 12288, 2560): "qwen3.8",
+    ("Q3_K", 512, 2048): "qwen",
+    ("Q3_K", 512, 2560): "qwen3.8",
+    ("Q3_K", 640, 2560): "qwen3.8",
+    ("Q3_K", 2048, 4096): "qwen",
+    ("Q3_K", 2560, 6144): "qwen3.8",
+    ("Q3_K", 4096, 2048): "qwen",
+    ("Q3_K", 6144, 2560): "qwen3.8",
+    ("Q3_K", 8192, 2048): "qwen",
+    ("Q3_K", 10240, 2560): "qwen3.8",
+    ("Q3_K", 12288, 2560): "qwen3.8",
+    ("Q4_0", 2560, 640): "qwen3.8",
+    ("Q4_K", 512, 2048): "qwen",
+    ("Q4_K", 512, 2560): "qwen3.8",
+    ("Q4_K", 640, 2560): "qwen3.8",
+    ("Q4_K", 2048, 512): "qwen",
+    ("Q4_K", 2048, 4096): "qwen",
+    ("Q4_K", 2560, 6144): "qwen3.8",
+    ("Q4_K", 4096, 2048): "qwen",
+    ("Q4_K", 6144, 2560): "qwen3.8",
+    ("Q4_K", 8192, 256): "qwen4-35b",
+    ("Q4_K", 8192, 2048): "qwen",
+    ("Q4_K", 10240, 2560): "qwen3.8",
+    ("Q5_0", 2560, 640): "qwen3.8",
+    ("Q5_K", 512, 2048): "qwen",
+    ("Q5_K", 512, 2560): "qwen3.8",
+    ("Q5_K", 640, 2560): "qwen3.8",
+    ("Q5_K", 2048, 512): "qwen",
+    ("Q5_K", 2560, 6144): "qwen3.8",
+    ("Q5_K", 8192, 2048): "qwen",
+    ("Q5_K", 248320, 2048): "qwen4-35b",
+    ("Q5_K", 248320, 2560): "qwen3.8",
+    ("Q6_K", 512, 2560): "qwen3.8",
+    ("Q6_K", 640, 2560): "qwen3.8",
+    ("Q6_K", 2560, 6144): "qwen3.8",
+    ("Q6_K", 248320, 2048): "qwen",
+    ("Q8_0", 512, 4096): "deepseek",
+    ("Q8_0", 1024, 4096): "deepseek",
+    ("Q8_0", 2048, 4096): "deepseek",
+    ("Q8_0", 2560, 640): "qwen3.8",
+    ("Q8_0", 4096, 2048): "deepseek",
+    ("Q8_0", 4096, 8192): "deepseek",
+    ("Q8_0", 32768, 1024): "deepseek",
+    ("Q8_0", 129280, 4096): "deepseek",
 }
 
-_GROUPED_TENSORS = {
-    ("single", "Q4_K", 2048, 512): TensorSource(
-        "qwen", ("blk.2.ffn_down_exps.weight",)
-    ),
-    ("single", "Q5_K", 2048, 512): TensorSource(
-        "qwen", ("blk.0.ffn_down_exps.weight",)
-    ),
-    ("single", "IQ2_S", 2048, 512): TensorSource(
-        "qwen", ("blk.10.ffn_down_exps.weight",)
-    ),
-    ("single", "Q2_K", 4096, 2048): TensorSource(
-        # blk.0-2 are hash-routed layers. The benchmark samples a learned layer
-        # so the inferred learned prior matches the weights being measured.
-        "deepseek",
-        ("blk.3.ffn_down_exps.weight",),
-    ),
-    ("pair", "Q3_K", 512, 2048): TensorSource(
-        "qwen", ("blk.0.ffn_gate_exps.weight", "blk.0.ffn_up_exps.weight")
-    ),
-    ("pair", "IQ2_S", 512, 2048): TensorSource(
-        "qwen", ("blk.10.ffn_gate_exps.weight", "blk.10.ffn_up_exps.weight")
-    ),
-    ("pair", "IQ2_XXS", 2048, 4096): TensorSource(
-        "deepseek", ("blk.3.ffn_gate_exps.weight", "blk.3.ffn_up_exps.weight")
-    ),
-    ("fixed", "Q8_0", 1024, 4096): TensorSource(
-        "deepseek", ("blk.0.attn_output_a.weight",)
-    ),
+_GROUPED_WORKLOADS: dict[tuple[str, str, int, int], str] = {
+    ("single", "Q4_K", 2048, 512): "qwen",
+    ("single", "Q5_K", 2048, 512): "qwen",
+    ("single", "IQ2_S", 2048, 512): "qwen",
+    ("single", "Q2_K", 4096, 2048): "deepseek",
+    ("single", "Q2_0", 2560, 640): "qwen3.8",
+    ("single", "Q2_0", 640, 2560): "qwen3.8",
+    ("pair", "Q3_K", 512, 2048): "qwen",
+    ("pair", "IQ2_S", 512, 2048): "qwen",
+    ("pair", "IQ2_XXS", 2048, 4096): "deepseek",
+    ("pair", "Q2_0", 640, 2560): "qwen3.8",
+    ("fixed", "Q8_0", 1024, 4096): "deepseek",
 }
 
 
@@ -112,57 +143,100 @@ def _geometry(item) -> tuple[str, int, int, int]:
     return quant, problem.m, problem.n, problem.k
 
 
-def _source(item, quant: str, out_features: int, in_features: int) -> TensorSource:
-    if item.operation in {"OrdinaryForward", "OrdinaryBackward"}:
-        result = _DENSE_TENSORS.get((quant, out_features, in_features))
-    else:
-        kind = (
-            "fixed"
-            if item.operation.startswith("Fixed")
-            else "pair"
-            if item.operation.endswith("Pair")
-            else "single"
-        )
-        result = _GROUPED_TENSORS.get((kind, quant, out_features, in_features))
-    if result is None:
+def grouped_workload(
+    operation: str, quant_type: str, out_features: int, in_features: int
+) -> str:
+    """Return the workload family of a routed deployment key."""
+
+    kind = (
+        "fixed"
+        if operation.startswith("Fixed")
+        else "pair"
+        if operation.endswith("Pair")
+        else "single"
+    )
+    family = _GROUPED_WORKLOADS.get((kind, quant_type, out_features, in_features))
+    if family is None:
         raise ValueError(
-            f"no tensor source for {item.operation} {quant} "
+            f"no workload family for {operation} {quant_type} "
             f"N={out_features} K={in_features}"
         )
-    return result
+    return family
 
 
 @cache
 def public_deployment_cases() -> tuple[DeploymentCase, ...]:
+    """One case per resolved public problem, whichever path serves it."""
+
+    items = kernels()
     result: list[DeploymentCase] = []
-    for item in kernels():
-        if item.instance is None or item.operation is None:
-            continue
-        quant, rows, out_features, in_features = _geometry(item)
+    for entry in deployments(items):
+        kernel = items[entry.kernel_index]
+        implementation = (
+            "ggtensile" if entry.implementation == IMPLEMENTATION_GGTENSILE else "hip"
+        )
+        identity = (
+            instance_hash(kernel.instance)
+            if kernel.instance is not None
+            else _key_identity(
+                entry.operation, entry.quant_type, entry.m, entry.n, entry.k
+            )
+        )
         result.append(
             DeploymentCase(
-                item.operation,
-                instance_hash(item.instance),
-                item.symbol,
-                quant,
-                rows,
-                out_features,
-                in_features,
-                _source(item, quant, out_features, in_features),
-                item.instance,
+                entry.operation,
+                identity,
+                kernel.symbol,
+                entry.quant_type,
+                entry.m,
+                entry.n,
+                entry.k,
+                _family_for(entry.operation, entry.quant_type, entry.n, entry.k),
+                kernel.instance,
+                implementation,
             )
         )
     return tuple(result)
 
 
-def case_for_instance(operation: str, instance: KernelInstance) -> DeploymentCase:
-    identity = instance_hash(instance)
+def _key_identity(operation: str, quant_type: str, rows: int, n: int, k: int) -> str:
+    return hashlib.sha256(
+        f"{operation}|{quant_type}|{rows}|{n}|{k}".encode()
+    ).hexdigest()[:16]
+
+
+@cache
+def case_for_key(
+    operation: str, quant_type: str, rows: int, n: int, k: int
+) -> DeploymentCase:
+    """Return the deployed case for one exact key."""
+
     for case in public_deployment_cases():
-        if case.operation == operation and case.identity == identity:
+        if (
+            case.operation == operation
+            and case.quant_type == quant_type
+            and case.rows == rows
+            and case.out_features == n
+            and case.in_features == k
+        ):
             return case
     raise ValueError(
-        f"{operation} kernel {identity} is not a public deployment instance"
+        f"no deployed case for {operation} {quant_type} M={rows} N={n} K={k}"
     )
+
+
+def _family_for(
+    operation: str, quant_type: str, out_features: int, in_features: int
+) -> str:
+    if operation in {"OrdinaryForward", "OrdinaryBackward"}:
+        family = _DENSE_WORKLOADS.get((quant_type, out_features, in_features))
+        if family is None:
+            raise ValueError(
+                f"no workload family for {operation} {quant_type} "
+                f"N={out_features} K={in_features}"
+            )
+        return family
+    return grouped_workload(operation, quant_type, out_features, in_features)
 
 
 def public_artifact_path(case: DeploymentCase, root: Path | None = None) -> Path:
@@ -177,21 +251,6 @@ def public_artifact_path(case: DeploymentCase, root: Path | None = None) -> Path
         if candidate.is_file():
             return candidate
     return roots[0] / f"{case.symbol}.hsaco"
-
-
-def model_path(source: TensorSource) -> Path:
-    if source.model_family == "qwen":
-        return Path(
-            os.environ.get(
-                "GGUF_MMQ_TEST_MODEL",
-                "~/models/qwen3.6/Qwen3.6-35B-A3B-APEX-I-Mini.gguf",
-            )
-        ).expanduser()
-    return Path(
-        os.environ.get(
-            "GGUF_DEEPSEEK_MMQ_TEST_MODEL", "~/models/ds4/DeepSeek-V4-Flash-IQ2XXS.gguf"
-        )
-    ).expanduser()
 
 
 def operation_counts() -> dict[str, int]:

@@ -74,10 +74,10 @@ from tools.mmq_runtime import (
     BackwardModule,
     FixedGroupedQ8BackwardModule,
     FixedGroupedQ8ForwardModule,
-    FixedHipForwardModule,
     ForwardModule,
     GroupedBackwardModule,
     GroupedForwardModule,
+    InstalledDenseForwardModule,
     InstalledFixedGroupedQ8BackwardModule,
     InstalledFixedGroupedQ8ForwardModule,
     InstalledGroupedForwardModule,
@@ -448,7 +448,7 @@ def build_launcher(
                     _instance(instance),
                 )
                 if not hip
-                else FixedHipForwardModule(problem, case.quant_type, spec, root)
+                else InstalledDenseForwardModule(problem, case.quant_type, spec, root)
             )
         )
     elif operation == "OrdinaryBackward":

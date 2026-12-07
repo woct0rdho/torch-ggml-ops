@@ -5,8 +5,6 @@ import torch
 import torch_ggml_ops
 from tests.grouped_mmq_test_support import load_expert_weight
 from tests.mmq_test_support import random_bf16
-from tests.model_test_cases import QWEN_MODEL
-from tests.model_test_support import model_reader
 from torch_ggml_ops.runtime_contract import (
     paired_row_task_capacity,
     quant_workspace_elements,
@@ -24,29 +22,16 @@ def _route() -> tuple[torch.Tensor, torch.Tensor]:
 
 @pytest.fixture(scope="module")
 def q4_down() -> tuple[torch.Tensor, gguf.GGMLQuantizationType, int]:
-    packed, quant_type, in_features = load_expert_weight(
-        model_reader(QWEN_MODEL),
-        "blk.2.ffn_down_exps.weight",
-        num_experts=8,
-        out_features=2048,
-    )
-    return packed, quant_type, in_features
+    return load_expert_weight("Q4_K", experts=8, out_features=2048, in_features=512)
 
 
 @pytest.fixture(scope="module")
 def iq2_s_pair() -> tuple[torch.Tensor, torch.Tensor, gguf.GGMLQuantizationType, int]:
-    reader = model_reader(QWEN_MODEL)
     gate, quant_type, in_features = load_expert_weight(
-        reader,
-        "blk.10.ffn_gate_exps.weight",
-        num_experts=_EXPERTS,
-        out_features=512,
+        "IQ2_S", experts=_EXPERTS, out_features=512, in_features=2048, seed=1
     )
     up, _, _ = load_expert_weight(
-        reader,
-        "blk.10.ffn_up_exps.weight",
-        num_experts=_EXPERTS,
-        out_features=512,
+        "IQ2_S", experts=_EXPERTS, out_features=512, in_features=2048, seed=2
     )
     return gate, up, quant_type, in_features
 

@@ -12,7 +12,6 @@ hidden size, its expert intermediate size and the rank-4 LoRA factor, and the th
 `top_k * physical_batch * sequence_length` of the family's own law.
 """
 
-import re
 from collections.abc import Iterator
 
 import pytest
@@ -22,8 +21,6 @@ from bench.workload_prior import (
     expert_prior_top_k,
     profile_for_routed_rows,
 )
-from tests.model_test_cases import DEEPSEEK_MODEL
-from tests.model_test_support import model_reader
 from tools.aiter_gmm_heuristics import (
     _GMM_CONFIGS,
     _PTGMM_CONFIGS,
@@ -59,7 +56,6 @@ CONFIG_FIELDS = frozenset(
 ROUTED_CASES = tuple(
     case for case in public_deployment_cases() if case.operation.startswith("Grouped")
 )
-BLOCK = re.compile(r"blk\.(\d+)\.")
 
 
 def gmm_shapes(hidden: int, inter: int) -> tuple[tuple[int, int, bool], ...]:
@@ -216,13 +212,13 @@ def test_the_table_holds_exactly_the_routed_inventory(family):
 def test_every_routed_deployment_case_is_in_the_inventory(case):
     """The deployment inventory is a subset of the routed inventory, for every family.
 
-    A routed deployment case is a real tensor of a real checkpoint, so it cannot ask for a key the table
+    A routed deployment case has a fixed geometry, so it cannot ask for a key the table
     has never seen. The reverse does not hold and is not asserted: the table also carries the base shapes
     and the LoRA factors that the packed path does not yet call, which is what
     `test_the_table_holds_exactly_the_routed_inventory` pins instead.
     """
 
-    family = case.tensor_source.model_family
+    family = case.family
     rows, k, n, transposed = _gmm_key(case)
     assert rows in {routed_rows(family, batch) for batch in PHYSICAL_BATCHES}
     gmm, _ = installed(LEARNED_PRIOR_FOR_FAMILY[family])
@@ -278,22 +274,3 @@ def test_every_table_value_is_a_config():
         assert isinstance(values, tuple), key
         assert len(values) == len(CONFIG_FIELDS), key
         assert all(isinstance(value, int) and value >= 1 for value in values), key
-
-
-def test_deepseek_routed_cases_sample_learned_layers():
-    reader = model_reader(DEEPSEEK_MODEL)
-    field = reader.fields.get("deepseek4.hash_layer_count")
-    if field is None:
-        pytest.skip("the model does not declare hash layers")
-    hash_layers = int(field.contents())
-    deepseek_cases = [
-        case for case in ROUTED_CASES if case.tensor_source.model_family == "deepseek"
-    ]
-    assert deepseek_cases, "no DeepSeek routed cases are registered"
-    for case in deepseek_cases:
-        for name in case.tensor_source.names:
-            match = BLOCK.match(name)
-            assert match is not None, name
-            assert int(match.group(1)) >= hash_layers, (
-                f"{case.operation} {case.quant_type} samples hash layer {name}"
-            )

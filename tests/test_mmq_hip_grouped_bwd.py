@@ -12,6 +12,7 @@ from tools.mmq_hip_grouped_bwd import (
     InstalledGroupedBackwardControl,
     InstalledGroupedBackwardRowTaskControl,
 )
+from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskControl
 from tools.mmq_hip_launchers import is_row_task_body
 from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_control
 
@@ -176,11 +177,6 @@ def test_generated_controls_include_the_header_that_defines_their_body() -> None
 
 def test_row_task_column_tiles_cover_their_family_width() -> None:
     """Every declared column tile must divide the width the body is launched over."""
-
-    from tools.mmq_hip_grouped_bwd import InstalledGroupedBackwardRowTaskControl
-    from tools.mmq_hip_grouped_pair_bwd import (
-        InstalledGroupedBackwardPairRowTaskControl,
-    )
 
     pair_tiles = InstalledGroupedBackwardPairRowTaskControl.COLUMN_TILES
     pair_widths = InstalledGroupedBackwardPairRowTaskControl.IN_FEATURES

@@ -115,7 +115,7 @@ LEARNED_FAMILIES = {
     ExpertPrior.DeepSeekLearned: "deepseek",
 }
 # One learned law per routed family, derived from the map above so there is one source of truth. The
-# family is declared by the workload (deployment case, checkpoint, training module). Nothing infers it
+# family is declared by the workload (deployment case, training module). Nothing infers it
 # from a matrix key or a quantization type, because two families share both (`qwen` and `qwen4-35b` are
 # the same 256-expert top-8 geometry and both carry IQ2_S experts).
 LEARNED_PRIOR_FOR_FAMILY = {

@@ -9,12 +9,11 @@ to launch. This module only wires those prepared launches into benchmark
 
 import contextlib
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from bench.benchmark_common import Implementation
 from bench.benchmark_data import RouteSelection
 from tools.ggtensile.family_registry import instance_name
-from tools.ggtensile.kernel_instance import KernelInstance
 from tools.mmq_correctness import PreparedCase
 from tools.mmq_deployment_cases import DeploymentCase, public_artifact_path
 from tools.mmq_launch import (
@@ -73,8 +72,15 @@ def _prepare_case(
         if case.operation in FORWARD_OPERATIONS and prepared.input is not None
         else prepared.grad_outputs[0].device
     )
+    implementations: dict[str, Implementation] = {}
     launchers: dict[str, dict[int | None, Launcher]] = {}
     for name in names:
+        if name in {"hip", "ggtensile"} and case.instance is None:
+            raise ValueError(
+                f"{case.operation} {case.quant_type} M={case.rows} N={case.out_features} "
+                f"K={case.in_features} is a HIP-only key with no prepared-kernel "
+                "launch plan. bench/ times prepared kernels only"
+            )
         entries = (
             (None,)
             if case.operation in ROUTE_FREE_OPERATIONS
@@ -88,14 +94,15 @@ def _prepare_case(
                 stack=stack,
                 root=hip_root,
                 artifact=artifact,
-                instance=instance_name(cast(KernelInstance, case.instance)),
+                instance=(
+                    instance_name(case.instance) if case.instance is not None else None
+                ),
                 route_entries=count,
                 workspace=workspace,
             )
             for count in entries
         }
 
-    implementations: dict[str, Implementation] = {}
     for name in names:
         by_entries = launchers[name]
         if case.operation in ROUTE_FREE_OPERATIONS:

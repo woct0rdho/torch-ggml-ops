@@ -1,10 +1,8 @@
 """Materialize packed inputs and optional BF16 baseline weights."""
 
 from dataclasses import dataclass
-from pathlib import Path
 
 import gguf
-import numpy as np
 import torch
 
 from bench.benchmark_routes import (
@@ -12,7 +10,7 @@ from bench.benchmark_routes import (
     make_route_tensors,
 )
 from tools.gguf_dequant_compat import dequantize_logical
-from tools.mmq_correctness import PreparedCase, RouteData
+from tools.mmq_correctness import PreparedCase, RouteData, synthetic_packed
 from tools.mmq_deployment_cases import DeploymentCase
 from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
 
@@ -53,13 +51,6 @@ def _packed_shape(case: DeploymentCase) -> tuple[int, ...]:
     return 256, case.out_features, row_bytes
 
 
-def _find_tensor(reader: gguf.GGUFReader, name: str) -> gguf.ReaderTensor:
-    tensor = next((item for item in reader.tensors if item.name == name), None)
-    if tensor is None:
-        raise KeyError(f"GGUF tensor not found: {name}")
-    return tensor
-
-
 def _random_bf16(shape: tuple[int, ...], seed: int) -> torch.Tensor:
     generator = torch.Generator(device="cuda").manual_seed(seed)
     return torch.randn(shape, generator=generator, device="cuda", dtype=torch.bfloat16)
@@ -96,45 +87,36 @@ def _route_metadata(distributions) -> dict[str, object]:
 
 def prepare_input(
     case: DeploymentCase,
-    reader: gguf.GGUFReader,
     *,
     expert_prior: str | None,
     seed: int,
     route_vectors: int = 1,
     materialize_baseline: bool = False,
 ) -> BenchmarkInput:
-    expected_shape = _packed_shape(case)
-    packed_weights = []
-    tensor_types = []
-    tensor_shapes = []
-    for name in case.tensor_source.names:
-        tensor = _find_tensor(reader, name)
-        if tensor.tensor_type.name != case.quant_type:
-            raise ValueError(
-                f"{name} has {tensor.tensor_type.name}, expected {case.quant_type}"
-            )
-        host = np.array(tensor.data, dtype=np.uint8, copy=True, order="C")
-        physical_shape = tuple(int(value) for value in host.shape)
-        allowed_shapes = {expected_shape}
-        if case.operation.startswith("Fixed"):
-            allowed_shapes.add(
-                (expected_shape[0] * expected_shape[1], expected_shape[2])
-            )
-        if physical_shape not in allowed_shapes:
-            raise ValueError(
-                f"{name} physical shape {physical_shape} is not one of "
-                f"{sorted(allowed_shapes)}"
-            )
-        packed_weights.append(
-            torch.from_numpy(host.reshape(expected_shape)).to("cuda").contiguous()
-        )
-        tensor_types.append(tensor.tensor_type)
-        tensor_shapes.append(tuple(int(value) for value in tensor.data.shape))
-
     # One stable seed per case derives both the input tensors and the route bank,
     # so cases never share a random stream. The two consumers draw from different
     # generators (torch CUDA for inputs, numpy for routes).
     case_seed = (seed ^ int(case.identity[-8:], 16)) & 0xFFFFFFFF
+
+    expected_shape = _packed_shape(case)
+    count = 2 if case.operation.endswith("Pair") else 1
+    planes = expected_shape[0] if len(expected_shape) == 3 else 1
+    packed_weights = [
+        torch.from_numpy(
+            synthetic_packed(
+                case.quant_type,
+                case.out_features,
+                case.in_features,
+                planes=planes,
+                seed=case_seed + index,
+            ).reshape(expected_shape)
+        )
+        .to("cuda")
+        .contiguous()
+        for index in range(count)
+    ]
+    tensor_types = [gguf.GGMLQuantizationType[case.quant_type]] * count
+    tensor_shapes = [expected_shape] * count
 
     route = None
     route_bank = None
@@ -203,11 +185,10 @@ def prepare_input(
     )
 
 
-def input_mapping(value: BenchmarkInput, model: Path) -> dict[str, object]:
+def input_mapping(value: BenchmarkInput) -> dict[str, object]:
     prepared = value.prepared
     return {
-        "model": str(model),
-        "tensor_names": list(prepared.case.tensor_source.names),
+        "weights": "synthetic",
         "physical_tensor_shapes": [list(shape) for shape in value.tensor_shapes],
         "case_seed": value.case_seed,
         "input_shape": list(prepared.input.shape)

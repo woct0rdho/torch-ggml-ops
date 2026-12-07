@@ -64,8 +64,11 @@ def parse_args() -> argparse.Namespace:
         required=True,
         help="repeat twice to choose the two implementations to benchmark",
     )
-    parser.add_argument("--model", type=Path, required=True)
-    parser.add_argument("--model-family", choices=("qwen", "deepseek"), required=True)
+    parser.add_argument(
+        "--model-family",
+        choices=("qwen", "qwen3.8", "qwen4-35b", "deepseek"),
+        required=True,
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument(
@@ -107,8 +110,6 @@ def parse_args() -> argparse.Namespace:
         parser.error(
             "--implementation must be given exactly twice with distinct values"
         )
-    if not args.model.is_file():
-        parser.error(f"GGUF model not found: {args.model}")
     if args.expert_prior is not None and not args.expert_prior.startswith(
         f"{args.model_family}-"
     ):
@@ -128,10 +129,19 @@ def parse_args() -> argparse.Namespace:
 def select_cases(
     operation: str, family: str, selectors: list[str]
 ) -> tuple[DeploymentCase, ...]:
+    """Return the cases `bench/` can time: prepared kernels of one family.
+
+    `bench/` times a prepared kernel surface, so the activation quantization is
+    outside the timed window. A HIP-only key has no prepared-kernel launch plan
+    in Python. It is covered by the correctness tests and the sweep harness.
+    """
+
     cases = tuple(
         case
         for case in public_deployment_cases()
-        if case.operation == operation and case.tensor_source.model_family == family
+        if case.operation == operation
+        and case.family == family
+        and case.instance is not None
     )
     if not selectors:
         return cases
@@ -142,8 +152,7 @@ def select_cases(
             raise ValueError(
                 f"case selector {selector!r} matched {len(matches)} {operation} cases"
             )
-        if matches[0] not in selected:
-            selected.append(matches[0])
+        selected.append(matches[0])
     return tuple(selected)
 
 

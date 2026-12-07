@@ -2,13 +2,7 @@ import pytest
 import torch
 
 import torch_ggml_ops
-from tests.mmq_test_support import (
-    find_tensor,
-    load_packed_fixed_groups,
-    random_bf16,
-)
-from tests.model_test_cases import DEEPSEEK_MODEL
-from tests.model_test_support import model_reader
+from tests.mmq_test_support import random_bf16, synthetic_packed_weight
 
 _TOKENS = 2048
 _GROUPS = 8
@@ -18,14 +12,8 @@ _IN_FEATURES = 4096
 
 @pytest.fixture(scope="module")
 def fixed_q8() -> torch.Tensor:
-    tensor = find_tensor(model_reader(DEEPSEEK_MODEL), "blk.0.attn_output_a.weight")
-    packed = load_packed_fixed_groups(
-        tensor,
-        groups=_GROUPS,
-        group_out_features=_OUT_FEATURES,
-        out_features=_OUT_FEATURES,
-    )
-    return packed
+    weight = synthetic_packed_weight("Q8_0", _OUT_FEATURES, _IN_FEATURES)
+    return weight.repeat(_GROUPS, 1, 1).contiguous()
 
 
 def test_exact_fixed_q8_compiles(

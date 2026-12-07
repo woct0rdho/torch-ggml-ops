@@ -1,72 +1,56 @@
-import warnings
+"""Shared helpers for the kernel tests.
 
-import gguf
-import numpy as np
+Weights are derived from the case identity, so the tests do not read a
+checkpoint: the packed bytes and the reference come from the same generator, and
+the decoded tensor has the magnitude of a real checkpoint.
+"""
+
 import torch
 
+from tools.mmq_correctness import synthetic_packed
 
-def find_tensor(reader: gguf.GGUFReader, name: str) -> gguf.ReaderTensor:
-    tensor = next(
-        (tensor for tensor in reader.tensors if tensor.name == name),
-        None,
+
+def synthetic_packed_weight(
+    quant_type: str,
+    out_features: int,
+    in_features: int,
+    *,
+    seed: int = 0,
+) -> torch.Tensor:
+    """Packed weights for one dense deployment shape."""
+
+    return (
+        torch.from_numpy(
+            synthetic_packed(quant_type, out_features, in_features, seed=seed)
+        )
+        .to("cuda")
+        .contiguous()
     )
-    if tensor is None:
-        raise KeyError(f"GGUF tensor not found: {name}")
-    return tensor
 
 
-def _to_cuda_uint8(data: np.ndarray) -> torch.Tensor:
-    # GGUF payloads are read-only memmap views. Share the host buffer and let
-    # the device copy own the data instead of duplicating it on the host first.
-    host = np.ascontiguousarray(data, dtype=np.uint8)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)
-        return torch.from_numpy(host).to("cuda")
-
-
-def load_packed_tensor(
-    tensor: gguf.ReaderTensor,
-    out_features: int | None = None,
-) -> torch.Tensor:
-    data = tensor.data if out_features is None else tensor.data[:out_features]
-    return _to_cuda_uint8(data)
-
-
-def load_packed_rows(
-    tensor: gguf.ReaderTensor,
+def synthetic_packed_bank(
+    quant_type: str,
+    experts: int,
     out_features: int,
+    in_features: int,
     *,
-    row_offset: int = 0,
-    expert: int = 0,
+    seed: int = 0,
 ) -> torch.Tensor:
-    rows = tensor.data[expert] if tensor.data.ndim == 3 else tensor.data
-    return _to_cuda_uint8(rows[row_offset : row_offset + out_features])
+    """Packed weights for a routed bank of `experts` experts."""
 
-
-def load_packed_experts(
-    tensor: gguf.ReaderTensor,
-    *,
-    num_experts: int = 8,
-    out_features: int = 37,
-    row_offset: int = 0,
-) -> torch.Tensor:
-    row_slice = slice(row_offset, row_offset + out_features)
-    if tensor.data.ndim == 3:
-        data = tensor.data[:num_experts, row_slice]
-    else:
-        data = np.repeat(tensor.data[row_slice][None, ...], num_experts, axis=0)
-    return _to_cuda_uint8(data)
-
-
-def load_packed_fixed_groups(
-    tensor: gguf.ReaderTensor,
-    *,
-    groups: int,
-    group_out_features: int,
-    out_features: int,
-) -> torch.Tensor:
-    grouped = tensor.data.reshape(groups, group_out_features, tensor.data.shape[-1])
-    return _to_cuda_uint8(grouped[:, :out_features])
+    return (
+        torch.from_numpy(
+            synthetic_packed(
+                quant_type,
+                out_features,
+                in_features,
+                planes=experts,
+                seed=seed,
+            )
+        )
+        .to("cuda")
+        .contiguous()
+    )
 
 
 def random_bf16(
@@ -94,11 +78,3 @@ def assert_normalized_rmse(
     reference_rms = expected.float().square().mean().sqrt()
     assert torch.isfinite(actual).all()
     assert (error_rms / reference_rms).item() < maximum
-
-
-def assert_fused_pair_close(
-    actual: torch.Tensor,
-    expected: torch.Tensor,
-) -> None:
-    assert_normalized_rmse(actual, expected, maximum=5e-5)
-    assert (actual.float() - expected.float()).abs().max().item() <= 2**-12

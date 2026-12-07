@@ -7,15 +7,18 @@ from tools.ggtensile.grouped_mmq_fwd_pair_model import (
 )
 from tools.ggtensile.kernel_instance import KernelInstance
 from tools.mmq_deployment_bundle import kernels
-from tools.mmq_deployment_spec import deployments, header_text, hip_only_keys
+from tools.mmq_deployment_spec import (
+    _routed_hip_deployments,
+    deployments,
+    header_text,
+    hip_only_keys,
+)
 from tools.mmq_deployment_spec import kernels as public_kernels
+from tools.mmq_hip_deployment import select_hip_control
 
 
 def _hip_selected_symbols() -> set[str]:
     """Return the HIP control symbols the resolution selects."""
-
-    from tools.mmq_deployment_spec import _routed_hip_deployments
-    from tools.mmq_hip_deployment import select_hip_control
 
     symbols = {entry.symbol for entry in _routed_hip_deployments()}
     for key in hip_only_keys():

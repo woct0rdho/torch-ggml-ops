@@ -1,12 +1,11 @@
 """Shared numerical correctness primitives for MMQ tests and benchmarks."""
 
 import math
-import os
 import struct
+import zlib
 from collections.abc import Sequence
 from dataclasses import dataclass
-from functools import cache
-from pathlib import Path
+from functools import lru_cache
 
 import gguf
 import numpy as np
@@ -16,7 +15,7 @@ from aiter.ops.triton.gemm.grouped.gmm import gmm
 from tools.aiter_gmm_heuristics import gmm_config
 from tools.ggtensile.grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec
 from tools.gguf_dequant_compat import dequantize_logical
-from tools.mmq_deployment_cases import DeploymentCase, model_path
+from tools.mmq_deployment_cases import DeploymentCase
 from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
 
 CONTROL_NRMSE_LIMIT = 5e-4
@@ -151,44 +150,6 @@ def assert_external_reference(
     return metrics
 
 
-def assert_implementation_equivalence(
-    actual: torch.Tensor,
-    expected: torch.Tensor,
-    label: str,
-    *,
-    maximum: float = CONTROL_NRMSE_LIMIT,
-    maximum_absolute: float | None = None,
-) -> dict[str, object]:
-    metrics = error_metrics(actual, expected)
-    normalized = metrics["normalized_rmse"]
-    absolute = metrics["max_absolute_error"]
-    if metrics["finite"] is not True or not isinstance(normalized, float):
-        raise AssertionError(f"{label}: non-finite output: {metrics}")
-    if normalized > maximum:
-        raise AssertionError(
-            f"{label}: implementation-equivalence NRMSE {normalized:.6e} "
-            f"exceeds {maximum:.6e}: {metrics}"
-        )
-    if maximum_absolute is not None and (
-        not isinstance(absolute, float) or absolute > maximum_absolute
-    ):
-        raise AssertionError(
-            f"{label}: maximum absolute error {absolute} exceeds "
-            f"{maximum_absolute}: {metrics}"
-        )
-    return metrics
-
-
-def assert_repeat(first: torch.Tensor, second: torch.Tensor, label: str) -> None:
-    if int(torch.count_nonzero(first != second)):
-        raise AssertionError(f"{label}: repeated launch changed the output")
-
-
-def assert_changed(before: torch.Tensor, after: torch.Tensor, label: str) -> None:
-    if not int(torch.count_nonzero(before != after)):
-        raise AssertionError(f"{label}: input mutation did not affect the output")
-
-
 def _packed_shape(case: DeploymentCase) -> tuple[int, ...]:
     # Backward/grouped deployment tables include the IQ2 physical layouts.
     # Using the superset here keeps packed-shape derivation independent of the
@@ -202,97 +163,124 @@ def _packed_shape(case: DeploymentCase) -> tuple[int, ...]:
     return 256, case.out_features, row_bytes
 
 
-def _data_mode(mode: str | None) -> str:
-    selected = mode or os.environ.get("MMQ_NUMERICAL_DATA", "model")
-    if selected not in {"model", "synthetic"}:
-        raise ValueError("MMQ_NUMERICAL_DATA must be 'model' or 'synthetic'")
-    return selected
-
-
-@cache
-def _reader(path: Path) -> gguf.GGUFReader:
-    return gguf.GGUFReader(path)
-
-
-def _find_tensor(reader: gguf.GGUFReader, name: str) -> gguf.ReaderTensor:
-    tensor = next((item for item in reader.tensors if item.name == name), None)
-    if tensor is None:
-        raise CorrectnessPrerequisite(f"GGUF tensor is missing: {name}")
-    return tensor
-
-
 def _half_bytes(value: float) -> bytes:
     return struct.pack("<e", value)
 
 
-def _synthetic_block(quant_type: str, variant: int) -> np.ndarray:
-    """Build a small valid, nonzero block for each deployed GGUF format."""
-    code = 1 + variant
+# Byte offsets of the fp16 global scale (and the K-quant minimum scale) inside
+# one packed block. Used only to normalise synthetic blocks to a realistic
+# magnitude. The kernel itself reads the same bytes as from a checkpoint.
+_SCALE_OFFSETS: dict[str, tuple[int, int | None]] = {
+    "Q8_0": (0, None),
+    "Q2_K": (80, 82),
+    "Q3_K": (108, None),
+    "Q4_K": (0, 2),
+    "Q5_K": (0, 2),
+    "Q6_K": (208, None),
+    "IQ2_XXS": (0, None),
+    "IQ2_S": (0, None),
+    "Q2_0": (0, None),
+    "Q4_0": (0, None),
+    "Q5_0": (0, None),
+    "IQ4_NL": (0, None),
+    "IQ4_XS": (0, None),
+}
+
+# Root-mean-square of a real checkpoint's decoded weights, per type. The value
+# only sets the magnitude of the synthetic tensor. The shape of the distribution
+# comes from the packed codes and the per-block scales.
+_SYNTHETIC_RMS = 0.02
+
+
+def _write_half(block: bytearray, offset: int, value: float) -> None:
+    block[offset : offset + 2] = _half_bytes(value)
+
+
+def _synthetic_block(
+    quant_type: str, rng: np.random.Generator, target_rms: float = _SYNTHETIC_RMS
+) -> np.ndarray:
+    """Build one valid packed block with a varied, non-degenerate bit pattern.
+
+    The payload bytes are drawn uniformly, the block scale is then normalised so
+    the decoded weights have the root-mean-square of a real checkpoint, and the
+    residual scale variation across blocks stays log-normal. The kernel's speed
+    does not depend on these values. The reference is the decoded form of the
+    same bytes.
+    """
+
+    def payload(count: int) -> bytes:
+        return rng.integers(0, 256, count, dtype=np.uint8).tobytes()
+
     if quant_type == "Q8_0":
         block = bytearray(34)
-        block[:2] = _half_bytes(1.0)
-        block[2:] = bytes([code]) * 32
+        block[2:] = payload(32)
     elif quant_type == "Q2_K":
         block = bytearray(84)
-        block[:16] = bytes([code]) * 16
-        block[16:80] = bytes([0x55 if code == 1 else 0xAA]) * 64
-        block[80:82] = _half_bytes(1.0)
+        block[:16] = payload(16)
+        block[16:80] = payload(64)
     elif quant_type == "Q3_K":
         block = bytearray(110)
-        block[:32] = b"\xff" * 32
-        block[32:96] = bytes([0x55 if code == 1 else 0xAA]) * 64
-        scales = bytearray(12)
-        for group in range(16):
-            scale = 32 + code
-            scales[group % 8] |= (scale & 0x0F) << (4 * (group // 8))
-            scales[8 + group % 4] |= (scale >> 4) << (2 * (group // 4))
-        block[96:108] = scales
-        block[108:110] = _half_bytes(1.0)
+        block[:32] = payload(32)
+        block[32:96] = payload(64)
+        block[96:108] = payload(12)
     elif quant_type in {"Q4_K", "Q5_K"}:
         block = bytearray(144 if quant_type == "Q4_K" else 176)
-        block[:2] = _half_bytes(1.0)
-        block[4:8] = bytes([code]) * 4
-        block[12:16] = bytes([code]) * 4
+        block[4:16] = payload(12)
         if quant_type == "Q4_K":
-            block[16:] = bytes([0x11 if code == 1 else 0x22]) * 128
+            block[16:] = payload(128)
         else:
-            block[16:48] = b"\x00" * 32
-            block[48:] = bytes([0x11 if code == 1 else 0x22]) * 128
+            block[16:48] = payload(32)
+            block[48:] = payload(128)
     elif quant_type == "Q6_K":
         block = bytearray(210)
-        block[:128] = bytes([0x11 if code == 1 else 0x22]) * 128
-        block[128:192] = b"\xaa" * 64
-        block[192:208] = bytes([code]) * 16
-        block[208:210] = _half_bytes(1.0)
+        block[:128] = payload(128)
+        block[128:192] = payload(64)
+        block[192:208] = payload(16)
     elif quant_type == "IQ2_XXS":
         block = bytearray(66)
-        block[:2] = _half_bytes(1.0)
-        block[2:34] = bytes([code]) * 32
+        block[2:] = payload(64)
     elif quant_type == "IQ2_S":
         block = bytearray(82)
-        block[:2] = _half_bytes(1.0)
-        block[2:34] = bytes([code]) * 32
-        block[66:74] = bytes([0x00 if code == 1 else 0x11]) * 8
+        block[2:66] = payload(64)
+        block[66:74] = payload(8)
     elif quant_type in {"Q2_0", "Q4_0", "IQ4_NL"}:
-        size = 18
-        block = bytearray(size)
-        block[:2] = _half_bytes(1.0)
-        block[2:] = bytes([0x11 if code == 1 else 0x22]) * (size - 2)
+        block = bytearray(18)
+        block[2:] = payload(16)
     elif quant_type == "Q5_0":
         block = bytearray(22)
-        block[:2] = _half_bytes(1.0)
-        block[2:6] = bytes([code]) * 4
-        block[6:] = bytes([0x11 if code == 1 else 0x22]) * 16
+        block[2:6] = payload(4)
+        block[6:] = payload(16)
     elif quant_type == "IQ4_XS":
         block = bytearray(136)
-        block[:2] = _half_bytes(1.0)
-        block[2:4] = bytes([code]) * 2
-        block[4:8] = bytes([code & 0x0F]) * 4
-        block[8:40] = bytes([code & 0x3F]) * 32
-        block[40:] = bytes([0x11 if code == 1 else 0x22]) * 96
+        block[2:4] = payload(2)
+        block[4:8] = payload(4)
+        block[8:40] = payload(32)
+        block[40:] = payload(96)
     else:
         raise ValueError(f"unsupported synthetic quantization type: {quant_type}")
+
+    scale_offset, minimum_offset = _SCALE_OFFSETS[quant_type]
+    _write_half(block, scale_offset, 1.0)
+    if minimum_offset is not None:
+        _write_half(block, minimum_offset, 0.5)
+    block_rms = _block_rms(quant_type, bytes(block))
+    if not np.isfinite(block_rms) or block_rms <= 0.0:
+        raise ValueError(
+            f"synthetic block for {quant_type} decodes to a degenerate tensor"
+        )
+    factor = target_rms / block_rms * float(np.exp(rng.normal(0.0, 0.25)))
+    _write_half(block, scale_offset, factor)
+    if minimum_offset is not None:
+        _write_half(block, minimum_offset, 0.5 * factor)
     return np.frombuffer(bytes(block), dtype=np.uint8)
+
+
+def _block_rms(quant_type: str, block: bytes) -> float:
+    """Decode one packed block and return its root-mean-square."""
+
+    packed = np.frombuffer(block, dtype=np.uint8).reshape(1, -1)
+    values = gguf.quants.dequantize(packed, gguf.GGMLQuantizationType[quant_type])
+    return float(np.sqrt(np.mean(np.square(values.astype(np.float64)))))
 
 
 def _identity_seed(case: DeploymentCase, salt: int = 0) -> int:
@@ -306,65 +294,128 @@ def _identity_seed(case: DeploymentCase, salt: int = 0) -> int:
     return (int(case.identity[-8:], 16) ^ salt) & 0x7FFFFFFF
 
 
-def _synthetic_packed(case: DeploymentCase, name: str) -> np.ndarray:
-    shape = _packed_shape(case)
-    fmt = BACKWARD_QUANT_FORMATS[case.quant_type]
-    row_bytes = shape[-1]
+def synthetic_packed(
+    quant_type: str,
+    out_features: int,
+    in_features: int,
+    *,
+    planes: int = 1,
+    seed: int = 0,
+) -> np.ndarray:
+    """Deterministic packed weights for one matrix geometry.
+
+    The bytes are a pure function of the seed and the quantization format, so a
+    run is reproducible and independent of any file on disk. `planes` selects a
+    routed bank (`(planes, out_features, row_bytes)`) or a fixed group count. The
+    default is one dense matrix.
+
+    The kernel's speed does not depend on the values, and the reference is the
+    decoded form of the same bytes, so the oracle and the kernel always describe
+    the same tensor.
+    """
+
+    fmt = BACKWARD_QUANT_FORMATS[quant_type]
+    row_bytes = in_features // fmt.block_values * fmt.block_bytes
     blocks_per_row = row_bytes // fmt.block_bytes
-    salt = (_identity_seed(case) + sum(map(ord, name))) & 1
-    patterns = tuple(
-        np.tile(_synthetic_block(case.quant_type, salt ^ variant), blocks_per_row)
-        for variant in (0, 1)
+    rng = np.random.default_rng(seed & 0x7FFFFFFF)
+    patterns = [
+        np.tile(_synthetic_block(quant_type, rng), blocks_per_row) for _ in range(8)
+    ]
+    rows = np.empty((planes * out_features, row_bytes), dtype=np.uint8)
+    for index, pattern in enumerate(patterns):
+        rows[index :: len(patterns)] = pattern
+    if planes == 1:
+        return rows.reshape(out_features, row_bytes)
+    return rows.reshape(planes, out_features, row_bytes)
+
+
+def _geometry_seed(
+    quant_type: str, out_features: int, in_features: int, planes: int
+) -> int:
+    return (
+        zlib.crc32(f"{quant_type}|{out_features}|{in_features}|{planes}".encode())
+        & 0x7FFFFFFF
     )
-    rows = np.empty((int(np.prod(shape[:-1])), row_bytes), dtype=np.uint8)
-    rows[0::2] = patterns[0]
-    rows[1::2] = patterns[1]
-    return rows.reshape(shape)
+
+
+@lru_cache(maxsize=4)
+def _cached_weights(
+    quant_type: str,
+    out_features: int,
+    in_features: int,
+    planes: int,
+    count: int,
+    device: torch.device,
+) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
+    """Packed and decoded weights for one geometry, shared by every row count.
+
+    The decoded reference is the expensive part of preparing a case, and it does
+    not depend on the row count, so the three row counts of one deployment key
+    decode once. `_identity_seed` no longer varies with the row count, which is
+    what makes the key stable.
+    """
+
+    shape = (
+        out_features,
+        in_features
+        // BACKWARD_QUANT_FORMATS[quant_type].block_values
+        * BACKWARD_QUANT_FORMATS[quant_type].block_bytes,
+    )
+    if planes != 1:
+        shape = (planes, *shape)
+    case_shape = shape
+    arrays = []
+    for index in range(count):
+        name = f"synthetic{index}" if count > 1 else "synthetic"
+        arrays.append(
+            synthetic_packed(
+                quant_type,
+                out_features,
+                in_features,
+                planes=planes,
+                seed=_geometry_seed(quant_type, out_features, in_features, planes)
+                + sum(map(ord, name)),
+            ).reshape(case_shape)
+        )
+    packed = tuple(
+        torch.from_numpy(array).to(device=device).contiguous() for array in arrays
+    )
+    tensor_type = _QUANT_TYPES[quant_type]
+    logical_shape = (out_features, in_features)
+    if planes != 1:
+        logical_shape = (planes, out_features, in_features)
+    logical = tuple(
+        dequantize_logical(weight, tensor_type, logical_shape, device=device)
+        for weight in packed
+    )
+    return packed, logical
 
 
 def load_case_weights(
     case: DeploymentCase,
     *,
     device: torch.device,
-    mode: str | None = None,
-) -> tuple[tuple[torch.Tensor, ...], tuple[gguf.GGMLQuantizationType, ...]]:
-    selected_mode = _data_mode(mode)
-    expected_shape = _packed_shape(case)
-    arrays: list[np.ndarray] = []
-    types: list[gguf.GGMLQuantizationType] = []
-    if selected_mode == "model":
-        path = model_path(case.tensor_source)
-        if not path.is_file():
-            raise CorrectnessPrerequisite(f"GGUF model is unavailable: {path}")
-        reader = _reader(path)
-        for name in case.tensor_source.names:
-            tensor = _find_tensor(reader, name)
-            if tensor.tensor_type.name != case.quant_type:
-                raise CorrectnessPrerequisite(
-                    f"{name} has {tensor.tensor_type.name}, expected {case.quant_type}"
-                )
-            data = np.array(tensor.data, dtype=np.uint8, copy=True, order="C")
-            if data.size != int(np.prod(expected_shape)):
-                raise CorrectnessPrerequisite(
-                    f"{name} physical shape {data.shape} does not match "
-                    f"{expected_shape} for {case.identity}"
-                )
-            arrays.append(data.reshape(expected_shape))
-            types.append(tensor.tensor_type)
-    else:
-        for name in case.tensor_source.names:
-            arrays.append(_synthetic_packed(case, name))
-            types.append(_QUANT_TYPES[case.quant_type])
-    packed = tuple(
-        torch.from_numpy(array).to(device=device).contiguous() for array in arrays
+) -> tuple[tuple[torch.Tensor, ...], tuple[torch.Tensor, ...]]:
+    """Return the packed and decoded weights for one case.
+
+    No checkpoint is read: the bytes are a function of the deployment geometry
+    and the quantization format, and the decoded form of those same bytes is the
+    reference. Both are cached per geometry, so the three row counts of a key
+    share one decode.
+    """
+
+    shape = _packed_shape(case)
+    planes = shape[0] if len(shape) == 3 else 1
+    count = 2 if case.operation.endswith("Pair") else 1
+    return _cached_weights(
+        case.quant_type, case.out_features, case.in_features, planes, count, device
     )
-    return packed, tuple(types)
 
 
 def _route(case: DeploymentCase, device: torch.device) -> RouteData | None:
     if not case.operation.startswith("Grouped"):
         return None
-    entries = 8 if case.tensor_source.model_family == "qwen" else 6
+    entries = 8 if case.family == "qwen" else 6
     # The installed paired-backward Q3 control dispatches M64 only when the
     # aggregate rows are below 128 rows per active route. Keep the neutral
     # route large enough to exercise that exact selected control.
@@ -400,10 +451,10 @@ def prepare_case(
     case: DeploymentCase,
     *,
     device: torch.device,
-    mode: str | None = None,
     expert_prior: str | None = None,
 ) -> PreparedCase:
-    packed, types = load_case_weights(case, device=device, mode=mode)
+    packed, cached_logical = load_case_weights(case, device=device)
+    types = tuple(_QUANT_TYPES[case.quant_type] for _ in packed)
     route = _route(case, device)
     grouped = case.operation.startswith("Grouped")
     if grouped and expert_prior is None:
@@ -412,30 +463,26 @@ def prepare_case(
             "model family does not name one law on its own"
         )
     if grouped:
+        # Routed references only consume active banks, so only those experts are
+        # decoded. The cached decode covers the whole bank for the other
+        # families.
         assert route is not None
         logical_shape = (
             len(route.expert_indices_cpu),
             case.out_features,
             case.in_features,
         )
-    elif case.operation.startswith("Fixed"):
-        logical_shape = (8, case.out_features, case.in_features)
-    else:
-        logical_shape = (case.out_features, case.in_features)
-
-    # Routed references only consume active banks. Dequantizing all 256 experts
-    # needlessly pins several GiB of temporary and cached TTM allocations.
-    logical = tuple(
-        dequantize_logical(
-            weight.index_select(0, route.expert_indices)
-            if grouped and route is not None
-            else weight,
-            tensor_type,
-            logical_shape,
-            device=device,
+        logical = tuple(
+            dequantize_logical(
+                weight.index_select(0, route.expert_indices),
+                tensor_type,
+                logical_shape,
+                device=device,
+            )
+            for weight, tensor_type in zip(packed, types, strict=True)
         )
-        for weight, tensor_type in zip(packed, types, strict=True)
-    )
+    else:
+        logical = cached_logical
     seed = _identity_seed(case, 0x4D4D5100)
     if case.operation in {
         "OrdinaryForward",
@@ -478,22 +525,6 @@ def _gmm(
         preferred_element_type=lhs.dtype,
         config=config,
     ).contiguous()
-
-
-def dequantize_active_routed_weight(
-    packed_weight: torch.Tensor,
-    tensor_type: gguf.GGMLQuantizationType,
-    expert_indices: torch.Tensor,
-    out_features: int,
-    in_features: int,
-) -> torch.Tensor:
-    """Dequantize only the expert banks consumed by a routed reference."""
-    return dequantize_logical(
-        packed_weight.index_select(0, expert_indices),
-        tensor_type,
-        (expert_indices.numel(), out_features, in_features),
-        device=packed_weight.device,
-    )
 
 
 def bf16_forward_reference(
