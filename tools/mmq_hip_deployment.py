@@ -238,6 +238,19 @@ class HipControl:
         if isinstance(config, DenseBackwardConfig):
             if config.m_tiles_per_wave < 1:
                 raise ValueError("a dense backward tile needs a positive row tile")
+            # An exact-dimension body compiles the contraction and the written
+            # width into its address arithmetic, so running it on another key
+            # reads past the weight and faults on device. Reject the key here.
+            if config.exact_out_features and config.exact_out_features != out_features:
+                raise ValueError(
+                    f"{self.symbol} is built for out_features "
+                    f"{config.exact_out_features}, not {out_features}"
+                )
+            if config.exact_in_features and config.exact_in_features != in_features:
+                raise ValueError(
+                    f"{self.symbol} is built for in_features "
+                    f"{config.exact_in_features}, not {in_features}"
+                )
             m_per_block = 16 * config.m_tiles_per_wave * config.active_waves
             # `config.n_tiles` counts the written sixteen-column tiles, which a
             # backward body lays over `in_features`, and `config.k_iteration`

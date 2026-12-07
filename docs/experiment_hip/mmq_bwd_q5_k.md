@@ -8,33 +8,69 @@ Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_featu
 
 GatedDeltaNet `out_proj` is deferred because wiring it needs the activation permutation.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | --- | ---: | ---: | ---: | --- |
-| Narrow K/V/gate/up | `(2048,512,2048)` | 27.246 | 1.191x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Narrow K/V/gate/up | `(8192,512,2048)` | 29.332 | 1.249x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Narrow K/V/gate/up | `(32768,512,2048)` | 30.003 | 1.248x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Shared down | (2048,2048,512) | 17.315 | 1.348x | `dense_bwd_q5_k_mt128_nt128_ki32_full_k512` |
-| Shared down | (8192,2048,512) | 15.187 | 0.997x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_pad8` |
-| Shared down | (32768,2048,512) | 18.308 | 1.106x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| QSA key/value | (2048,512,2560) | 29.084 | 1.436x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| QSA key/value | (8192,512,2560) | 28.228 | 1.120x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_pad8` |
-| QSA key/value | (32768,512,2560) | 30.497 | 1.214x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| QSA output | (2048,2560,6144) | 33.643 | 1.370x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
-| QSA output | (8192,2560,6144) | 30.265 | 1.171x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| QSA output | (32768,2560,6144) | 30.010 | 1.145x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| Shared-expert gate/up | (2048,640,2560) | 30.356 | 1.418x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| Shared-expert gate/up | (8192,640,2560) | 30.025 | 1.107x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| Shared-expert gate/up | (32768,640,2560) | 33.861 | 1.193x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
-| GatedDeltaNet QKV APEX-I-Mini | (2048,8192,2048) | 25.419 | 1.500x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| GatedDeltaNet QKV APEX-I-Mini | (8192,8192,2048) | 25.570 | 1.430x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| GatedDeltaNet QKV APEX-I-Mini | (32768,8192,2048) | 24.091 | 1.330x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Language model head | (64,248320,2560) | 17.798 | 1.222x | `dense_bwd_q5_k_pipesplit_m64_s4` |
-| Language model head | (128,248320,2560) | 21.841 | 1.724x | `dense_bwd_q5_k_pipesplit_m128_s8` |
-| Language model head | (256,248320,2560) | 25.548 | 1.348x | `dense_bwd_q5_k_pipesplit_m256_s32` |
+| Narrow K/V/gate/up | `(2048,512,2048)` | 23.737 | 1.189x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Narrow K/V/gate/up | `(8192,512,2048)` | 27.415 | 1.256x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Narrow K/V/gate/up | `(32768,512,2048)` | 29.257 | 1.285x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| Shared down | `(2048,2048,512)` | 15.497 | 1.409x | `dense_bwd_q5_k_mt128_nt128_ki32_full_k512` |
+| Shared down | `(8192,2048,512)` | 17.388 | 1.332x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_pad8` |
+| Shared down | `(32768,2048,512)` | 17.654 | 1.235x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(2048,512,2560)` | 26.473 | 1.483x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(8192,512,2560)` | 28.891 | 1.198x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA key/value | `(32768,512,2560)` | 30.114 | 1.211x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA output | `(2048,2560,6144)` | 31.252 | 1.435x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA output | `(8192,2560,6144)` | 31.135 | 1.360x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| QSA output | `(32768,2560,6144)` | 28.536 | 1.227x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
+| Shared-expert gate/up | `(2048,640,2560)` | 28.310 | 1.539x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
+| Shared-expert gate/up | `(8192,640,2560)` | 30.823 | 1.212x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
+| Shared-expert gate/up | `(32768,640,2560)` | 32.055 | 1.223x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
+| GatedDeltaNet QKV APEX-I-Mini | `(2048,8192,2048)` | 23.786 | 1.623x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
+| GatedDeltaNet QKV APEX-I-Mini | `(8192,8192,2048)` | 24.165 | 1.542x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
+| Language model head | `(64,248320,2560)` | 17.045 | 1.175x | `dense_bwd_q5_k_pipesplit_m64_s4` |
+| Language model head | `(128,248320,2560)` | 19.761 | 1.778x | `dense_bwd_q5_k_pipesplit_m128_s8` |
+| Language model head | `(256,248320,2560)` | 22.919 | 1.392x | `dense_bwd_q5_k_pipesplit_m256_s32` |
+| Language model head Qwen4-35B-A3B | `(64,248320,2048)` | 14.834 | 2.628x | `dense_bwd_q5_k_pipesplit_m64_s4_k2048` |
+| Language model head Qwen4-35B-A3B | `(128,248320,2048)` | 17.652 | 2.294x | `dense_bwd_q5_k_pipesplit_m128_s8_k2048` |
+| Language model head Qwen4-35B-A3B | `(256,248320,2048)` | 22.092 | 1.877x | `dense_bwd_q5_k_pipesplit_m256_s32_k2048` |
 
 The shared-down rows show the largest per-sample spread in the matrix (`1.20-1.53` max/min here). The narrow rows stay at `1.05-1.07`.
+
+### Qwen4-35B-A3B untied head at K=2048
+
+The `k=2560` head bodies carry exact contraction bounds, so the `k=2048` head needed its own three: `dense_bwd_q5_k_pipesplit_m{64,128,256}_s{4,8,32}_k2048`. All three were built, deployed and measured at the pinned clock.
+
+| key | deployed body | HIP TFLOPS | BF16 | ratio |
+| --- | --- | ---: | ---: | ---: |
+| `(64,248320,2048)` | `pipesplit_m64_s4_k2048` | 14.834 | 5.647 | 2.63x |
+| `(128,248320,2048)` | `pipesplit_m128_s8_k2048` | 17.652 | 7.694 | 2.29x |
+| `(256,248320,2048)` | `pipesplit_m256_s32_k2048` | 22.092 | 11.771 | 1.88x |
+
+The screen ran the six non-split Q5_K bodies at each key as well. They do not compete: the row tilings reject `M=64` outright (the body needs whole 128-row blocks), and where they do fit they sit well behind the split bodies, which is the same pattern the `k=2560` head recorded - a 100k-wide contraction at 64-256 rows is exactly the case the split-contraction entry was built for. Nothing else survived the probe, so the deployed bodies are unchanged from the entry that carried this key.
+
+Every row in the table above is now measured at the pinned `2500 MHz` with the twin-paired protocol and the sample count sized from a measured-time budget. The `HIP/torch.mm` ratio comes from a separate short BF16 pass.
+
+### Retune of the ordinary keys
+
+The 18 ordinary keys were re-measured against all six Q5_K bodies at the pinned clock with the twin-paired protocol (five-sample probe, then both measurement orders, log-time confidence interval). Five keys changed body:
+
+| key | deployed body | challenger | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(2048,640,2560)` | `mt128_full_..._sw16` | `mt256_full_..._mw4_sw16` | `-8.56 %` | `[-9.00, -8.12]` |
+| `(8192,640,2560)` | `mt128_full_..._sw16` | `mt256_full_..._mw4_sw16` | `-11.90 %` | `[-12.13, -11.66]` |
+| `(8192,512,2560)` | `mt128_full_..._pad8` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-9.28 %` | `[-9.47, -9.08]` |
+| `(2048,2560,6144)` | `mt256_full_..._mw4_sw16` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-3.40 %` | `[-3.97, -2.84]` |
+| `(8192,2560,6144)` | `mt128_full_..._sw16` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-7.47 %` | `[-7.70, -7.24]` |
+
+Two observations come out of the refresh. The shared-expert gate/up rows want the wider **256-row** workgroup tile at `M=2048` and `M=8192` (`mw4`), while their `M=32768` row already had it - the tile is chosen by row count, not by shape. The two long-contraction QSA-output rows and the `M=8192` QSA k/v row revert to the plain pipelined tile, which the earlier campaign had replaced with the `mt128` variant on the strength of a different protocol. At the pin the `mt128` form is `7-9 %` behind there.
+
+The `k=2560` head rows were re-measured in the same pass and keep their split bodies: `17.05 / 19.76 / 22.92` TFLOPS at `M=64/128/256`, against BF16 `14.50 / 11.12 / 16.47`, so `1.18x / 1.78x / 1.39x`. At `M=256` the plain pipelined body also survived the screen and was inside the interval, so the split body stays.
+
+The remaining keys kept their body, including two where the challenger was inside the confidence interval: `(8192,2048,512)` at `+1.22 %` and `(8192,8192,2048)` at `-0.26 %`. One key, `(32768,2560,6144)`, produced a `-5.45 %` point estimate with an interval of `[-11.14, +0.59]` and is left on its deployed body pending a longer run.
 
 ## Kernel implementation
 
@@ -98,13 +134,17 @@ A second layout round then screened three further combinations on every official
 
 ### Reassignment of the sub-parity rows
 
-The tables' slowest rows were then revisited as a group. For every key whose ratio to BF16 sat at or below parity, each catalog body of the same type whose exact dimensions and tile geometry can express the shape was timed against the deployed body, four repeats per block, and every winner was re-timed at eight repeats over two blocks in both measurement orders. This type's two sub-parity families are the shared-down rows above and the APEX GatedDeltaNet rows: the GatedDeltaNet `(8192,2048)` rows gain the most, moving from the single-tile `_k512`/`_k2048` bodies to the clean prefetched pipelined tile (`21.0%`, `14.2%` and `3.2%` ahead at `M=2048/8192/32768`, so `25.4`, `25.6` and `24.1` TFLOPS at ratios `1.33-1.50x`), and the shared-down rows take the single-tile `_k512` body at `M=2048` (`16.7%`) and the prefetched padding tile at `M=32768` (`10.0%`). The pattern the screen found is systematic rather than specific: these families still ran first-generation tiles that the pipelined rollout never revisited for those particular shapes, so the fix is reassignment, not a new mechanism.
+The tables' slowest rows were then revisited as a group. For every key whose ratio to BF16 sat at or below parity, each catalog body of the same type whose exact dimensions and tile geometry can express the shape was timed against the deployed body, four repeats per block, and every winner was re-timed at eight repeats over two blocks in both measurement orders. This type's two sub-parity families are the shared-down rows above and the APEX GatedDeltaNet rows: the GatedDeltaNet `(8192,2048)` rows gain the most, moving from the single-tile `_k512`/`_k2048` bodies to the clean prefetched pipelined tile (`21.0%`, `14.2%` and `3.2%` ahead at `M=2048/8192/32768`, so `25.4`, `25.6` and `24.1` TFLOPS at ratios `1.33-1.50x`), and the shared-down rows take the single-tile `_k512` body at `M=2048` (`16.7%`) and the prefetched padding tile at `M=32768` (`10.0%`). T
+
+he pattern the screen found is systematic rather than specific: these families still ran first-generation tiles that the pipelined rollout never revisited for those particular shapes, so the fix is reassignment, not a new mechanism.
 
 The traversal knob was also swept on this type's starved `M=2048` keys as twins of both the deployed and the pipelined bodies. `group_m = 0` does not win on them (`1.14x` behind at `M=2048` and `1.8-4.4x` behind at the larger row counts), so no key here moves to it.
 
 ## Evidence
 
-The Qwen4-Exp and GatedDeltaNet rows come from the backward harness under `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_v1.txt`.
+The Qwen4-Exp and GatedDeltaNet rows come from the backward harness under `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_body_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_head_v1.txt`.
 
 Current measurement evidence for the table above:
 
