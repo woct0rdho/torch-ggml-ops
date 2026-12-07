@@ -66,7 +66,7 @@ The 18 ordinary keys were re-measured against all six Q5_K bodies at the pinned 
 | `(2048,2560,6144)` | `mt256_full_..._mw4_sw16` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-3.40 %` | `[-3.97, -2.84]` |
 | `(8192,2560,6144)` | `mt128_full_..._sw16` | `pipea_nt64_ki64_mw2_pad8_prefetch` | `-7.47 %` | `[-7.70, -7.24]` |
 
-Two observations come out of the refresh. The shared-expert gate/up rows want the wider **256-row** workgroup tile at `M=2048` and `M=8192` (`mw4`), while their `M=32768` row already had it - the tile is chosen by row count, not by shape. The two long-contraction QSA-output rows and the `M=8192` QSA k/v row revert to the plain pipelined tile, which the earlier campaign had replaced with the `mt128` variant on the strength of a different protocol. At the pin the `mt128` form is `7-9 %` behind there.
+Two observations come out of the refresh. The shared-expert gate/up rows want the wider 256-row workgroup tile at `M=2048` and `M=8192` (`mw4`), while their `M=32768` row already had it - the tile is chosen by row count, not by shape. The two long-contraction QSA-output rows and the `M=8192` QSA k/v row revert to the plain pipelined tile, which the earlier campaign had replaced with the `mt128` variant on the strength of a different protocol. At the pin the `mt128` form is `7-9 %` behind there.
 
 The `k=2560` head rows were re-measured in the same pass and keep their split bodies: `17.05 / 19.76 / 22.92` TFLOPS at `M=64/128/256`, against BF16 `14.50 / 11.12 / 16.47`, so `1.18x / 1.78x / 1.39x`. At `M=256` the plain pipelined body also survived the screen and was inside the interval, so the split body stays.
 

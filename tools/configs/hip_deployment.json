@@ -757,15 +757,15 @@
         },
         {
           "m": 2048,
-          "n": 32768,
-          "k": 1024,
-          "symbol": "dense_bwd_q8_0_exact_n32768k1024_g2_group_m1_padding8"
+          "n": 256,
+          "k": 8192,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
         },
         {
           "m": 2048,
-          "n": 4096,
+          "n": 512,
           "k": 2048,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
         },
         {
           "m": 2048,
@@ -782,8 +782,26 @@
         {
           "m": 2048,
           "n": 2048,
+          "k": 512,
+          "symbol": "dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8"
+        },
+        {
+          "m": 2048,
+          "n": 2048,
           "k": 4096,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
+        },
+        {
+          "m": 2048,
+          "n": 2560,
+          "k": 640,
+          "symbol": "dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8"
+        },
+        {
+          "m": 2048,
+          "n": 4096,
+          "k": 2048,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
         },
         {
           "m": 2048,
@@ -792,9 +810,57 @@
           "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
         },
         {
-          "m": 8192,
+          "m": 2048,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 2048,
           "n": 32768,
           "k": 1024,
+          "symbol": "dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 256,
+          "k": 8192,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 512,
+          "k": 2048,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 512,
+          "k": 4096,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 1024,
+          "k": 4096,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 2048,
+          "k": 512,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 2048,
+          "k": 4096,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
+        },
+        {
+          "m": 8192,
+          "n": 2560,
+          "k": 640,
           "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
         },
         {
@@ -805,39 +871,33 @@
         },
         {
           "m": 8192,
-          "n": 512,
-          "k": 4096,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
-        },
-        {
-          "m": 8192,
-          "n": 1024,
-          "k": 4096,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
-        },
-        {
-          "m": 8192,
-          "n": 2048,
-          "k": 4096,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16"
-        },
-        {
-          "m": 8192,
           "n": 4096,
           "k": 8192,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
         },
         {
-          "m": 32768,
+          "m": 8192,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 8192,
           "n": 32768,
           "k": 1024,
-          "symbol": "dense_bwd_q8_0_exact_n32768k1024_g2_group_m1_padding8"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
         },
         {
           "m": 32768,
-          "n": 4096,
+          "n": 256,
+          "k": 8192,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch"
+        },
+        {
+          "m": 32768,
+          "n": 512,
           "k": 2048,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
         },
         {
           "m": 32768,
@@ -854,32 +914,44 @@
         {
           "m": 32768,
           "n": 2048,
+          "k": 512,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 32768,
+          "n": 2048,
           "k": 4096,
           "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16"
         },
         {
           "m": 32768,
-          "n": 4096,
-          "k": 8192,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16"
-        },
-        {
-          "m": 2048,
-          "n": 2560,
-          "k": 640,
-          "symbol": "dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8"
-        },
-        {
-          "m": 8192,
           "n": 2560,
           "k": 640,
           "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
         },
         {
           "m": 32768,
-          "n": 2560,
-          "k": 640,
+          "n": 4096,
+          "k": 2048,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
+        },
+        {
+          "m": 32768,
+          "n": 4096,
+          "k": 8192,
           "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16"
+        },
+        {
+          "m": 32768,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+        },
+        {
+          "m": 32768,
+          "n": 32768,
+          "k": 1024,
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8"
         }
       ]
     },

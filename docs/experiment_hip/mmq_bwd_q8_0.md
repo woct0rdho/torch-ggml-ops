@@ -6,40 +6,44 @@ This record covers gfx1151 HIP packed-MMQ input-gradient kernels for DeepSeek Q8
 
 The record covers seven ordinary projection families and the LM-head chunk shapes. One of the seven is the Qwen4-Exp checkpoint `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` shared-expert down projection. Its row counts are tokens of a sequence length 2048 batch, and the training path calls the smallest of them. The 48 layers mix recipes - the same projection family is a different quant type in different layers - so every type that appears needs a body, or those layers fall back to a dequantizing multiply.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final Results
 
 The `Kernel` column names the deployed body for each exact key. The language-model-head chunks run the split-contraction bodies described below. The other families run the pipelined or exact-dimension dense-backward bodies.
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
-| --- | --- | ---: | ---: | --- |
-| Q-A | `(2048,1024,4096)` | 35.059 | 1.557x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
-| Q-A | `(8192,1024,4096)` | 31.415 | 1.285x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Q-A | `(32768,1024,4096)` | 32.740 | 1.346x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Q-B | `(2048,32768,1024)` | 19.781 | 0.879x | `dense_bwd_q8_0_exact_n32768k1024_g2_group_m1_padding8` |
-| Q-B | `(8192,32768,1024)` | 19.829 | 0.891x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
-| Q-B | `(32768,32768,1024)` | 22.291 | 0.985x | `dense_bwd_q8_0_exact_n32768k1024_g2_group_m1_padding8` |
-| KV | `(2048,512,4096)` | 33.027 | 1.545x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
-| KV | `(8192,512,4096)` | 31.210 | 1.288x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| KV | `(32768,512,4096)` | 33.395 | 1.384x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Output B | `(2048,4096,8192)` | 31.869 | 1.334x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Output B | `(8192,4096,8192)` | 31.740 | 1.269x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Output B | `(32768,4096,8192)` | 27.852 | 1.130x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
-| Shared gate/up | `(2048,2048,4096)` | 33.284 | 1.465x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Shared gate/up | `(8192,2048,4096)` | 29.250 | 1.233x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
-| Shared gate/up | `(32768,2048,4096)` | 29.653 | 1.245x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
-| Shared down | `(2048,4096,2048)` | 31.699 | 1.880x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
-| Shared down | `(8192,4096,2048)` | 28.893 | 1.654x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16_prefetch` |
-| Shared down | `(32768,4096,2048)` | 28.309 | 1.584x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
-| Shared down Qwen4-Exp | `(2048,2560,640)` | 26.948 | 1.656x | `dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8` |
-| Shared down Qwen4-Exp | `(8192,2560,640)` | 28.778 | 1.768x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
-| Shared down Qwen4-Exp | `(32768,2560,640)` | 30.229 | 1.709x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
-| LM head | `(32,129280,4096)` | 8.670 | 1.174x | `dense_bwd_q8_0_exact_lm_head_splitk_m32_s4_full_aw2` |
-| LM head | `(64,129280,4096)` | 18.070 | 1.254x | `dense_bwd_q8_0_exact_lm_head_splitk_m64_s4` |
-| LM head | `(128,129280,4096)` | 23.780 | 1.894x | `dense_bwd_q8_0_exact_lm_head_splitk_m128_s16` |
-| LM head | `(256,129280,4096)` | 32.960 | 2.184x | `dense_bwd_q8_0_exact_lm_head_splitk_m256_s16` |
-| LM head | `(512,129280,4096)` | 26.520 | 1.598x | `dense_bwd_q8_0_exact_lm_head_splitk_m512_s32` |
+| --- | ---: | ---: | ---: | --- |
+| Q-A | `(2048,1024,4096)` | 32.212 | 1.549x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Q-A | `(8192,1024,4096)` | 28.964 | 1.272x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Q-A | `(32768,1024,4096)` | 31.124 | 2.455x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| Q-B | `(2048,32768,1024)` | 16.438 | 0.819x | `dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8` |
+| Q-B | `(8192,32768,1024)` | 21.688 | 1.076x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Q-B | `(32768,32768,1024)` | 22.506 | 1.042x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| KV | `(2048,512,4096)` | 30.095 | 1.572x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| KV | `(8192,512,4096)` | 30.798 | 1.368x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| KV | `(32768,512,4096)` | 33.147 | 1.443x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| Output B | `(2048,4096,8192)` | 30.289 | 1.379x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| Output B | `(8192,4096,8192)` | 30.700 | 1.335x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Output B | `(32768,4096,8192)` | 26.700 | 1.142x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
+| Shared gate/up | `(2048,2048,4096)` | 31.905 | 1.504x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Shared gate/up | `(8192,2048,4096)` | 28.699 | 1.252x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Shared gate/up | `(32768,2048,4096)` | 27.678 | 1.194x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16` |
+| Shared down | `(2048,4096,2048)` | 29.094 | 1.966x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Shared down | `(8192,4096,2048)` | 27.890 | 1.762x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Shared down | `(32768,4096,2048)` | 29.350 | 1.832x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Shared down Qwen4-Exp | `(2048,2560,640)` | 23.159 | 1.649x | `dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8` |
+| Shared down Qwen4-Exp | `(8192,2560,640)` | 25.698 | 1.769x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Shared down Qwen4-Exp | `(32768,2560,640)` | 29.564 | 1.890x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| LM head | `(32,129280,4096)` | 8.112 | 1.156x | `dense_bwd_q8_0_exact_lm_head_splitk_m32_s4_full_aw2` |
+| LM head | `(64,129280,4096)` | 17.068 | 1.212x | `dense_bwd_q8_0_exact_lm_head_splitk_m64_s4` |
+| LM head | `(128,129280,4096)` | 21.601 | 1.316x | `dense_bwd_q8_0_exact_lm_head_splitk_m128_s16` |
+| LM head | `(256,129280,4096)` | 32.588 | 1.838x | `dense_bwd_q8_0_exact_lm_head_splitk_m256_s16` |
+| LM head | `(512,129280,4096)` | 25.305 | 1.653x | `dense_bwd_q8_0_exact_lm_head_splitk_m512_s32` |
 
 All five language-model-head chunks run the split-contraction body, with the slice count fitted per chunk. Every row comes from one official run against the same BF16 `torch.mm` baseline.
+
+The table is the HIP kernel record, and the `Kernel` column names the HIP body each key deploys. In the public API twenty-three of these thirty-eight keys resolve to a GGTensile instance, because GGTensile is preferred wherever its catalog carries the key. The HIP bodies remain the baseline for those keys and the fallback everywhere else, and the deployed comparison between the two is deferred to a separate campaign.
 
 ### Split-contraction deployment
 
@@ -51,15 +55,54 @@ The M32 chunk needs one more change on top of the slice body. Its deployed bound
 
 The guard is not the cause on its own: the full-tile form with two slices and the same 128-workgroup grid measured `5.05 ms`, and four and eight slices hold the same time, so the difference follows the grid size. Single-launch samples of the bounded body range from `3.91` to `5.95 ms` across runs while the full-tile body held `3.91-3.93` in every run, which is why the earlier single-shot screens of this chunk could not separate the two. The M32 key therefore deploys the unguarded tile with two active waves, which makes its row block exactly the chunk, and four slices, which doubles the grid to 256 workgroups.
 
+### Retune at the pinned clock
+
+The twenty-one ordinary keys and the five head chunks were re-measured at the pin against every Q8_0 body the catalog carries, including four bodies built for this pass (a 32-deep contraction stage, a 16-deep one, a 32-column workgroup and the non-pipelined 128-column `_g2` geometry). Eleven keys changed body:
+
+| key | from | to | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(32768,32768,1024)` | `exact_n32768k1024_g2_group_m1_padding8` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-13.57 %` | `[-13.96, -13.17]` |
+| `(8192,32768,1024)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-6.59 %` | `[-7.50, -5.66]` |
+| `(8192,4096,8192)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-5.94 %` | `[-6.64, -5.23]` |
+| `(2048,2048,4096)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-5.40 %` | `[-6.00, -4.79]` |
+| `(32768,4096,2048)` | `pipea_nt64_ki64_mw2_sw16` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-4.23 %` | `[-4.50, -3.97]` |
+| `(2048,4096,2048)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-3.86 %` | `[-4.47, -3.25]` |
+| `(8192,1024,4096)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-2.84 %` | `[-3.40, -2.28]` |
+| `(2048,32768,1024)` | `exact_n32768k1024_g2_group_m1_padding8` | `dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8` | `-1.70 %` | `[-3.30, -0.07]` |
+| `(8192,512,4096)` | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` | `-1.49 %` | `[-1.96, -1.03]` |
+| `(32768,2560,640)` | `pipea_nt64_ki64_mw2_sw16` | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` | `-1.39 %` | `[-2.22, -0.55]` |
+| `(8192,2048,4096)` | `pipea_nt64_ki64_mw2_sw16` | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | `-0.98 %` | `[-1.24, -0.71]` |
+
+The dominant finding is the 32-deep contraction stage. It was never built on this type, whose pipelined bodies all ran a 64-value stage, and it takes eight of the eleven retunes - the query B rows at `M=8192` and `M=32768`, the output B row at `M=8192`, the shared-down rows at `M=2048` and `M=32768`, the two shared gate/up rows below `M=32768`, and the query A row at `M=8192`. The effect scales with the contraction: `-13.6 %` at `k=32768` where a 32-deep stage halves the stage count from 1024 to 512 and halves the decoded tile to 10 KiB, `-5.9 %` at `k=8192`, `-5.4 %` at `k=4096`, and `-0.98 %` at `k=4096` on the already-deep row count. Every retune reproduces in a second run of the same protocol.
+
+Two found side effects are worth recording. The 16-deep stage is rejected outright: it loses `24-82 %` everywhere it was tried, including on the deepest contractions, because the stage then carries only two decoded rows per wave and the decode itself becomes the pipeline's bottleneck. And `(2048,4096,8192)` looked like a `-1.88 %` win for the swizzle body in the first pass but did not reproduce - the deployed `mw4_sw16_prefetch` body is level with it in the second - so that key keeps its body. `(512,129280,4096)` is the one head chunk whose split body was challenged: the single-pass bodies come within `0.7-1.7 %` (inside their intervals) rather than the `5 %` the first pass suggested, so the chunk keeps its 32-slice body.
+
 ## Kernel implementation
 
 The initial generic body used 64x64/reduction-16 ownership, 92 VGPRs, 17 SGPRs, and 2 KiB LDS. The ordinary bodies use exact Q8_0 shapes with a four-wave 128x128/K32 geometry, width-16 decode, and row-dependent LDS padding. M1/M2 traversal is measured per shape and row count.
 
-The catalog carries the ordinary bodies these keys deploy - the `_g2` family at `n_tiles=8`, `k_iteration=32`, `decoder_width=16`, `active_waves=4` with `lds_padding=8` and/or `group_m` per key on seven keys, and the pipelined `nt64_ki64` tile on sixteen - plus the five split-contraction head bodies. The retired `exact_n{N}k{K}` generation spelled the reduction length as `k`. The surviving variants spell the contraction stage `ki`. The plain `_g1` and `_g3` generations and the traversal twins the two campaigns screened are recorded in this log rather than built.
+The catalog carries the bodies these keys deploy: the pipelined `nt64` tile in four layouts (64-deep padding, 32-deep padding, 64-deep swizzle, and the four-row-tile 64-deep swizzle with the packed prefetch), the non-pipelined 128-column `_g2` geometry at `n_tiles=8`/`k_iteration=32` in both a generic and two exact forms, and the five split-contraction head bodies. The retune moved eleven ordinary keys, eight of them onto the 32-deep stage: it is the same tile and decode with half the contraction stage, so its decoded shared tile is 10 KiB instead of 18 and it runs twice as many stages. The retired `exact_n{N}k{K}` generation spelled the reduction length as `k`. The surviving variants spell the contraction stage `ki`. The plain `_g1` and `_g3` generations and the traversal twins the two campaigns screened are recorded in this log rather than built.
 
 The LM head uses active-two-wave M32, G0 M64, G1 M128, and G3 M256/M512 bodies. M512 launches two exact M256-style tiles. The single-pass campaign timed the built chunk bodies per `M` and selected `_bounded` at M32, `_full` at M64, `_g1` at M128, and `_g3` at M256/M512. The split-contraction campaign then replaced every chunk's single-pass body with an exact slice body whose slice count is fitted per chunk. `_g2` lost at M128/M256/M512, `_full` lost at M128 and above, `_bounded` lost at M64 and above, `_m32_active2` tied with the deployed `_bounded` body inside `0.2%` at M32, and `_g3` faults at M128, which `_g1` covers.
 
 The ordinary G2 body is `192 VGPR / 14 SGPR / 8 KiB LDS`, and `padding8` adds 2 KiB of LDS to it. The deployed pipelined bodies use `208 VGPR / 22 SGPR` at 16 KiB (128-row) and `216 VGPR / 22 SGPR` at 16 KiB (256-row), both spill-free. The isolated LM bodies use 91-194 VGPR and 2-4 KiB LDS.
+
+Measured from the hash-named code objects, the Q8_0 backward bodies split as follows, all spill-free:
+
+| Body | VGPR | SGPR | LDS |
+| --- | ---: | ---: | ---: |
+| `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` | 164 | 20 | 18 KiB |
+| `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` | 154 | 19 | 10 KiB |
+| `pipea_nt64_ki16_mw2_pad8` | 112 | 19 | 6 KiB |
+| `pipea_nt32_ki64_mw2_pad8` | 108 | 20 | 9 KiB |
+| `dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8` | 176 | 18 | 10 KiB |
+| `pipea_nt64_ki64_mw2_sw16` | 148 | 20 | 16 KiB |
+| `pipea_nt64_ki64_mw2_sw16_prefetch` | 144 | 19 | 16 KiB |
+| `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` | 203 | 19 | 16 KiB |
+| `exact_n2560k640_g2_group_m2_padding8` | 192 | 14 | 10 KiB |
+| `exact_n32768k1024_g2_group_m1_padding8` | 192 | 14 | 10 KiB |
+
+The 32-deep stage is the only one of the four bodies built for this pass that deploys. The 16-deep stage is the cheapest of the family at 6 KiB and 112 VGPR and still loses, which is the useful negative result: on this type the stage width is not an occupancy lever, it is a pipeline-depth lever, and half of 64 is the point where the fill and drain stop mattering without starving the decode.
 
 ### Pipelined tile
 
@@ -163,7 +206,18 @@ The traversal knob was also swept on this type's starved `M=2048` keys as twins 
 
 ## Evidence
 
-The Qwen4-Exp rows come from `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q80_final.txt` (screen in `bwd_q80_v1.txt`), which uses the deployed preparation, the same `torch.mm` BF16 baseline and the same paired timing as the official protocol, under the same harness as the Q4_K, Q5_K and Q6_K records.
+Every row in both tables is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py`, the harness shared with the Q4_K, Q5_K and Q6_K records: it resolves each key's deployed body through `select_hip_control`, synthesizes the case for a key that has no deployment entry yet, ranks the screened survivors on a warmed median, and then runs the paired protocol in both orders against the deployed body with the same `torch.mm` BF16 reference.
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_prev1_v1.txt   (Q-A, KV, shared gate/up)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_prev2_v1.txt   (Q-B, output B, shared down, shared down Qwen4-Exp, head chunks)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_new_v1.txt     (twelve Qwen4-35B-A3B keys)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_retune_v1.txt  (screens, replications and the fixed-up keys)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_screen_v1.txt  (first twelve-key screen)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_screen_new_v1.txt (same keys against the four new geometries)
+```
+
+The earlier Qwen4-Exp rows came from `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q80_final.txt` (screen in `bwd_q80_v1.txt`), which used the same harness even before the clock was pinned.
 
 Current measurement evidence for both tables:
 
