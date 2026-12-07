@@ -30,7 +30,7 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | Shared-expert gate/up | `(8192,640,2560)` | 34.567 | 1.362x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
 | Shared-expert gate/up | `(32768,640,2560)` | 33.343 | 1.270x | `dense_bwd_q6_k_mt256_full_nt64_ki64_mw4` |
 | Language model head | `(64,248320,2048)` | 11.840 | 2.090x | `dense_bwd_q6_k_pipesplit_m64_s2` |
-| Language model head | `(128,248320,2048)` | 21.290 | 2.751x | `dense_bwd_q6_k_pipesplit_m128_s40` |
+| Language model head | `(128,248320,2048)` | 21.789 | 2.827x | `dense_bwd_q6_k_pipesplit_m128_s80` |
 | Language model head | `(256,248320,2048)` | 20.462 | 1.734x | `dense_bwd_q6_k_pipesplit_m256_s40` |
 | Qwen4-35B-A3B QSA `q_proj` (output gate fused) | `(2048,8192,2048)` | 22.761 | 1.558x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Qwen4-35B-A3B QSA `q_proj` (output gate fused) | `(8192,8192,2048)` | 25.316 | 1.620x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
@@ -39,8 +39,8 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | Qwen4-35B-A3B QSA `k_proj`, `v_proj` | `(8192,512,2048)` | 27.403 | 1.252x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Qwen4-35B-A3B QSA `k_proj`, `v_proj` | `(32768,512,2048)` | 29.258 | 1.288x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(2048,2048,4096)` | 29.999 | 1.418x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(8192,2048,4096)` | 27.284 | 1.194x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
-| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(32768,2048,4096)` | 25.616 | 1.107x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16` |
+| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(8192,2048,4096)` | 28.085 | 1.225x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
+| Qwen4-35B-A3B QSA `o_proj`, GatedDeltaNet `out_proj` | `(32768,2048,4096)` | 26.267 | 1.133x | `dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16_prefetch` |
 
 Every row is measured at the pin with the twin-paired protocol: five-sample screening, then both measurement orders over a sample count sized from a measured-time budget, with the decision taken from a log-time confidence interval. The `HIP/torch.mm` ratio comes from a separate short BF16 pass on the same prepared gradient, so it is a reference rather than a paired arm.
 
@@ -77,13 +77,28 @@ The `(2048,512,2560)` swap reproduces three times (`-6.48 %`, `-6.77 %`, `-6.67 
 
 The remaining ten keys kept their body. Two of them produced a challenger inside the interval, `(8192,2560,6144)` at `+0.48 %` and `(2048,2560,6144)` at `+0.01 %`, and one key is unstable rather than merely inconclusive: at `(32768,2560,6144)` the `mw2_sw16` challenger measured `-14.35 %`, `+16.53 %` and `-14.60 %` in three runs of the same pinned protocol, so the point estimate flips sign and the key keeps its `pipe_nt64_ki64_mw4_sw16` body.
 
+### Second retune: the packed prefetch and the head slices
+
+Two rows were the only ones where this type sat behind its neighbours, and both were a catalog gap rather than a decode cost. On the `o_proj` family the deployed body was `mw2_sw16` without `prefetch_packed` and without `pack_q6_quant_bytes`, while the catalog crossed the two knobs only as `mw2 + pad8 + prefetch + pack` and `mw4 + sw16 + prefetch + pack`: the cell this key wants, `mw2 + sw16 + prefetch + pack`, did not exist for any type. Built and screened:
+
+| key | from | to | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(8192,2048,4096)` | `pipea_nt64_ki64_mw2_sw16` | `pipea_nt64_ki64_mw2_sw16_prefetch` | `-2.55 %` | `[-3.38, -1.70]` |
+| `(32768,2048,4096)` | `pipea_nt64_ki64_mw2_sw16` | `pipea_nt64_ki64_mw2_sw16_prefetch` | `-1.92 %` | `[-2.15, -1.68]` |
+
+At `(2048,2048,4096)` the same body is `4.24 %` slower, and the deployed `mw2_pad8_prefetch` stays, so the cell is per-key like every other layout choice. The two rows now read `28.09` and `26.27` TFLOPS, and Q6_K is no longer last on that family at `M=8192`.
+
+The `M=128` head chunk moved from forty slices to eighty (`21.79` against `21.29`, `-2.94 %`, `[-3.42, -2.46]`), which is the count this record's own sweep had already found better before the pipelined slice body replaced the single-pass one. Three neighbours were re-checked and kept: `M=256` at eighty is inside its interval (`+0.37 %`), and at `M=64` four and eight slices are `11 %` behind the deployed two.
+
+One negative result belongs here too. The 640-wide bodies are VGPR-bound at `232 VGPR`, which allocates in twenty-four register blocks to `240` and gives six waves where `216` would give seven. A `decoder_width = 0` twin was built to try to cross that boundary: it compiles with the same `232 VGPR`, because the pipelined decode asserts a width of sixteen and the peak register pressure is not in the decoder index. The knob is not an occupancy lever on this body and is not deployed.
+
 ## Kernel implementation
 
 The three head chunks use `dense_bwd_q6_k_pipesplit_m64_s2`, `dense_bwd_q6_k_pipesplit_m128_s40`, and `dense_bwd_q6_k_pipesplit_m256_s40`: M64/N32/K64 for M64, M128/N64/K32 for M128, and two M128-style workgroups for M256. The Qwen4-Exp projection keys use the reusable pipelined tile (`csrc/ck/mmq_backward_pipelined.cuh`) at `n_tiles = 4` and a 64-value contraction stage over two shared tiles, with the activation prefetch, at 128 row tiles per wave on the QSA key/value rows and 256 on the QSA output rows, and with the prefetched payload read on four of the five changed keys.
 
 The Qwen4-35B-A3B projection keys use the same tile with two 128-row tiles per wave, the local prefetch and the packed prefetch, in the eight-value padding form on the two `K=2048` families and in the sixteen-value swizzle form on the wide and long-contraction rows. The shared-expert gate/up keys keep the first redesign's `mt256_full_nt64_ki64_mw4` single-tile body. The decoded-weight LDS layout, packed extraction, and register lifetime are Q6-specific. The `_bounded` twins and the `nt128_ki16_g2`/`nt256_ki16_g2` generics are not in the catalog. The four Q6_K geometry variants measured in this pass are catalog entries that carry no deployed key, so they stay buildable as evidence. Their measurements are in this log.
 
-The Qwen4-35B-A3B keys also carried four geometry variants built for them, and all four are rejected by measurement rather than by preference. A 128-column workgroup (`n_tiles = 8`) needs 36 KiB of shared memory and 256 VGPR, so it loses `12-34 %` across the nine keys. A 256-column workgroup (`n_tiles = 16`) needs the full 64 KiB with 256 VGPR, keeps one workgroup per WGP, and loses `3-4x`.
+The Qwen4-35B-A3B keys also carried four geometry variants built for them, and all four are rejected by measurement rather than by preference. A 128-column workgroup (`n_tiles = 8`) needs 36 KiB of shared memory and 256 VGPR, so it loses `12-34 %` across the nine keys. A 256-column workgroup (`n_tiles = 16`) needs the full 64 KiB with 256 VGPR, and 64 KiB is the per-workgroup allocation limit, so it fits two workgroups per WGP - `12.5 %` of the wave slots against the deployed tiles' `38-56 %` - and loses `3-4x`.
 
 The 32-column workgroup is cheap (`9 KiB`, 119 VGPR) but repeats the packed decode over twice as many workgroups and loses `21-86 %`, and a 32-deep contraction stage (`10 KiB`, 136 VGPR) loses `6-20 %` at every key, most on the longest contraction, where it doubles the stage count without buying back the fill and drain.
 
@@ -189,7 +204,11 @@ Every row in the table above is measured at the pinned clock by `~/tmp/torch-ggm
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_clock_v1.txt        (twelve Qwen4-Exp keys)
-~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_new_v1.txt          (nine Qwen4-35B-A3B keys)
+~/tmp/torch-ggml-ops/cross_quant_band.py
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_new_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_prefetch_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_head_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_final_v1.txt          (nine Qwen4-35B-A3B keys)
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_screen_v1.txt       (screen of the twelve Qwen4-Exp keys)
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_screen_v2.txt       (screen of the nine new keys against the four rejected geometries)
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_retune_v1.txt       (retune confirmations and the unstable key)

@@ -17,7 +17,7 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | Narrow K/V/gate/up | `(2048,512,2048)` | 23.737 | 1.189x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Narrow K/V/gate/up | `(8192,512,2048)` | 27.415 | 1.256x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Narrow K/V/gate/up | `(32768,512,2048)` | 29.257 | 1.285x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
-| Shared down | `(2048,2048,512)` | 15.497 | 1.409x | `dense_bwd_q5_k_mt128_nt128_ki32_full_k512` |
+| Shared down | `(2048,2048,512)` | 17.000 | 1.546x | `dense_bwd_q5_k_pipea_nt128_ki32_mw2_pad8` |
 | Shared down | `(8192,2048,512)` | 17.388 | 1.332x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_pad8` |
 | Shared down | `(32768,2048,512)` | 17.654 | 1.235x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA key/value | `(2048,512,2560)` | 26.473 | 1.483x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
@@ -26,33 +26,19 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | QSA output | `(2048,2560,6144)` | 31.252 | 1.435x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA output | `(8192,2560,6144)` | 31.135 | 1.360x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA output | `(32768,2560,6144)` | 28.536 | 1.227x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
-| Shared-expert gate/up | `(2048,640,2560)` | 28.310 | 1.539x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
-| Shared-expert gate/up | `(8192,640,2560)` | 30.823 | 1.212x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
-| Shared-expert gate/up | `(32768,640,2560)` | 32.055 | 1.223x | `dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16` |
+| Shared-expert gate/up | `(2048,640,2560)` | 30.630 | 1.662x | `dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| Shared-expert gate/up | `(8192,640,2560)` | 33.980 | 1.339x | `dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
+| Shared-expert gate/up | `(32768,640,2560)` | 35.550 | 1.354x | `dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
 | GatedDeltaNet QKV APEX-I-Mini | `(2048,8192,2048)` | 23.786 | 1.623x | `dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | GatedDeltaNet QKV APEX-I-Mini | `(8192,8192,2048)` | 24.165 | 1.542x | `dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16` |
 | Language model head | `(64,248320,2560)` | 17.045 | 1.175x | `dense_bwd_q5_k_pipesplit_m64_s4` |
-| Language model head | `(128,248320,2560)` | 19.761 | 1.778x | `dense_bwd_q5_k_pipesplit_m128_s8` |
-| Language model head | `(256,248320,2560)` | 22.919 | 1.392x | `dense_bwd_q5_k_pipesplit_m256_s32` |
+| Language model head | `(128,248320,2560)` | 21.676 | 1.945x | `dense_bwd_q5_k_pipesplit_m128_s40` |
+| Language model head | `(256,248320,2560)` | 26.149 | 1.584x | `dense_bwd_q5_k_pipesplit_m256_s80` |
 | Language model head Qwen4-35B-A3B | `(64,248320,2048)` | 14.834 | 2.628x | `dense_bwd_q5_k_pipesplit_m64_s4_k2048` |
-| Language model head Qwen4-35B-A3B | `(128,248320,2048)` | 17.652 | 2.294x | `dense_bwd_q5_k_pipesplit_m128_s8_k2048` |
-| Language model head Qwen4-35B-A3B | `(256,248320,2048)` | 22.092 | 1.877x | `dense_bwd_q5_k_pipesplit_m256_s32_k2048` |
+| Language model head Qwen4-35B-A3B | `(128,248320,2048)` | 20.573 | 2.660x | `dense_bwd_q5_k_pipesplit_m128_s40_k2048` |
+| Language model head Qwen4-35B-A3B | `(256,248320,2048)` | 23.561 | 1.997x | `dense_bwd_q5_k_pipesplit_m256_s80_k2048` |
 
 The shared-down rows show the largest per-sample spread in the matrix (`1.20-1.53` max/min here). The narrow rows stay at `1.05-1.07`.
-
-### Qwen4-35B-A3B untied head at K=2048
-
-The `k=2560` head bodies carry exact contraction bounds, so the `k=2048` head needed its own three: `dense_bwd_q5_k_pipesplit_m{64,128,256}_s{4,8,32}_k2048`. All three were built, deployed and measured at the pinned clock.
-
-| key | deployed body | HIP TFLOPS | BF16 | ratio |
-| --- | --- | ---: | ---: | ---: |
-| `(64,248320,2048)` | `pipesplit_m64_s4_k2048` | 14.834 | 5.647 | 2.63x |
-| `(128,248320,2048)` | `pipesplit_m128_s8_k2048` | 17.652 | 7.694 | 2.29x |
-| `(256,248320,2048)` | `pipesplit_m256_s32_k2048` | 22.092 | 11.771 | 1.88x |
-
-The screen ran the six non-split Q5_K bodies at each key as well. They do not compete: the row tilings reject `M=64` outright (the body needs whole 128-row blocks), and where they do fit they sit well behind the split bodies, which is the same pattern the `k=2560` head recorded - a 100k-wide contraction at 64-256 rows is exactly the case the split-contraction entry was built for. Nothing else survived the probe, so the deployed bodies are unchanged from the entry that carried this key.
-
-Every row in the table above is now measured at the pinned `2500 MHz` with the twin-paired protocol and the sample count sized from a measured-time budget. The `HIP/torch.mm` ratio comes from a separate short BF16 pass.
 
 ### Retune of the ordinary keys
 
@@ -71,6 +57,33 @@ Two observations come out of the refresh. The shared-expert gate/up rows want th
 The `k=2560` head rows were re-measured in the same pass and keep their split bodies: `17.05 / 19.76 / 22.92` TFLOPS at `M=64/128/256`, against BF16 `14.50 / 11.12 / 16.47`, so `1.18x / 1.78x / 1.39x`. At `M=256` the plain pipelined body also survived the screen and was inside the interval, so the split body stays.
 
 The remaining keys kept their body, including two where the challenger was inside the confidence interval: `(8192,2048,512)` at `+1.22 %` and `(8192,8192,2048)` at `-0.26 %`. One key, `(32768,2560,6144)`, produced a `-5.45 %` point estimate with an interval of `[-11.14, +0.59]` and is left on its deployed body pending a longer run.
+
+### Third retune: the shared-expert tile and the head slice counts
+
+Two cross-type asymmetries were left in the catalog after the pinned-clock retune, and both pay.
+
+The shared-expert `gate/up` rows were the only family where Q5_K sat behind Q4_K and Q6_K on the same geometry: `28.31/30.82/32.06` TFLOPS against `30.77/33.96/35.56` and `30.87/34.57/33.34`. The catalog shows why. On the 640-wide shape the other two types run an `mw4` body that carries `prefetch_packed` - Q4_K's `mw4_pad8_prefetch` and Q6_K's `mw4` body with `pack_q6_quant_bytes` - while Q5_K's `mw4` body carries neither, and Q5_K's only bodies with `prefetch_packed` + `pack_q5_quant_bytes` were the 64-column `mw2` tile. The missing combination was built and it wins in both orders at every row count:
+
+| key | from | to | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(2048,640,2560)` | `mt256_full_pipea_nt64_ki64_mw4_sw16` | `pipea_nt64_ki64_mw4_pad8_prefetch` | `-8.17 %` | `[-8.63, -7.70]` |
+| `(8192,640,2560)` | `mt256_full_pipea_nt64_ki64_mw4_sw16` | `pipea_nt64_ki64_mw4_pad8_prefetch` | `-8.81 %` | `[-9.04, -8.59]` |
+| `(32768,640,2560)` | `mt256_full_pipea_nt64_ki64_mw4_sw16` | `pipea_nt64_ki64_mw4_pad8_prefetch` | `-9.66 %` | `[-9.84, -9.47]` |
+
+That closes the family: the three types now read `30.63/33.98/35.55` (Q5_K), `30.77/33.96/35.56` (Q4_K) and `30.87/34.57/33.34` (Q6_K), i.e. within 1 % of each other. The mechanism is the packed payload, not the layout: `pack_q5_quant_bytes` rewrites the block payload into its byte-aligned form at load time and `prefetch_packed` reads it ahead of the stage. The `sw16` layout it replaced is not worse in general. It was simply never combined with the packed decode on an `mw4` tile for this type.
+
+The head chunks were fitted with slice counts from their own campaign (four at `M=64`, eight at `M=128`, thirty-two at `M=256`), before Q6_K's later sweep showed the optimum sitting near forty to eighty. Re-fitted here:
+
+| key | slices | gap | 95 % CI |
+| --- | ---: | ---: | --- |
+| `(128,248320,2560)` | 8 -> 40 | `-7.43 %` | `[-8.84, -6.01]` |
+| `(128,248320,2048)` | 8 -> 40 | `-13.74 %` | `[-15.74, -11.69]` |
+| `(256,248320,2560)` | 32 -> 80 | `-10.03 %` | `[-11.55, -8.49]` |
+| `(256,248320,2048)` | 32 -> 80 | `-5.20 %` | `[-6.45, -3.93]` |
+
+The chunk rows now read `21.68/26.15` at `k=2560` and `20.57/23.56` at `k=2048`. The `M=128` `k=2048` chunk is the largest single gain of the pass, `2.66x` against BF16 instead of `2.29x`. `M=64` keeps two slices: its own sweep already covered one, two, twenty and forty and found two best.
+
+The k=512 row also moved, onto the pipelined 128-column 32-deep tile (`17.00` against `15.50`, `-9.21 %`, `[-9.61, -8.81]`). It is the same body that took the Q8_0 row on the same shape, and it is not the 128-column form Q4_K rejects: the pipelined stage order is what makes the wider tile pay, and the non-pipelined `mt128_nt128_ki32` twin both types carried before loses to it by about 9 %.
 
 ## Kernel implementation
 
@@ -140,10 +153,21 @@ he pattern the screen found is systematic rather than specific: these families s
 
 The traversal knob was also swept on this type's starved `M=2048` keys as twins of both the deployed and the pipelined bodies. `group_m = 0` does not win on them (`1.14x` behind at `M=2048` and `1.8-4.4x` behind at the larger row counts), so no key here moves to it.
 
+### Qwen4-35B-A3B untied head at K=2048
+
+The `k=2560` head bodies carry exact contraction bounds, so the `k=2048` head needed its own three, `dense_bwd_q5_k_pipesplit_m{64,128,256}_s{4,40,80}_k2048`. They are in the results table with the `k=2560` head. The slice counts were re-fitted with the rest of this type's head in the retune above, and the two chunks below `M=64` keep the counts their own sweep chose.
+
+The screen ran the six non-split Q5_K bodies at each of these keys as well, and they do not compete: the row tilings reject `M=64` outright (the body needs whole 128-row blocks), and where they fit they sit well behind the split bodies. That is the same pattern the `k=2560` head recorded: a 100k-wide contraction at 64-256 rows is exactly the case the split-contraction entry exists for.
+
 ## Evidence
 
 The Qwen4-Exp and GatedDeltaNet rows come from the backward harness under `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_body_v1.txt
+~/tmp/torch-ggml-ops/cross_quant_band.py
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_verify_new_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_pretile_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_k512_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_final_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q5k_head_v1.txt`.
 
 Current measurement evidence for the table above:

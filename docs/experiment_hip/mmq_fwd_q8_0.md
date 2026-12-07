@@ -53,6 +53,12 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 
 Every row is the deployed HIP body at a pinned `2500 MHz`, with the sample count sized from a `60 ms` measured-time budget per arm. Our bodies are paired against a second instance of themselves. The `HIP/torch.mm` ratio comes from a separate short `torch.mm` pass, because pairing a weight-bound row against the BF16 baseline depresses the measured HIP time. The ordinary rows run the exact staged `dense_fwd_q8_0_k<K>_j128_full_staged` artifacts. The LM head runs the bounded J64 body at M32 (the staged write-back is exact-tile only, so the bounded partial tile cannot use it), the full J64 staged body at M64, and the J128 staged bodies at M128 and above.
 
+### The M=32 chunk keeps its J64 tile
+
+The `(32,129280,4096)` chunk is the smallest row count in this matrix and runs at `11.62` TFLOPS against `23-27` for its siblings, so the tile was re-examined. A `J = 32` body would fill the chunk exactly instead of half a J64 tile, and it is `21.2 %` slower (`9.61` against `11.62`, `[+20.6, +21.7]` in both orders, bitwise identical output): a 32-row tile still runs the four-wave workgroup, so half the waves carry no rows and the weight traffic per output row doubles.
+
+J64 stays, and the chunk is not a tiling problem at all: 129280 rows of 4096 eight-and-a-half-bit weights are `563 MB`, and the row's `2.917 ms` is `193 GB/s` against a measured DRAM ceiling near `250 GB/s`. A split-contraction cannot reduce those bytes - it spreads the same reads over more workgroups and adds partial writes and a reduction pass - so this row is at its roofline and stays where it is.
+
 ## Kernel implementation
 
 The generic Q8_0 body used runtime M/N/K state, 248 VGPRs, 29 SGPRs, and 38,400 bytes of dynamic LDS. Exact specialization folds K, full-tile bounds, address state, and LM chunk geometry. The retained ordinary body uses a four-wave 128x128/K32 layout with width-16 Q8_0 decode and row-dependent LDS padding. The LM head uses active-two-wave M32, compact M64/M128 bodies, and two M256-style workgroups for M512.
@@ -126,9 +132,12 @@ The remaining Q8_0 limit is representation cost: the packed kernel reconstructs 
 
 ### Tail stage for the Qwen4 contraction
 
-The Qwen4 shared-expert down shape contracts `640` values, which is two and a half `K=256` stages. The stage-indexed loader addresses rows in `K=256` units, so no stage count can express that length and the generic body silently computes a two-stage, 512-value contraction. The retained body gains a tail stage: the exact contraction length carries a `tail_values` of 128, the last stage loads the packed window that ends at the row end (values 384 to 639, still inside the row) and consumes only its upper half, which is exactly the last 128 values, and its stride is the true row length rather than the stage count so every stage addresses whole rows. Only the Q8_0 loader indexes rows in 32-value blocks, so the mechanism exists for this type alone. The tail branch is compiled out of every other control, and all 243 pre-existing artifacts are byte-identical after the change.
+The Qwen4 shared-expert down shape contracts `640` values, which is two and a half `K=256` stages. The stage-indexed loader addresses rows in `K=256` units, so no stage count can express that length and the generic body silently computes a two-stage, 512-value contraction. The retained body gains a tail stage: the exact contraction length carries a `tail_values` of 128, the last stage loads the packed window that ends at the row end (values 384 to 639, still inside the row) and consumes only its upper half, which is exactly the last 128 values, and its stride is the true row length rather than the stage count so every stage addresses whole rows.
 
-A zero-padded `K=768` contraction would reach the same keys by doing `20%` more arithmetic, which the measured rate does not need: the tail body reaches `28.126/28.681/28.612 TFLOPS` at B1/B4/B16, in the same band as the other Q8_0 bodies, against `1.48x/1.20x/1.16x` over the BF16 baseline. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q8k_v1.txt`.
+Only the Q8_0 loader indexes rows in 32-value blocks, so the mechanism exists for this type alone. The tail branch is compiled out of every other control, and all 243 pre-existing artifacts are byte-identical after the change.
+
+A zero-padded `K=768` contraction would reach the same keys by doing `20%` more arithmetic, which the measured rate does not need: the tail body reaches `28.126/28.681/28.612 TFLOPS` at B1/B4/B16, in the same band as the other Q8_0 bodies, against `1.48x/1.20x/1.16x` over the BF16 baseline. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q8k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_q80_m32_j32_v1.txt`.
 
 ### Hoisted epilogue metadata
 

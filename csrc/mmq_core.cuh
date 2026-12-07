@@ -107,7 +107,19 @@ static constexpr __host__ __device__ ggml_cuda_mmq_sram_layout mmq_sram_layout(g
                     : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1;
 }
 
-static constexpr __host__ __device__ int mmq_sram_stride(ggml_type type) {
+// A control can pad the decoded-weight SRAM stride. The tile's bank phase is
+// set by the row stride modulo the 32 banks, so a pad of one to sixteen ints
+// moves the phase without changing the tile's shape or the arithmetic.
+#if defined(MMQ_SRAM_PAD)
+#if defined(MMQ_HALF_STAGE) || defined(MMQ_COMPACT_TILE)
+#error "a stride pad applies to the default dense-forward layouts"
+#endif
+static constexpr int MMQ_SRAM_STRIDE_PAD = MMQ_SRAM_PAD;
+#else
+static constexpr int MMQ_SRAM_STRIDE_PAD = 0;
+#endif
+
+static constexpr __host__ __device__ int mmq_sram_stride_base(ggml_type type) {
 #if defined(MMQ_HALF_STAGE)
     return MMQ_QUANT_INTS + MMQ_QUANT_INTS / QI8_0 + 4;
 #elif defined(MMQ_COMPACT_TILE)
@@ -143,6 +155,10 @@ static constexpr __host__ __device__ int mmq_sram_stride(ggml_type type) {
     }
     return -1;
 #endif
+}
+
+static constexpr __host__ __device__ int mmq_sram_stride(ggml_type type) {
+    return mmq_sram_stride_base(type) + MMQ_SRAM_STRIDE_PAD;
 }
 
 template <ggml_type type, int J, bool fallback>

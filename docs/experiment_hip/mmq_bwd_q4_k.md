@@ -24,13 +24,13 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | Attention output | `(8192,2048,4096)` | 28.049 | 1.226x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Attention output | `(32768,2048,4096)` | 28.574 | 2.935x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Shared down | `(2048,2048,512)` | 15.491 | 1.400x | `dense_bwd_q4_k_mt128_nt128_ki32_full_sw16` |
-| Shared down | `(8192,2048,512)` | 16.915 | 1.292x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8` |
+| Shared down | `(8192,2048,512)` | 17.310 | 1.322x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | Shared down | `(32768,2048,512)` | 18.710 | 1.306x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA key/value | `(2048,512,2560)` | 26.267 | 1.472x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA key/value | `(8192,512,2560)` | 28.989 | 1.204x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch` |
 | QSA key/value | `(32768,512,2560)` | 30.544 | 1.229x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
-| QSA output | `(2048,2560,6144)` | 32.791 | 1.493x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| QSA output | `(8192,2560,6144)` | 19.323 | 1.513x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(2048,2560,6144)` | 32.497 | 1.499x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
+| QSA output | `(8192,2560,6144)` | 30.223 | 1.325x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch` |
 | QSA output | `(32768,2560,6144)` | 30.194 | 1.295x | `dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16` |
 | Shared-expert gate/up | `(2048,640,2560)` | 30.770 | 1.667x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
 | Shared-expert gate/up | `(8192,640,2560)` | 33.957 | 1.340x | `dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch` |
@@ -88,11 +88,11 @@ The 256-wide result leaves only four result blocks per row block, so the key loo
 
 The screen intervals are tighter than the smallest gap in the table, so no paired run was needed. The reason is traffic, not parallelism: the key reads about `1.2 MB` of packed weight per row block, while a split writes `slices * rows * 256 * 4 B` of FP32 partials and then reads them back in the reduction - `67 MB` at `s=2, M=32768`, against a `524 MB` activation that is read once either way. The split therefore buys occupancy with memory the body does not have to spare, and the cost grows with the slice count exactly as the table shows.
 
-Split-K stays deployed where the Q5_K, Q6_K and Q8_0 records put it, on the small-row head chunks whose contraction is a 100k-wide weight; it is closed for this key. Stream-K is not implemented in this repository - the Q4_K records list it as closed with the persistent-workgroup forms - and it would have to solve the same partial-tile accounting rather than inherit a fix from split-K.
+Split-K stays deployed where the Q5_K, Q6_K and Q8_0 records put it, on the small-row head chunks whose contraction is a 100k-wide weight. It is closed for this key. Stream-K is not implemented in this repository - the Q4_K records list it as closed with the persistent-workgroup forms - and it would have to solve the same partial-tile accounting rather than inherit a fix from split-K.
 
 ### What is left for the 256-wide key
 
-Two structural attacks were built and measured after the split-K attempt, and both lose. The first was a wider result tile: the deployed body computes 64 result columns per block, so the activation is streamed once per result tile - four passes over `grad_row x 8192 x 2 B`. Pipelined twins with `n_tiles = 8` (128 columns, two passes) were built at three row tilings. They read `30-96 %` slower at every row count (`+30.6 %` for the best one at `M=8192`, `+45.6 %` at `M=32768`), because the wider tile doubles the shared weight tile and lifts the body to `234-252 VGPR` with no spills but fewer resident waves; the accumulator pressure costs more than the halved activation traffic saves. A `n_tiles = 16` single-pass twin does not fit: its shared footprint is `73,728 B` against the `65,536 B` limit, so it cannot be built on this body at all.
+Two structural attacks were built and measured after the split-K attempt, and both lose. The first was a wider result tile: the deployed body computes 64 result columns per block, so the activation is streamed once per result tile - four passes over `grad_row x 8192 x 2 B`. Pipelined twins with `n_tiles = 8` (128 columns, two passes) were built at three row tilings. They read `30-96 %` slower at every row count (`+30.6 %` for the best one at `M=8192`, `+45.6 %` at `M=32768`), because the wider tile doubles the shared weight tile and lifts the body to `234-252 VGPR` with no spills but fewer resident waves. The accumulator pressure costs more than the halved activation traffic saves. A `n_tiles = 16` single-pass twin does not fit: its shared footprint is `73,728 B` against the `65,536 B` limit, so it cannot be built on this body at all.
 
 The second reading is what the traffic says about the ceiling. At `M=32768` the key moves about `4 x 512 MB` of activation in `9.8 ms`, which is `204 GB/s` - close to this APU's practical DRAM rate. The remaining lever is therefore not a new tile but the schedule: the four result blocks of one row block share the same `2 MB` activation slab, which fits L2 comfortably, so a launch order that runs those four blocks concurrently (result tile varying fastest within a row block) should turn three of the four passes into L2 hits.
 
@@ -115,9 +115,42 @@ With the tile route closed by LDS and the split route closed by partial traffic,
 | four row tiles per wave | `nt64_ki64_mw4` | `+11.4 %` | screened | screened |
 | split contraction, 2-32 slices | `pipesplit_*` | `+71 %` to `+283 %` | up to `+522 %` | up to `+1263 %` |
 
-The best challenger is the deployed body itself (`pad8p` against its twin: `-0.98 % [-2.07, +0.11]`, `-1.33 % [-5.20, +2.69]`, `-0.47 % [-2.06, +1.15]`, all inconclusive), and every real alternative is `3-90 %` behind. The picture is consistent across the four axes that matter: a 64-column result tile keeps the accumulator set at `127 VGPR` and the shared tiles small enough for several resident waves; the 64-value stage balances barrier count against tile latency; the padded shared tile beats the swizzle on this pattern; and the packed prefetch hides the decode.
+The best challenger is the deployed body itself (`pad8p` against its twin: `-0.98 % [-2.07, +0.11]`, `-1.33 % [-5.20, +2.69]`, `-0.47 % [-2.06, +1.15]`, all inconclusive), and every real alternative is `3-90 %` behind. The picture is consistent across the four axes that matter: a 64-column result tile keeps the accumulator set at `127 VGPR` and the shared tiles small enough for several resident waves. The 64-value stage balances barrier count against tile latency. The padded shared tile beats the swizzle on this pattern, and the packed prefetch hides the decode.
 
 That closes the schedule space of this body for the key. The remaining idea is a different body: make the workgroup persistent over row blocks so the `1.15 MB` packed weight of one result tile is streamed from DRAM once instead of once per row block (`256 x 1.15 MB = 294 MB` at `M=32768`, against a `512 MB` activation). That is a scheduling redesign inside the pipelined tile - the activation fragments and accumulators still have to be re-established per row block - and it is the next step, not a knob.
+
+### The hyper-connection dip is an L2 effect of the shape
+
+The hyper-connection `(m,8192,256)` family is the one shape in this matrix that is non-monotonic in the row count: the deployed body reads `14.78/10.41/14.00` TFLOPS at `M=2048/8192/32768`, and the Q8_0 record shows the same dip in an unrelated body. One profiled run per row count, `rocprofv3` with `L2CacheHit VALUInsts LDSBankConflict`, isolates it:
+
+| key | time (least perturbed) | L2 hit | per row-block time |
+| --- | ---: | ---: | ---: |
+| `(2048,8192,256)` | `0.587 ms` | `66.0 %` | `0.587 ms` |
+| `(8192,8192,256)` | `3.201 ms` | `54.7 %` | `0.800 ms` |
+| `(32768,8192,256)` | `9.422 ms` | `66.1 %` | `0.589 ms` |
+
+The `M=8192` row runs `36 %` longer per row block than either neighbour, and it is the only row whose L2 hit rate drops - by eleven points, to `54.7 %`. The shape explains it: a workgroup covers 64 of the 256 written columns, so the gradient slab of one row block is read four times, and at `M=8192` the grid is 128 workgroups, which is more than the machine can hold at three workgroups per WGP, so dozens of distinct 2 MB slabs are live at once and the 32 MB L2 thrashes. At `M=2048` only eight blocks exist and all of them fit. At `M=32768` the grid is large enough that each slab is re-read by four co-scheduled tiles before it is evicted.
+
+The knobs that could bound the live slab count are measured and lose: `mw4` costs `11 %` on this family, a launch-order swizzle that walks every output tile of one row-block supertile before moving on - the change that turns the same re-reads into L2 hits on the Q-B row of the Q8_0 record - costs `3.3-4.5 %` on all three row counts here, and a wider result tile is blocked by the accumulator budget (a 256-column tile is four times the accumulators). The row is therefore recorded as an L2-capacity effect of the shape, not a body defect.
+
+### Backward is not decode-bound: the cross-type profile
+
+One profiled run per type at `(8192,512,2048)`, the same counters:
+
+| body | time | VALUInsts | L2 hit | LDS bank conflict |
+| --- | ---: | ---: | ---: | ---: |
+| Q4_K `pipea_nt64_ki64_mw2_pad8_prefetch` | `0.599 ms` | 3746 | `87.5 %` | `37.5 %` |
+| Q6_K `pipea_nt64_ki64_mw2_pad8_prefetch` | `0.602 ms` | 3929 | `90.0 %` | `37.5 %` |
+
+Two types whose packed payloads differ by `1.46x` in bits execute `4.9 %` different VALU instructions and take the same time, which is the mechanism behind the `1.00x` cross-type spread on the narrow rows: the backward decode is one byte-field extraction per value for every layout, so its cost is type-independent, and the deployed bodies are limited by the activation traffic and the stage structure instead. That is also why the stage-width sweep is a Q8_0-only lever: halving the stage changes the pipeline granularity and the LDS footprint, and only a type whose decode is free can spend the extra decodes.
+
+### Re-verification of the QSA output row and the k=512 retune
+
+The `(8192,2560,6144)` row read `19.323` TFLOPS in the previous revision, `1.61x` below the Q5_K and Q6_K bodies on the same configuration and the largest cross-type gap in the backward matrix. Re-measured at the pin it is `30.223` (`8.50 ms`) with its BF16 reference at `22.8` rather than the `12.8` the old ratio implies, so the old row was measured while the whole machine was about `35 %` slow: both arms dropped together and the ratio stayed normal, which is why nothing flagged it.
+
+The table now carries the re-measured value, and the neighbouring `(2048,2560,6144)` row was re-measured in the same run (`32.50` against `32.79`). The lesson is recorded as a guard rather than a kernel finding: `tests/test_mmq_hip_deployment.py` now pins every ordinary key to a body of its own direction and quant type, and a cross-quant band check is the natural next instrument.
+
+One key did move. The `(8192,2048,512)` row takes the prefetched padded tile instead of its plain twin, `17.31` against `16.91` (`-2.07 %`, `[-3.64, -0.48]`), and `(32768,2048,512)` keeps the prefetched body it already had. The k=512 family's other rows were re-checked and kept: the 128-column pipelined body that wins this shape on Q5_K and Q8_0 is screened out here (`+16.8 %` at `M=2048`), which is the same asymmetry this record already documents for the 128-column tile on the projection rows - Q4_K's superblock decode pays twice when the tile widens, where the byte-aligned types do not.
 
 ## Kernel implementation
 
@@ -208,12 +241,27 @@ The same screen also closed the two knobs that had never been swept on this type
 
 The traversal knob (`group_m = 0`) was built as twins of both the deployed and the pipelined bodies for the starved narrow-result `M=2048` keys. It loses there by `1.14x` and by `1.8-4.4x` at the larger row counts, so the M-grouped order stays everywhere except the 640-wide family where the earlier traversal screen deployed it.
 
+### The cross-quant band check
+
+The corrected row above was found by hand, so the check is now a script: `~/tmp/torch-ggml-ops/cross_quant_band.py` parses every dense record's results table, groups the keys two or more types share, and lists any row more than ten percent below the median of its neighbours. On the current tables it reports eighteen rows, and they separate cleanly into real gaps and things already explained:
+- every Q6_K forward row (`-10` to `-15 %`), which is the decode-count gap this pass profiled and could not close without a decode rewrite.
+- the backward `hc-up` and `hc-down` Q8_0 rows (`-11 %`), which are the eight-and-a-half-bit weight stream on a 256-wide result.
+- the backward `(8192,2048,512)` Q8_0 row (`-10.5 %`), the shallow-contraction family where Q8_0 streams nearly twice the weight bytes of Q4_K with the same body family.
+- the backward Q6_K head at `M=64` (`-11 %`), which is measured rather than stale: the Q5_K head at that chunk is unusually fast, not Q6_K slow.
+
+None of the eighteen is an artifact of the kind fixed above. The harness now also reports the achieved clock per key (`clock_probe.report_achieved`, read from `pp_dpm_sclk`), because the pin only proves what was requested and the corrected row failed exactly that way.
+
 ## Evidence
 
 Current measurement evidence for the table above:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_hcup_gm_v1.txt
+~/tmp/torch-ggml-ops/prof/summary_hcup.txt
+~/tmp/torch-ggml-ops/prof/summary_bwd_wide.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_reverify_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_k512_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v2.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_v3.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k_splitk.txt

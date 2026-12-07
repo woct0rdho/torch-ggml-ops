@@ -93,6 +93,10 @@ The `K2048` keys are where the epilogue keeps a visible share of a short contrac
 
 The same A/B qualified the new keys. `(2048,4096)` is a new wrapper, and the vendored target is `37.9-39.0 %` slower than the hoisted one there, which is the same relationship the head and the `K2560`/`K6144` shapes recorded. The three Qwen4-35B-A3B keys deploy as HIP controls. The public launch still prefers GGTensile where its catalog carries the key, and a HIP-versus-GGTensile speed comparison is deliberately out of scope here.
 
+### Where the remaining gap sits
+
+One `rocprofv3` run of this body at `(8192,512,2048)` with `L2CacheHit VALUInsts LDSBankConflict` reads `0.764 ms`, `26395` VALU instructions, a `77.0 %` L2 hit rate and `43.5 %` LDS bank conflicts, against `0.618 ms` and `11163` VALU instructions for the Q8_0 body at the same key. The VALU count is the decode, and it is the whole gap: the two bodies have the same LDS request, the same occupancy and the same L2 behaviour. The bank-conflict rate is not the lever - a stride-pad probe on this body halves it (`43.5 %` to `26.1 %`) and makes the body `16 %` slower, so the counter is reporting the 6-bit decode stores rather than a critical-path stall. The record's `F16`/effective-scale experiments and a decode-strength rewrite are the directions that survive that measurement. The stride, the epilogue and the occupancy are all measured and closed.
+
 ### Closed mechanisms
 
 Global J64, I128, workgroup-size, K-unroll, activation double buffering, decoded-weight LDS caching, speculative prefetch, split-K, persistent workgroups, and broad swizzle sweeps are closed. A transient BF16 stage lost by `44.21%` even while excluding decode computation and required about 1.145 GB incremental peak allocation.
@@ -112,6 +116,9 @@ The Qwen4-Exp and Qwen4-35B-A3B points are HIP-only deployment cases: the deploy
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q6k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pc_sample_q6k_fwd_v1.txt
+~/tmp/torch-ggml-ops/prof/summary_fwd_wide.txt
+~/tmp/torch-ggml-ops/prof/summary_q6k_pad.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q6k_v2.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/ab_q6k.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/ab_dense.py

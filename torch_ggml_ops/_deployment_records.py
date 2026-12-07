@@ -24,8 +24,8 @@ ROW_TASK_TILES: dict[tuple[str, int, int, int, int], int] = {
 SPLIT_SLICES: dict[tuple[str, int, int, int, int], int] = {
     ("OrdinaryBackward", 13, 64, 248320, 2048): 4,
     ("OrdinaryBackward", 13, 64, 248320, 2560): 4,
-    ("OrdinaryBackward", 13, 128, 248320, 2048): 8,
-    ("OrdinaryBackward", 13, 128, 248320, 2560): 8,
-    ("OrdinaryBackward", 13, 256, 248320, 2048): 32,
-    ("OrdinaryBackward", 13, 256, 248320, 2560): 32,
+    ("OrdinaryBackward", 13, 128, 248320, 2048): 40,
+    ("OrdinaryBackward", 13, 128, 248320, 2560): 40,
+    ("OrdinaryBackward", 13, 256, 248320, 2048): 80,
+    ("OrdinaryBackward", 13, 256, 248320, 2560): 80,
 }

@@ -327,7 +327,7 @@
           "m": 8192,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8"
+          "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch"
         },
         {
           "m": 8192,
@@ -459,25 +459,25 @@
           "m": 128,
           "n": 248320,
           "k": 2048,
-          "symbol": "dense_bwd_q5_k_pipesplit_m128_s8_k2048"
+          "symbol": "dense_bwd_q5_k_pipesplit_m128_s40_k2048"
         },
         {
           "m": 128,
           "n": 248320,
           "k": 2560,
-          "symbol": "dense_bwd_q5_k_pipesplit_m128_s8"
+          "symbol": "dense_bwd_q5_k_pipesplit_m128_s40"
         },
         {
           "m": 256,
           "n": 248320,
           "k": 2048,
-          "symbol": "dense_bwd_q5_k_pipesplit_m256_s32_k2048"
+          "symbol": "dense_bwd_q5_k_pipesplit_m256_s80_k2048"
         },
         {
           "m": 256,
           "n": 248320,
           "k": 2560,
-          "symbol": "dense_bwd_q5_k_pipesplit_m256_s32"
+          "symbol": "dense_bwd_q5_k_pipesplit_m256_s80"
         },
         {
           "m": 2048,
@@ -495,13 +495,13 @@
           "m": 2048,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16"
+          "symbol": "dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch"
         },
         {
           "m": 2048,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_bwd_q5_k_mt128_nt128_ki32_full_k512"
+          "symbol": "dense_bwd_q5_k_pipea_nt128_ki32_mw2_pad8"
         },
         {
           "m": 2048,
@@ -531,7 +531,7 @@
           "m": 8192,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16"
+          "symbol": "dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch"
         },
         {
           "m": 8192,
@@ -567,7 +567,7 @@
           "m": 32768,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_bwd_q5_k_mt256_full_pipea_nt64_ki64_mw4_sw16"
+          "symbol": "dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch"
         },
         {
           "m": 32768,
@@ -603,7 +603,7 @@
           "m": 128,
           "n": 248320,
           "k": 2048,
-          "symbol": "dense_bwd_q6_k_pipesplit_m128_s40"
+          "symbol": "dense_bwd_q6_k_pipesplit_m128_s80"
         },
         {
           "m": 256,
@@ -669,7 +669,7 @@
           "m": 8192,
           "n": 2048,
           "k": 4096,
-          "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16"
+          "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16_prefetch"
         },
         {
           "m": 8192,
@@ -705,7 +705,7 @@
           "m": 32768,
           "n": 2048,
           "k": 4096,
-          "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16"
+          "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16_prefetch"
         },
         {
           "m": 32768,
@@ -783,7 +783,7 @@
           "m": 2048,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8"
+          "symbol": "dense_bwd_q8_0_pipea_nt128_ki32_mw2_pad8"
         },
         {
           "m": 2048,
@@ -819,7 +819,7 @@
           "m": 2048,
           "n": 32768,
           "k": 1024,
-          "symbol": "dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8"
+          "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8_gm2"
         },
         {
           "m": 8192,
@@ -879,7 +879,7 @@
           "m": 8192,
           "n": 8192,
           "k": 256,
-          "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8"
+          "symbol": "dense_bwd_q8_0_pipea_nt128_ki32_mw1_pad8"
         },
         {
           "m": 8192,
@@ -1161,7 +1161,7 @@
           "m": 2048,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
+          "symbol": "dense_fwd_q4_k_k2560_j64_full_staged"
         },
         {
           "m": 2048,
@@ -1371,7 +1371,7 @@
           "m": 128,
           "n": 248320,
           "k": 2560,
-          "symbol": "dense_fwd_q5_k_k2560_j128_full"
+          "symbol": "dense_fwd_q5_k_k2560_j128_full_staged"
         },
         {
           "m": 256,
@@ -1383,7 +1383,7 @@
           "m": 256,
           "n": 248320,
           "k": 2560,
-          "symbol": "dense_fwd_q5_k_k2560_j128_full"
+          "symbol": "dense_fwd_q5_k_k2560_j128_full_staged"
         },
         {
           "m": 2048,
@@ -1401,7 +1401,7 @@
           "m": 2048,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q5_k_k2560_j128_full"
+          "symbol": "dense_fwd_q5_k_k2560_j64_full_staged"
         },
         {
           "m": 2048,
@@ -1437,7 +1437,7 @@
           "m": 8192,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q5_k_k2560_j128_full"
+          "symbol": "dense_fwd_q5_k_k2560_j128_full_staged"
         },
         {
           "m": 8192,

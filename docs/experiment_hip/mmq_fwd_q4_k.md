@@ -36,7 +36,7 @@ Every row below is measured with the shader clock pinned at `2500 MHz` and the E
 | QSA output | `(2048,2560,6144)` | 24.549 | 1.21x | `dense_fwd_q4_k_k6144_j128_full_staged` |
 | QSA output | `(8192,2560,6144)` | 25.609 | 1.48x | `dense_fwd_q4_k_k6144_j128_full_staged` |
 | QSA output | `(32768,2560,6144)` | 26.116 | 1.51x | `dense_fwd_q4_k_k6144_j128_full_staged` |
-| Shared-expert gate/up | `(2048,640,2560)` | 21.064 | 1.73x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| Shared-expert gate/up | `(2048,640,2560)` | 23.040 | 1.892x | `dense_fwd_q4_k_k2560_j64_full_staged` |
 | Shared-expert gate/up | `(8192,640,2560)` | 24.153 | 1.90x | `dense_fwd_q4_k_k2560_j128_full_staged` |
 | Shared-expert gate/up | `(32768,640,2560)` | 25.189 | 1.96x | `dense_fwd_q4_k_k2560_j128_full_staged` |
 | GatedDeltaNet QKV | `(2048,10240,2560)` | 25.304 | 1.23x | `dense_fwd_q4_k_k2560_j128_full_staged` |
@@ -258,6 +258,46 @@ The plain-epilogue twin is the useful warning: the tiled body's extra live state
 
 The three tiled bodies stay in the catalog as the evidence and are not deployed. The direction is closed at this LDS budget: a second activation tile would let the loads overlap across the boundary, but that is `56,832 B` and two resident workgroups, which the occupancy curve above already rejects.
 
+### The 640-wide row at M=2048 takes the J64 tile
+
+The global J64 rule is closed - the tile doubles the weight traffic per output row and loses `1.03-1.14x` on the projection shapes - but the rule was screened against J128-tuned competitors at `M=2048` and above, and the narrowest result in a family at the smallest row count is exactly where the grid is thinnest. Six keys were re-screened at the pin, both orders, with the twin checked bitwise against the deployed body:
+
+| key | tile | gap | 95 % CI |
+| --- | --- | ---: | --- |
+| `(2048,640,2560)` | J64 vs J128 | `-8.38 %` | `[-8.72, -8.05]` |
+| `(2048,512,2560)` | J64 vs J128 | `+4.27 %` | `[+3.74, +4.80]` |
+| `(2048,512,2048)` | J64 vs J128 | `+7.07 %` | `[+6.53, +7.61]` |
+| `(2048,512,2048)` Q6_K | J64 vs J128 | `+8.51 %` | `[+8.07, +8.96]` |
+| `(2048,1024,4096)` Q8_0 | J64 vs J128 | `+11.54 %` | `[+10.95, +12.12]` |
+| `(2048,2048,4096)` Q8_0 | J64 vs J128 | `+6.69 %` | `[+6.44, +6.95]` |
+
+One key of six moves. At `(2048,640,2560)` the result is only 640 wide, so J128 gives five column tiles and `M=2048` gives sixteen row tiles: eighty workgroups against three per WGP, i.e. two thirds of the resident capacity. J64 doubles the row tiles to a hundred and sixty and halves the tile, and on this type that is worth `9.4 %` of wall clock (`21.06` to `23.04` TFLOPS). The same body on the 512-wide row loses, because 512 is four column tiles and the grid is already fuller. `Q5_K` takes the same change (`6.2 %`, `21.18` to `22.57`), and `Q6_K` is dead level there (`+0.01 %`, `[-0.59, +0.61]`), so this is a per-key choice that happens to split by type.
+
+### What the counters say: the forward body is VALU-bound, and its bank conflicts are not the limiter
+
+One profiled run per type at `(8192,512,2048)`, `rocprofv3` with `L2CacheHit VALUInsts LDSBankConflict`, six launches after two untimed ones:
+
+| body | least-perturbed time | VALUInsts | L2 hit | LDS bank conflict |
+| --- | ---: | ---: | ---: | ---: |
+| Q8_0 `k2048_j128_full_staged` | `0.618 ms` | 11163 | `74.3 %` | `8.4 %` |
+| Q4_K `k2048_j128_full_staged` | `0.679 ms` | 17883 | `76.0 %` | `12.3 %` |
+| Q5_K `k2048_j128_full_staged` | `0.710 ms` | 18928 | `75.3 %` | `12.3 %` |
+| Q6_K `k2048_j128_full_hoisted_staged` | `0.764 ms` | 26395 | `77.0 %` | `43.5 %` |
+
+The VALU count orders exactly like the wall clock (`2.36x` from Q8_0 to Q6_K against `1.24x` of time), which is the "FP convert tax" of the reference record: on this part a VALU instruction cannot overlap a `v_wmma`, so the decode share caps the matrix-unit share. The L2 hit rate is flat at `74-77 %`, so these rows are not bandwidth-limited, and all four bodies sit at three workgroups per WGP (`37.5 KiB`).
+
+Q6_K's `43.5 %` bank conflicts look like an obvious target, and they are a red herring. The decoded tile's row stride is 76 ints for all four types, so the conflict rate is not a stride artifact. A `sram_pad` knob was added to the catalog for this probe, and the results kill the hypothesis outright:
+
+| Q6_K body | LDS bank conflict | time |
+| --- | ---: | ---: |
+| no pad (deployed) | `43.5 %` | `0.764 ms` |
+| `pad 1` | `26.1 %` | `0.889 ms` |
+| `pad 4` | `54.2 %` | `0.812 ms` |
+| `pad 8` | `43.5 %` | `0.784 ms` |
+| `pad 16` | `43.5 %` | `0.780 ms` |
+
+Halving the conflict rate makes the body slower, so the counter is reporting the decode stores' pattern rather than a stall on the critical path. The knob stays in the catalog with its evidence bodies and is not deployed by any key.
+
 ### What occupancy is worth, and why the forward body cannot buy it
 
 The dense forward body addresses `38,400 B` of dynamic LDS and every byte is used: `512 B` of header, `18,432 B` of activation tile (`J = 128` tokens x one 128-value Q8_1 block of 144 B) and `19,456 B` of weight tile (`MMQ_I = 64` rows x 304 B, which is 256 B of expanded int8 quants plus 48 B of per-stage scales and minima). Three workgroups fit in the 128 KB a WGP holds (`115,200 B`), four would need the request under `32,768 B`.
@@ -305,6 +345,11 @@ Retained Q4_K J128 bodies use `223 VGPR / 28-29 SGPR / 38,400 B LDS`. The K256 s
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q4k_fixed2500.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_m2048_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_k2560_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_final_v1.txt
+~/tmp/torch-ggml-ops/prof/summary_fwd_wide.txt
+~/tmp/torch-ggml-ops/prof/summary_q6k_pad.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q4k_v2.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/screen_k256_jtiles.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/ab_staged_k256.py

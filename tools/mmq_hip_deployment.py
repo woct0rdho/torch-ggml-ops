@@ -92,6 +92,7 @@ def forward_lds_bytes(
     table_bytes: int,
     half_stage: bool = False,
     fragment_activation: bool = False,
+    sram_pad: int = 0,
 ) -> int:
     """Return the dynamic LDS a dense-forward body addresses."""
 
@@ -106,6 +107,7 @@ def forward_lds_bytes(
         stride = _FORWARD_MMQ_I_STRIDE_HALF
     # A control that reads its activation fragments from global memory keeps only
     # the four per-group scales of each token, which is what frees the workgroups.
+    stride += sram_pad
     if fragment_activation:
         activation = j * _FORWARD_META_STRIDE
     else:
@@ -224,6 +226,7 @@ class HipControl:
                 else 0,
                 False,
                 bool(getattr(config, "fragment_activation", False)),
+                int(getattr(config, "sram_pad", 0) or 0),
             )
             if j_tiles > 1 and m % (j * j_tiles):
                 raise ValueError(

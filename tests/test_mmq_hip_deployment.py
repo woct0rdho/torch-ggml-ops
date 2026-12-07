@@ -2,6 +2,7 @@
 
 import pytest
 
+from tools.mmq_bundle_wrapper_source import DenseBackwardConfig, ForwardConfig
 from tools.mmq_deployment_cases import public_deployment_cases
 from tools.mmq_hip_control_spec import hip_control_specs
 from tools.mmq_hip_deployment import (
@@ -135,6 +136,46 @@ def test_every_public_key_selects_a_built_control() -> None:
     for operation, quant_type, m, n, k in sorted(_public_keys()):
         control = select_hip_control(operation, quant_type, m, n, k)
         assert control.symbol in inventory
+
+
+def test_every_ordinary_key_selects_a_body_of_its_own_direction() -> None:
+    """A key may only deploy a body built for its operation and quant type.
+
+    The deployment table is edited by campaigns that touch many keys at once, and
+    a forward key carrying a backward symbol (or the other way round) still
+    derives a launch configuration, so nothing downstream rejects it. This pins
+    the pairing that a crossed edit breaks.
+    """
+
+    directions = {"OrdinaryBackward": "_bwd_", "OrdinaryForward": "_fwd_"}
+    inventory = control_inventory()
+    crossed = []
+    for key, symbol in deployment_table().items():
+        operation, quant_type = key[0], key[1]
+        if operation not in directions:
+            continue
+        spec = inventory.get(symbol)
+        if spec is None:
+            crossed.append((key, symbol, "not built"))
+            continue
+        config = spec.config
+        if operation == "OrdinaryForward" and not isinstance(config, ForwardConfig):
+            crossed.append((key, symbol, type(config).__name__))
+            continue
+        if operation == "OrdinaryBackward" and not isinstance(
+            config, DenseBackwardConfig
+        ):
+            crossed.append((key, symbol, type(config).__name__))
+            continue
+        if not isinstance(config, ForwardConfig | DenseBackwardConfig):
+            crossed.append((key, symbol, type(config).__name__))
+            continue
+        deployed_quant = config.quant_type
+        if deployed_quant is None or deployed_quant.name != quant_type:
+            crossed.append((key, symbol, f"quant {deployed_quant}"))
+        if directions[operation] not in symbol:
+            crossed.append((key, symbol, "direction"))
+    assert not crossed
 
 
 def test_unknown_key_fails_closed() -> None:

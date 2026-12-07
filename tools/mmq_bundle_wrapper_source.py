@@ -120,6 +120,9 @@ class ForwardConfig:
     pipeline_depth: int = 0
     tail_values: int = 0
     table_decode: bool = False
+    # Ints of padding added to the decoded-weight SRAM stride, which moves the
+    # tile's bank phase without changing its shape.
+    sram_pad: int = 0
     grouped_producer: bool = False
     # J tiles one workgroup serves from a single decoded weight stage. Only the
     # exact one-stage dense body can do it: the whole contraction is one stage,
@@ -381,6 +384,16 @@ def _render_forward(symbol: str, config: ForwardConfig) -> str:
         prefix = prefix.replace(
             '#include "mmq_core.cuh"',
             '#define MMQ_FRAGMENT_ACT 1\n#include "mmq_core.cuh"',
+            1,
+        )
+    if config.sram_pad:
+        if config.half_stage or config.compact_tile:
+            raise ValueError(
+                "a stride pad applies to the default dense-forward layouts"
+            )
+        prefix = prefix.replace(
+            '#include "mmq_core.cuh"',
+            f'#define MMQ_SRAM_PAD {config.sram_pad}\n#include "mmq_core.cuh"',
             1,
         )
     # The routed serial body always takes both mixed J32 row bounds, so its

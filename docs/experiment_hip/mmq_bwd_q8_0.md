@@ -17,7 +17,7 @@ The `Kernel` column names the deployed body for each exact key. The language-mod
 | Q-A | `(2048,1024,4096)` | 32.212 | 1.549x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
 | Q-A | `(8192,1024,4096)` | 28.964 | 1.272x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
 | Q-A | `(32768,1024,4096)` | 31.124 | 2.455x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
-| Q-B | `(2048,32768,1024)` | 16.438 | 0.819x | `dense_bwd_q8_0_g2_nt128_ki32_mw2_pad8` |
+| Q-B | `(2048,32768,1024)` | 17.100 | 0.852x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8_gm2` |
 | Q-B | `(8192,32768,1024)` | 21.688 | 1.076x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
 | Q-B | `(32768,32768,1024)` | 22.506 | 1.042x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
 | KV | `(2048,512,4096)` | 30.095 | 1.572x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
@@ -35,6 +35,18 @@ The `Kernel` column names the deployed body for each exact key. The language-mod
 | Shared down Qwen4-Exp | `(2048,2560,640)` | 23.159 | 1.649x | `dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8` |
 | Shared down Qwen4-Exp | `(8192,2560,640)` | 25.698 | 1.769x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
 | Shared down Qwen4-Exp | `(32768,2560,640)` | 29.564 | 1.890x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B gate/up | `(2048,512,2048)` | 25.727 | 1.286x | `dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8` |
+| Qwen4-35B-A3B gate/up | `(8192,512,2048)` | 29.125 | 1.320x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B gate/up | `(32768,512,2048)` | 30.916 | 1.358x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B down | `(2048,2048,512)` | 16.630 | 1.514x | `dense_bwd_q8_0_pipea_nt128_ki32_mw2_pad8` |
+| Qwen4-35B-A3B down | `(8192,2048,512)` | 15.498 | 1.180x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B down | `(32768,2048,512)` | 18.012 | 1.255x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B hc-up | `(2048,8192,256)` | 11.765 | 1.123x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B hc-up | `(8192,8192,256)` | 9.000 | 0.814x | `dense_bwd_q8_0_pipea_nt128_ki32_mw1_pad8` |
+| Qwen4-35B-A3B hc-up | `(32768,8192,256)` | 12.818 | 1.100x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B hc-down | `(2048,256,8192)` | 28.616 | 1.483x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B hc-down | `(8192,256,8192)` | 28.583 | 1.102x | `dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8` |
+| Qwen4-35B-A3B hc-down | `(32768,256,8192)` | 30.277 | 1.131x | `dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch` |
 | LM head | `(32,129280,4096)` | 8.112 | 1.156x | `dense_bwd_q8_0_exact_lm_head_splitk_m32_s4_full_aw2` |
 | LM head | `(64,129280,4096)` | 17.068 | 1.212x | `dense_bwd_q8_0_exact_lm_head_splitk_m64_s4` |
 | LM head | `(128,129280,4096)` | 21.601 | 1.316x | `dense_bwd_q8_0_exact_lm_head_splitk_m128_s16` |
@@ -76,6 +88,40 @@ The twenty-one ordinary keys and the five head chunks were re-measured at the pi
 The dominant finding is the 32-deep contraction stage. It was never built on this type, whose pipelined bodies all ran a 64-value stage, and it takes eight of the eleven retunes - the query B rows at `M=8192` and `M=32768`, the output B row at `M=8192`, the shared-down rows at `M=2048` and `M=32768`, the two shared gate/up rows below `M=32768`, and the query A row at `M=8192`. The effect scales with the contraction: `-13.6 %` at `k=32768` where a 32-deep stage halves the stage count from 1024 to 512 and halves the decoded tile to 10 KiB, `-5.9 %` at `k=8192`, `-5.4 %` at `k=4096`, and `-0.98 %` at `k=4096` on the already-deep row count. Every retune reproduces in a second run of the same protocol.
 
 Two found side effects are worth recording. The 16-deep stage is rejected outright: it loses `24-82 %` everywhere it was tried, including on the deepest contractions, because the stage then carries only two decoded rows per wave and the decode itself becomes the pipeline's bottleneck. And `(2048,4096,8192)` looked like a `-1.88 %` win for the swizzle body in the first pass but did not reproduce - the deployed `mw4_sw16_prefetch` body is level with it in the second - so that key keeps its body. `(512,129280,4096)` is the one head chunk whose split body was challenged: the single-pass bodies come within `0.7-1.7 %` (inside their intervals) rather than the `5 %` the first pass suggested, so the chunk keeps its 32-slice body.
+
+### Pipelined 128-column tile on the k=512 keys
+
+The shallow-contraction rows are the weakest family in this matrix (`14.9-18.7` TFLOPS against `25-35` on every `k>=2048` shape, in all four types). This type's smallest row was on the non-pipelined 128-column `_g2` body, which had won before the pipelined tile was extended to that width. The pipelined 128-column, 32-deep twin did not exist for Q8_0 and was built for this pass:
+
+| key | from | to | gap | 95 % CI |
+| --- | --- | --- | ---: | --- |
+| `(2048,2048,512)` | `g2_nt128_ki32_mw2_pad8` | `pipea_nt128_ki32_mw2_pad8` | `-9.98 %` | `[-10.75, -9.21]` |
+
+The row now reads `16.63` TFLOPS (`1.514x` against BF16, was `1.351x`). At `M=8192` and `M=32768` the same body is screened out, so only the smallest row count takes it: the wide tile halves the activation re-reads, and the pipelined stage order is what stops that from costing the decode amortisation the `_g2` form still needs at the larger row counts. The same body takes the Q5_K row on this shape (`-9.21 %`), while Q4_K screens it out - the superblock decode pays twice when the tile widens, where the byte-aligned types do not.
+
+### The hyper-connection dip, profiled
+
+The `(m,8192,256)` family reads `11.77/8.30/12.82` TFLOPS at `M=2048/8192/32768`, and the profiled runs show why: the `M=8192` row is the only one whose L2 hit rate drops (`55.6 %` against `61.6 %` and `62.8 %`), and it runs `36 %` longer per row block than either neighbour. The same dip, with the same shape and the same L2 signature, appears in the Q4_K record on an unrelated body, so it is a property of the shape - a 256-wide result forces four passes over each row block's gradient slab, and at `M=8192` the grid is large enough that dozens of slabs are live at once. The two knobs that could bound that count are measured and lose on this type as well, but a 128-column tile at one row tile per wave takes `4.7 %` off the dip row (`[-7.73, -1.63]`), so part of what the dip costs is recoverable tile shape rather than pure capacity.
+
+### Wider output tiles, and the launch-order swizzle
+
+The Q-B row at `M=2048` and the hc-up row at `M=8192` are the two rows under parity in this matrix, and both are narrow results over a deep contraction, so both re-read the gradient slab once per output tile. At `(2048,32768,1024)` the slab is `128 MB` and the 64-column tile makes sixteen passes over it, `2.05 GB` of DRAM traffic in `8.4 ms` - the row sits at the memory ceiling, not at a kernel defect. Two ways to cut the passes were built and measured.
+
+The first is a wider tile. `nt256` bodies (sixteen output tiles, one row tile) halve to a quarter the passes, and they are `122 %` slower (`18.6` against `8.4 ms`), because the accumulator budget is fixed at sixteen `v8i32` registers: widening the output tile forces one row tile per wave, which halves the B-fragment reuse and doubles the decode per multiply. The `ki64` form of the same body needs `72 KB` of LDS and does not compile, and the `ki32` form lands at `251 VGPR` and `40 KB`. The width axis is closed by the register file, not by measurement noise.
+
+The second is a launch-order swizzle, which needs no new kernel: `group_m` already exists and reorders the grid so that a supertile of row blocks walks every output tile before moving on, which keeps one slab in L2 across those tiles. It wins exactly where the slab is larger than L2 and the row count is small enough for the supertile to fit:
+
+| key | `group_m=2` vs deployed | 95 % CI |
+| --- | ---: | --- |
+| Q-B `(2048,32768,1024)` | `-7.00 %` | `[-10.21, -3.67]` |
+| Q-B `(8192,32768,1024)` | `+2.76 %` | `[+1.90, +3.63]` |
+| hc-up `(2048,8192,256)` | `+2.04 %` | `[+0.77, +3.33]` |
+| hc-up `(8192,8192,256)` | `+4.47 %` | `[+0.96, +8.11]` |
+| hc-up `(32768,8192,256)` | `+8.75 %` | `[+5.30, +12.31]` |
+
+The Q4_K record carries the same sweep on its own hc-up bodies (`+3.3` to `+4.5 %`, all three row counts), so the swizzle's verdict does not depend on the type.
+
+`group_m=4` and `8` lose everywhere they were run, including on Q-B, so the supertile that pays is the smallest one. Only the `M=2048` Q-B row takes the swizzle. The 64-deep-stage `_gm2` and `_gm4` forms land `1.5-2.8 %` behind the 32-deep one there and are kept as evidence rather than deployed. The Q8_0 `hc-up` dip row instead takes the 128-column one-row-tile body from the shutdown of the width axis (`-4.73 %`, `[-7.73, -1.63]`), which is the one place where a wider tile at one row tile wins.
 
 ## Kernel implementation
 
@@ -204,12 +250,27 @@ The query B rows are the rows in the matrix that lose to BF16. Their 32768-wide 
 
 The traversal knob was also swept on this type's starved `M=2048` keys as twins of both the deployed and the pipelined bodies. `group_m = 0` does not win on them (`1.14x` behind at `M=2048` and `1.8-4.4x` behind at the larger row counts), so no key here moves to it.
 
+### The Qwen4-35B-A3B families
+
+The twelve Qwen4-35B-A3B records are four new shapes: `(512,2048)` is a 512-wide result over a 2048 contraction, `(2048,512)` is a 2048-wide result over a 512 contraction, `(8192,256)` is the narrowest result in the matrix, and `(256,8192)` is the narrowest result over the longest contraction. They are in the results table with the DeepSeek and Qwen4-Exp families.
+
+They land on three bodies because they stress three different things. The 512-wide family takes the 64-column pipelined tile in the 32-deep stage at its smallest row count and in the 64-deep padding form above it. The 2048-wide `down_proj` family is a four-stage contraction over a grid that is already full (32 whole tiles at `M=2048`), so its smallest row count takes the 128-column pipelined 32-deep body - `11.2-11.8 %` ahead of the 64-column 32-deep tile there and screened out from `M=8192` on. The hyper-connection `down` key at `M=32768` is the only key in the matrix where the extra row tile pays (`2.2-5.0 %` over the padding tile across four paired runs), because 256 columns wide and 8192 deep is the smallest result and the deepest contraction at once.
+
+The hyper-connection `up` row at `M=8192` was the only row under parity when the eight pipelined bodies were the whole field, and it is not a deployment gap: the padding tile was the fastest of those eight at that key by `12-88 %`, and its time is identical (`4.12-4.14 ms`) across two independent processes. The family is non-monotonic in the row count - `11.8` TFLOPS at `M=2048`, `8.3` at `M=8192`, `12.8` at `M=32768` - with only four contraction stages in total, which points at the decode side rather than the matrix side. It stays this type's open item, though the 128-column one-row-tile body below takes `4.7 %` off the dip row itself (`8.30` to `9.00` TFLOPS, `0.751x` to `0.814x`).
+
 ## Evidence
 
 Every row in both tables is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py`, the harness shared with the Q4_K, Q5_K and Q6_K records: it resolves each key's deployed body through `select_hip_control`, synthesizes the case for a key that has no deployment entry yet, ranks the screened survivors on a warmed median, and then runs the paired protocol in both orders against the deployed body with the same `torch.mm` BF16 reference.
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_prev1_v1.txt   (Q-A, KV, shared gate/up)
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_gm_screen_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_hcup_gm_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_gm_final_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_gm_v1.txt
+~/tmp/torch-ggml-ops/cross_quant_band.py
+~/tmp/torch-ggml-ops/prof/summary_hcup.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_k512_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_prev2_v1.txt   (Q-B, output B, shared down, shared down Qwen4-Exp, head chunks)
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_new_v1.txt     (twelve Qwen4-35B-A3B keys)
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_retune_v1.txt  (screens, replications and the fixed-up keys)

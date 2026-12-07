@@ -26,15 +26,15 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | QSA output | `(2048,2560,6144)` | 24.858 | 1.22x | `dense_fwd_q5_k_k6144_j128_full` |
 | QSA output | `(8192,2560,6144)` | 25.784 | 1.50x | `dense_fwd_q5_k_k6144_j128_full` |
 | QSA output | `(32768,2560,6144)` | 26.092 | 1.51x | `dense_fwd_q5_k_k6144_j128_full` |
-| Shared-expert gate/up | `(2048,640,2560)` | 21.182 | 1.73x | `dense_fwd_q5_k_k2560_j128_full` |
-| Shared-expert gate/up | `(8192,640,2560)` | 23.921 | 1.88x | `dense_fwd_q5_k_k2560_j128_full` |
+| Shared-expert gate/up | `(2048,640,2560)` | 22.570 | 1.843x | `dense_fwd_q5_k_k2560_j64_full_staged` |
+| Shared-expert gate/up | `(8192,640,2560)` | 24.220 | 1.904x | `dense_fwd_q5_k_k2560_j128_full_staged` |
 | Shared-expert gate/up | `(32768,640,2560)` | 25.324 | 1.97x | `dense_fwd_q5_k_k2560_j128_full` |
 | GatedDeltaNet QKV APEX-I-Mini | `(2048,8192,2048)` | 25.330 | 1.31x | `dense_fwd_q5_k_k2048_j128_full_staged` |
 | GatedDeltaNet QKV APEX-I-Mini | `(8192,8192,2048)` | 25.849 | 1.31x | `dense_fwd_q5_k_k2048_j128_full_staged` |
 | GatedDeltaNet QKV APEX-I-Mini | `(32768,8192,2048)` | 25.979 | 1.30x | `dense_fwd_q5_k_k2048_j128_full_staged` |
 | Language model head | `(64,248320,2560)` | 23.752 | 3.91x | `dense_fwd_q5_k_k2560_j64_full` |
-| Language model head | `(128,248320,2560)` | 24.792 | 2.76x | `dense_fwd_q5_k_k2560_j128_full` |
-| Language model head | `(256,248320,2560)` | 24.961 | 1.38x | `dense_fwd_q5_k_k2560_j128_full` |
+| Language model head | `(128,248320,2560)` | 24.890 | 2.772x | `dense_fwd_q5_k_k2560_j128_full_staged` |
+| Language model head | `(256,248320,2560)` | 25.155 | 1.391x | `dense_fwd_q5_k_k2560_j128_full_staged` |
 | Language model head Qwen4-35B-A3B | `(64,248320,2048)` | 23.814 | 4.36x | `dense_fwd_q5_k_k2048_j64_full` |
 | Language model head Qwen4-35B-A3B | `(128,248320,2048)` | 24.887 | 2.77x | `dense_fwd_q5_k_k2048_j128_full_staged` |
 | Language model head Qwen4-35B-A3B | `(256,248320,2048)` | 25.146 | 1.40x | `dense_fwd_q5_k_k2048_j128_full_staged` |
@@ -95,6 +95,22 @@ A chunk smaller than one J128 tile idles half of it: at `M=64` the J64 body runs
 
 The rows are deployed through the HIP-only path: `(Q5_K, 248320, 2048)` has no GGTensile problem key, so the deployment table carries it by geometry and the public launch resolves it from the HIP catalog, which is the same route the Q4_K hyper-connection projections take. The deployment inventory is keyed by geometry rather than by checkpoint, so the same entries serve any checkpoint with these shapes.
 
+### J64 on the 640-wide row at M=2048
+
+The `(2048,640,2560)` row takes the J64 tile: the result is five column tiles wide, so at `M=2048` the J128 grid is eighty workgroups against three per WGP, and halving the tile doubles the row tiles and the resident workgroups. It is worth `6.2 %` (`21.18` to `22.57` TFLOPS, `[-6.59, -5.85]` in the paired protocol, bitwise identical to the J128 body). The same twin is `7.1 %` slower on the 512-wide row of the same contraction, and `Q4_K` takes the identical change on the 640-wide row (`-8.38 %`) while `Q6_K` is dead level there, so the tile is a per-key choice rather than a new global rule.
+
+### Staged write-back on the K2560 chunks
+
+This type's `K2560` and `K6144` rows shipped the plain write-back, and the staged twin existed for the `K2560` wrappers without ever being screened on them: the epilogue round that introduced the staged body for this type only covered `K512` and `K2048`. Screened at the pin, twelve `K2560`/`K6144` rows against their staged twin, three take it and nine keep the plain body:
+
+| key | gap | 95 % CI |
+| --- | ---: | --- |
+| `(8192,640,2560)` | `-1.48 %` | `[-1.79, -1.17]` |
+| `(128,248320,2560)` | `-0.73 %` | `[-0.88, -0.58]` |
+| `(256,248320,2560)` | `-1.13 %` | `[-1.29, -0.97]` |
+
+Every other row is inside its interval or prefers the plain body - at `(32768,640,2560)` the staged body is `0.36 %` slower with an interval that excludes zero - and several comparisons disagree between measurement orders at the `0.2-0.3 %` scale, which is why only the three rows above moved. `K6144` keeps the plain body everywhere, as the Q6_K record also found for that contraction.
+
 ### Hoisted epilogue metadata
 
 The epilogue metadata of this quant was hoisted out of the column loop in the same way the Q6_K body deploys it. Over the full ordinary-shape A/B with the official protocol the change is neutral here (per-shape ratios inside `0.99x` to `1.01x`, no consistent direction), so the shipped body keeps the vendored target. The result is independent of tolerance because the body only moves loads: the arithmetic and the accumulation order are unchanged. Evidence: `~/tmp/torch-ggml-ops/retune_fwd/official/`.
@@ -105,7 +121,10 @@ The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, and t
 
 The wide `I=128` tile was rendered for this type as well. It does not pay: `1.210x` slower on `(512,2560)` at `M=2048` and `1.052-1.057x` slower at `M=32768` on the two widest shapes, so it is not deployed.
 
-The head is a `(248320,2560)` projection called in chunks, and the chunk size is a real decision. A 64-row chunk fills half of a J128 tile, so it gets its own J64 body: `2.733 ms` against `5.279 ms` at the pinned clock, a `93 %` gap. `M=512` was measured as well: `25.339` against `25.146 TFLOPS` at `M=256`, `.8 %`, i.e. no gain, while the chunk's logits footprint doubles from `127 MB` to `254 MB`, so the head stays at chunks of 64, 128 and 256 rows. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt`.
+The head is a `(248320,2560)` projection called in chunks, and the chunk size is a real decision. A 64-row chunk fills half of a J128 tile, so it gets its own J64 body: `2.733 ms` against `5.279 ms` at the pinned clock, a `93 %` gap. `M=512` was measured as well: `25.339` against `25.146 TFLOPS` at `M=256`, `.8 %`, i.e. no gain, while the chunk's logits footprint doubles from `127 MB` to `254 MB`, so the head stays at chunks of 64, 128 and 256 rows. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_q5k_staged_v1.txt`.
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_k2560_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_final_v1.txt
 
 ## Resources
 
