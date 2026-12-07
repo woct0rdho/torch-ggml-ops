@@ -1333,7 +1333,8 @@ template <
     bool full_i = false,
     bool full_j = false,
     int tail_values = 0,
-    bool table_decode = false>
+    bool table_decode = false,
+    int j_tiles = 1>
 static __device__ __forceinline__ void dense_mmq_bf16_body(
         const char * __restrict__ weights,
         const int * __restrict__ activations,
@@ -1407,12 +1408,21 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
     const int kernel_blocks_per_weight_row = fixed_blocks_per_weight_row > 0
         ? fixed_blocks_per_weight_row
         : blocks_per_weight_row;
+    // One decoded stage serves several J tiles only when the whole contraction
+    // is that stage and every tile is a whole one: a second tile's partial sums
+    // cannot share the accumulator registers with the first.
+    static_assert(j_tiles >= 1, "a dense body needs at least one J tile");
+    static_assert(
+        j_tiles == 1 ||
+            (fixed_blocks_per_weight_row == 1 && full_i && full_j),
+        "multi-J weight reuse needs the exact one-stage dense body");
 
 #if defined(MMQ_HALF_STAGE)
     static_assert(
         mmq_sram_layout(type) == GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_0,
         "the half stage covers the one-byte-per-value level layouts");
     static_assert(tail_values == 0, "a half stage does not implement the tail window");
+    static_assert(j_tiles == 1, "a half stage does not reuse its weight tile");
     const int stage_count = 2 * kernel_blocks_per_weight_row;
     for (int stage = 0; stage < stage_count; ++stage) {
         // Half a weight block per stage: the loader's row layout already holds
@@ -1436,6 +1446,24 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
         __syncthreads();
     }
 #else
+    // `j_tiles` J tiles share one decoded stage: the weight loader runs once and
+    // each tile repeats the activation load, both half-stage dots and the
+    // write-back, so the decode cost per output falls by the tile count while the
+    // LDS request, the block shape and the arithmetic stay identical.
+#pragma unroll 1
+    for (int jt = 0; jt < j_tiles; ++jt) {
+    const int tile_j_index = blockIdx.y * j_tiles + jt;
+    const int j_max_tile = j_tiles == 1
+        ? j_max
+        : (full_j ? J - 1 : min(J, nrows_activation - tile_j_index * J) - 1);
+    if constexpr (j_tiles > 1) {
+        if (jt > 0) {
+#pragma unroll
+            for (int entry = 0; entry < J * MMQ_I / MMQ_NTHREADS; ++entry) {
+                sum[entry] = 0.0f;
+            }
+        }
+    }
     for (int kb = 0; kb < kernel_blocks_per_weight_row; ++kb) {
         const bool tail = tail_values > 0 && kb + 1 == kernel_blocks_per_weight_row;
         if constexpr (tail_values > 0) {
@@ -1466,7 +1494,8 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
         // sixteen-byte metadata header is copied onto the LDS strip in one
         // sixteen-byte load ahead of the barrier that publishes it.
         const int * activation_stage =
-            activations + ((2 * kb) * nrows_activation_padded + tile_j * J) * q8_block_ints;
+            activations +
+            ((2 * kb) * nrows_activation_padded + tile_j_index * J) * q8_block_ints;
         if (threadIdx.y * WARP_SIZE + threadIdx.x < J) {
             const int token = threadIdx.y * WARP_SIZE + threadIdx.x;
             __builtin_memcpy(
@@ -1479,7 +1508,9 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
         for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
             const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
             const int src =
-                ((2 * kb) * nrows_activation_padded + tile_j * J) * q8_block_ints + l;
+                ((2 * kb) * nrows_activation_padded + tile_j_index * J) *
+                    q8_block_ints +
+                l;
             tile_y[l] = activations[src];
         }
         const int * activation_stage = tile_y;
@@ -1501,7 +1532,7 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
                 for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
                     const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
                     const int src =
-                        ((2 * kb + 1) * nrows_activation_padded + tile_j * J) *
+                        ((2 * kb + 1) * nrows_activation_padded + tile_j_index * J) *
                             q8_block_ints +
                         l;
                     tile_y[l] = activations[src];
@@ -1525,7 +1556,9 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
             for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
                 const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
                 const int src =
-                    ((2 * kb + 1) * nrows_activation_padded + tile_j * J) * q8_block_ints + l;
+                    ((2 * kb + 1) * nrows_activation_padded + tile_j_index * J) *
+                        q8_block_ints +
+                    l;
                 tile_y[l] = activations[src];
             }
 #endif
@@ -1535,15 +1568,16 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
             tile_x, activation_stage, sum, MMQ_TILE_NE_K, tile_y);
         __syncthreads();
     }
-#endif
 
     mmq_write_back_bf16_impl<type, J, full_i, full_j>(
         sum,
-        dst + tile_j * J * nrows_weight + tile_i * MMQ_I,
+        dst + tile_j_index * J * nrows_weight + tile_i * MMQ_I,
         nrows_weight,
         i_max,
-        j_max,
+        j_max_tile,
         tile_y);
+    }
+#endif
 }
 
 template <int J, int groups, int blocks_per_weight_row, bool fallback>

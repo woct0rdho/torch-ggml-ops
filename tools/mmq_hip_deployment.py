@@ -199,6 +199,7 @@ class HipControl:
         config = self.spec.config
         if isinstance(config, ForwardConfig) and config.kind is ForwardKind.DENSE:
             j = config.j
+            j_tiles = config.j_tiles
             quant_name = str(getattr(config.quant_type, "name", ""))
             if config.wide_tile:
                 if quant_name not in _WIDE_LDS_BYTES:
@@ -224,8 +225,13 @@ class HipControl:
                 False,
                 bool(getattr(config, "fragment_activation", False)),
             )
+            if j_tiles > 1 and m % (j * j_tiles):
+                raise ValueError(
+                    f"{self.symbol} serves {j_tiles} J tiles per workgroup, so "
+                    f"the rows {m} must be a multiple of {j * j_tiles}"
+                )
             return (
-                (out_features // 64, math.ceil(m / j), 1),
+                (out_features // 64, math.ceil(m / (j * j_tiles)), 1),
                 _DENSE_FORWARD_BLOCK,
                 shared_bytes,
             )

@@ -121,6 +121,11 @@ class ForwardConfig:
     tail_values: int = 0
     table_decode: bool = False
     grouped_producer: bool = False
+    # J tiles one workgroup serves from a single decoded weight stage. Only the
+    # exact one-stage dense body can do it: the whole contraction is one stage,
+    # so the tile is decoded once and every tile repeats the activation load,
+    # the dots and the write-back.
+    j_tiles: int = 1
 
     def __post_init__(self) -> None:
         rows_a, rows_b = self.mixed_j32_rows
@@ -187,6 +192,21 @@ class ForwardConfig:
                 raise ValueError(
                     "a tail stage needs a loader that can address a half stage"
                 )
+        if self.j_tiles < 1:
+            raise ValueError("a body needs at least one J tile")
+        if self.j_tiles > 1 and (
+            self.kind != ForwardKind.DENSE
+            or self.blocks_per_weight_row != 1
+            or not (self.full_i and self.full_j)
+            or self.wide_tile
+            or self.table_decode
+            or self.tail_values
+            or self.half_stage
+            or self.fragment_activation
+        ):
+            raise ValueError(
+                "multi-J weight reuse needs the exact one-stage dense body"
+            )
         if self.wide_tile:
             if self.kind == ForwardKind.DENSE:
                 if self.j != 128 or not (self.full_i and self.full_j):
@@ -414,7 +434,8 @@ void {symbol}(
         {_cpp_bool(config.full_i)},
         {_cpp_bool(config.full_j)},
         {config.tail_values},
-        {_cpp_bool(config.table_decode)}>(
+        {_cpp_bool(config.table_decode)},
+        {config.j_tiles}>(
         weights,
         activations,
         dst,
