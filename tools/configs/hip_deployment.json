@@ -987,181 +987,199 @@
           "m": 2048,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 512,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q4_k_k512_j128_full"
+          "symbol": "dense_fwd_q4_k_k512_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 2048,
           "k": 4096,
-          "symbol": "dense_fwd_q4_k_k4096_j128_full"
+          "symbol": "dense_fwd_q4_k_k4096_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 2560,
           "k": 6144,
-          "symbol": "dense_fwd_q4_k_k6144_j128_full"
+          "symbol": "dense_fwd_q4_k_k6144_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 4096,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 6144,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
+        },
+        {
+          "m": 2048,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_fwd_q4_k_k256_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 2048,
           "n": 10240,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 512,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q4_k_k512_j128_full"
+          "symbol": "dense_fwd_q4_k_k512_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 2048,
           "k": 4096,
-          "symbol": "dense_fwd_q4_k_k4096_j128_full"
+          "symbol": "dense_fwd_q4_k_k4096_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 2560,
           "k": 6144,
-          "symbol": "dense_fwd_q4_k_k6144_j128_full"
+          "symbol": "dense_fwd_q4_k_k6144_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 4096,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 6144,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
+        },
+        {
+          "m": 8192,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_fwd_q4_k_k256_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 10240,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 512,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 640,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q4_k_k512_j128_full"
+          "symbol": "dense_fwd_q4_k_k512_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 2048,
           "k": 4096,
-          "symbol": "dense_fwd_q4_k_k4096_j128_full"
+          "symbol": "dense_fwd_q4_k_k4096_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 2560,
           "k": 6144,
-          "symbol": "dense_fwd_q4_k_k6144_j128_full"
+          "symbol": "dense_fwd_q4_k_k6144_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 4096,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 6144,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
+        },
+        {
+          "m": 32768,
+          "n": 8192,
+          "k": 256,
+          "symbol": "dense_fwd_q4_k_k256_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q4_k_k2048_j128_full"
+          "symbol": "dense_fwd_q4_k_k2048_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 10240,
           "k": 2560,
-          "symbol": "dense_fwd_q4_k_k2560_j128_full"
+          "symbol": "dense_fwd_q4_k_k2560_j128_full_staged"
         }
       ]
     },
@@ -1172,14 +1190,32 @@
         {
           "m": 64,
           "n": 248320,
+          "k": 2048,
+          "symbol": "dense_fwd_q5_k_k2048_j64_full"
+        },
+        {
+          "m": 64,
+          "n": 248320,
           "k": 2560,
           "symbol": "dense_fwd_q5_k_k2560_j64_full"
         },
         {
           "m": 128,
           "n": 248320,
+          "k": 2048,
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
+        },
+        {
+          "m": 128,
+          "n": 248320,
           "k": 2560,
           "symbol": "dense_fwd_q5_k_k2560_j128_full"
+        },
+        {
+          "m": 256,
+          "n": 248320,
+          "k": 2048,
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 256,
@@ -1191,7 +1227,7 @@
           "m": 2048,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 2048,
@@ -1209,7 +1245,7 @@
           "m": 2048,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q5_k_k512_j128_full"
+          "symbol": "dense_fwd_q5_k_k512_j128_full_staged"
         },
         {
           "m": 2048,
@@ -1221,13 +1257,13 @@
           "m": 2048,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 8192,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 8192,
@@ -1245,7 +1281,7 @@
           "m": 8192,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q5_k_k512_j128_full"
+          "symbol": "dense_fwd_q5_k_k512_j128_full_staged"
         },
         {
           "m": 8192,
@@ -1257,13 +1293,13 @@
           "m": 8192,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 32768,
           "n": 512,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         },
         {
           "m": 32768,
@@ -1281,7 +1317,7 @@
           "m": 32768,
           "n": 2048,
           "k": 512,
-          "symbol": "dense_fwd_q5_k_k512_j128_full"
+          "symbol": "dense_fwd_q5_k_k512_j128_full_staged"
         },
         {
           "m": 32768,
@@ -1293,7 +1329,7 @@
           "m": 32768,
           "n": 8192,
           "k": 2048,
-          "symbol": "dense_fwd_q5_k_k2048_j128_full"
+          "symbol": "dense_fwd_q5_k_k2048_j128_full_staged"
         }
       ]
     },

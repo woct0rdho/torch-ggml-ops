@@ -1452,83 +1452,107 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
     // LDS request, the block shape and the arithmetic stay identical.
 #pragma unroll 1
     for (int jt = 0; jt < j_tiles; ++jt) {
-    const int tile_j_index = blockIdx.y * j_tiles + jt;
-    const int j_max_tile = j_tiles == 1
-        ? j_max
-        : (full_j ? J - 1 : min(J, nrows_activation - tile_j_index * J) - 1);
-    if constexpr (j_tiles > 1) {
-        if (jt > 0) {
-#pragma unroll
-            for (int entry = 0; entry < J * MMQ_I / MMQ_NTHREADS; ++entry) {
-                sum[entry] = 0.0f;
+        const int tile_j_index = blockIdx.y * j_tiles + jt;
+        const int j_max_tile = j_tiles == 1
+            ? j_max
+            : (full_j ? J - 1 : min(J, nrows_activation - tile_j_index * J) - 1);
+        if constexpr (j_tiles > 1) {
+            if (jt > 0) {
+    #pragma unroll
+                for (int entry = 0; entry < J * MMQ_I / MMQ_NTHREADS; ++entry) {
+                    sum[entry] = 0.0f;
+                }
             }
         }
-    }
-    for (int kb = 0; kb < kernel_blocks_per_weight_row; ++kb) {
-        const bool tail = tail_values > 0 && kb + 1 == kernel_blocks_per_weight_row;
-        if constexpr (tail_values > 0) {
-            // Every stage of a tailed row is addressed by its value offset, so
-            // the stride is the true row length rather than the stage count.
-            mmq_load_window<type, J, !full_i, table_decode>(
-                weights,
-                tile_x,
-                tile_i * MMQ_I * row_values +
-                    (tail ? tail_window_offset : kb * MMQ_ITER_K),
-                row_values,
-                i_max);
-        } else {
-            const int weight_block_offset =
-                tile_i * MMQ_I * kernel_blocks_per_weight_row + kb;
-            mmq_load_target<type, J, !full_i, table_decode>(
-                weights,
-                tile_x,
-                weight_block_offset,
-                i_max,
-                kernel_blocks_per_weight_row);
-        }
-
-#if defined(MMQ_FRAGMENT_ACT)
-        // One stage's activation is one Q8_1 block per token, and the workspace
-        // lays those blocks out exactly as the tile did, so the dot addresses its
-        // fragments in global memory with the same arithmetic. Each token's
-        // sixteen-byte metadata header is copied onto the LDS strip in one
-        // sixteen-byte load ahead of the barrier that publishes it.
-        const int * activation_stage =
-            activations +
-            ((2 * kb) * nrows_activation_padded + tile_j_index * J) * q8_block_ints;
-        if (threadIdx.y * WARP_SIZE + threadIdx.x < J) {
-            const int token = threadIdx.y * WARP_SIZE + threadIdx.x;
-            __builtin_memcpy(
-                tile_y + token * MMQ_META_STRIDE,
-                activation_stage + token * q8_block_ints,
-                16);
-        }
-#else
-#pragma unroll
-        for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
-            const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
-            const int src =
-                ((2 * kb) * nrows_activation_padded + tile_j_index * J) *
-                    q8_block_ints +
-                l;
-            tile_y[l] = activations[src];
-        }
-        const int * activation_stage = tile_y;
-#endif
-        __syncthreads();
-        if constexpr (tail_values > 0) {
-            if (!tail) {
-                mmq_vec_dot_target<type, J>(
-                    tile_x, activation_stage, sum, 0, tile_y);
+        for (int kb = 0; kb < kernel_blocks_per_weight_row; ++kb) {
+            const bool tail = tail_values > 0 && kb + 1 == kernel_blocks_per_weight_row;
+            if constexpr (tail_values > 0) {
+                // Every stage of a tailed row is addressed by its value offset, so
+                // the stride is the true row length rather than the stage count.
+                mmq_load_window<type, J, !full_i, table_decode>(
+                    weights,
+                    tile_x,
+                    tile_i * MMQ_I * row_values +
+                        (tail ? tail_window_offset : kb * MMQ_ITER_K),
+                    row_values,
+                    i_max);
+            } else {
+                const int weight_block_offset =
+                    tile_i * MMQ_I * kernel_blocks_per_weight_row + kb;
+                mmq_load_target<type, J, !full_i, table_decode>(
+                    weights,
+                    tile_x,
+                    weight_block_offset,
+                    i_max,
+                    kernel_blocks_per_weight_row);
             }
-        } else {
-            mmq_vec_dot_target<type, J>(tile_x, activation_stage, sum, 0, tile_y);
-        }
-        __syncthreads();
 
-        if constexpr (tail_values > 0) {
-            if (!tail) {
-#pragma unroll
+    #if defined(MMQ_FRAGMENT_ACT)
+            // One stage's activation is one Q8_1 block per token, and the workspace
+            // lays those blocks out exactly as the tile did, so the dot addresses its
+            // fragments in global memory with the same arithmetic. Each token's
+            // sixteen-byte metadata header is copied onto the LDS strip in one
+            // sixteen-byte load ahead of the barrier that publishes it.
+            const int * activation_stage =
+                activations +
+                ((2 * kb) * nrows_activation_padded + tile_j_index * J) * q8_block_ints;
+            if (threadIdx.y * WARP_SIZE + threadIdx.x < J) {
+                const int token = threadIdx.y * WARP_SIZE + threadIdx.x;
+                __builtin_memcpy(
+                    tile_y + token * MMQ_META_STRIDE,
+                    activation_stage + token * q8_block_ints,
+                    16);
+            }
+    #else
+    #pragma unroll
+            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
+                const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
+                const int src =
+                    ((2 * kb) * nrows_activation_padded + tile_j_index * J) *
+                        q8_block_ints +
+                    l;
+                tile_y[l] = activations[src];
+            }
+            const int * activation_stage = tile_y;
+    #endif
+            __syncthreads();
+            if constexpr (tail_values > 0) {
+                if (!tail) {
+                    mmq_vec_dot_target<type, J>(
+                        tile_x, activation_stage, sum, 0, tile_y);
+                }
+            } else {
+                mmq_vec_dot_target<type, J>(tile_x, activation_stage, sum, 0, tile_y);
+            }
+            __syncthreads();
+
+            if constexpr (tail_values > 0) {
+                if (!tail) {
+    #pragma unroll
+                    for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
+                        const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
+                        const int src =
+                            ((2 * kb + 1) * nrows_activation_padded + tile_j_index * J) *
+                                q8_block_ints +
+                            l;
+                        tile_y[l] = activations[src];
+                    }
+                    __syncthreads();
+                }
+            } else {
+    #if defined(MMQ_FRAGMENT_ACT)
+                // Advance to the second half of the stage and refresh the metadata
+                // strip before the barrier that publishes it to the whole block.
+                activation_stage += nrows_activation_padded * q8_block_ints;
+                if (threadIdx.y * WARP_SIZE + threadIdx.x < J) {
+                    const int token = threadIdx.y * WARP_SIZE + threadIdx.x;
+                    __builtin_memcpy(
+                        tile_y + token * MMQ_META_STRIDE,
+                        activation_stage + token * q8_block_ints,
+                        16);
+                }
+    #else
+    #pragma unroll
                 for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
                     const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
                     const int src =
@@ -1537,45 +1561,21 @@ static __device__ __forceinline__ void dense_mmq_bf16_body(
                         l;
                     tile_y[l] = activations[src];
                 }
+    #endif
                 __syncthreads();
             }
-        } else {
-#if defined(MMQ_FRAGMENT_ACT)
-            // Advance to the second half of the stage and refresh the metadata
-            // strip before the barrier that publishes it to the whole block.
-            activation_stage += nrows_activation_padded * q8_block_ints;
-            if (threadIdx.y * WARP_SIZE + threadIdx.x < J) {
-                const int token = threadIdx.y * WARP_SIZE + threadIdx.x;
-                __builtin_memcpy(
-                    tile_y + token * MMQ_META_STRIDE,
-                    activation_stage + token * q8_block_ints,
-                    16);
-            }
-#else
-#pragma unroll
-            for (int l0 = 0; l0 < J * MMQ_TILE_Y_K; l0 += MMQ_NTHREADS) {
-                const int l = l0 + threadIdx.y * WARP_SIZE + threadIdx.x;
-                const int src =
-                    ((2 * kb + 1) * nrows_activation_padded + tile_j_index * J) *
-                        q8_block_ints +
-                    l;
-                tile_y[l] = activations[src];
-            }
-#endif
+            mmq_vec_dot_target<type, J>(
+                tile_x, activation_stage, sum, MMQ_TILE_NE_K, tile_y);
             __syncthreads();
         }
-        mmq_vec_dot_target<type, J>(
-            tile_x, activation_stage, sum, MMQ_TILE_NE_K, tile_y);
-        __syncthreads();
-    }
 
-    mmq_write_back_bf16_impl<type, J, full_i, full_j>(
-        sum,
-        dst + tile_j_index * J * nrows_weight + tile_i * MMQ_I,
-        nrows_weight,
-        i_max,
-        j_max_tile,
-        tile_y);
+        mmq_write_back_bf16_impl<type, J, full_i, full_j>(
+            sum,
+            dst + tile_j_index * J * nrows_weight + tile_i * MMQ_I,
+            nrows_weight,
+            i_max,
+            j_max_tile,
+            tile_y);
     }
 #endif
 }

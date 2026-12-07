@@ -12,47 +12,47 @@ GatedDeltaNet `out_proj` is deferred because wiring it needs the activation perm
 
 ## Benchmark clock
 
-Every row below is measured with the shader clock pinned at `2500 MHz` and the EC power mode at `performance`, as required by `docs/benchmark_clock.md`.
+Every row below is measured with the shader clock pinned at `2500 MHz` and the EC power mode at `performance`, as required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
 
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | ---: | --- | --- | --- | --- |
-| Query/query gate | `(2048,8192,2048)` | 24.665 | 1.26x | `dense_fwd_q4_k_k2048_j128_full` |
-| Query/query gate | `(8192,8192,2048)` | 24.952 | 1.25x | `dense_fwd_q4_k_k2048_j128_full` |
-| Query/query gate | `(32768,8192,2048)` | 25.138 | 1.25x | `dense_fwd_q4_k_k2048_j128_full` |
-| Narrow K/V/gate/up | `(2048,512,2048)` | 21.510 | 1.80x | `dense_fwd_q4_k_k2048_j128_full` |
-| Narrow K/V/gate/up | `(8192,512,2048)` | 23.175 | 1.45x | `dense_fwd_q4_k_k2048_j128_full` |
-| Narrow K/V/gate/up | `(32768,512,2048)` | 24.767 | 1.43x | `dense_fwd_q4_k_k2048_j128_full` |
-| Attention output | `(2048,2048,4096)` | 23.736 | 1.40x | `dense_fwd_q4_k_k4096_j128_full` |
-| Attention output | `(8192,2048,4096)` | 25.122 | 1.47x | `dense_fwd_q4_k_k4096_j128_full` |
-| Attention output | `(32768,2048,4096)` | 25.489 | 1.47x | `dense_fwd_q4_k_k4096_j128_full` |
-| Shared down | `(2048,2048,512)` | 20.826 | 1.36x | `dense_fwd_q4_k_k512_j128_full` |
-| Shared down | `(8192,2048,512)` | 22.378 | 1.36x | `dense_fwd_q4_k_k512_j128_full` |
-| Shared down | `(32768,2048,512)` | 22.963 | 1.37x | `dense_fwd_q4_k_k512_j128_full` |
-| QSA key/value | `(2048,512,2560)` | 21.789 | 1.82x | `dense_fwd_q4_k_k2560_j128_full` |
-| QSA key/value | `(8192,512,2560)` | 23.412 | 1.44x | `dense_fwd_q4_k_k2560_j128_full` |
-| QSA key/value | `(32768,512,2560)` | 24.820 | 1.41x | `dense_fwd_q4_k_k2560_j128_full` |
-| QSA output | `(2048,2560,6144)` | 23.928 | 1.17x | `dense_fwd_q4_k_k6144_j128_full` |
-| QSA output | `(8192,2560,6144)` | 25.254 | 1.46x | `dense_fwd_q4_k_k6144_j128_full` |
-| QSA output | `(32768,2560,6144)` | 25.672 | 1.48x | `dense_fwd_q4_k_k6144_j128_full` |
-| Shared-expert gate/up | `(2048,640,2560)` | 21.075 | 1.72x | `dense_fwd_q4_k_k2560_j128_full` |
-| Shared-expert gate/up | `(8192,640,2560)` | 23.445 | 1.83x | `dense_fwd_q4_k_k2560_j128_full` |
-| Shared-expert gate/up | `(32768,640,2560)` | 24.965 | 1.92x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet QKV | `(2048,10240,2560)` | 24.770 | 1.20x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet QKV | `(8192,10240,2560)` | 25.147 | 1.20x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet QKV | `(32768,10240,2560)` | 25.236 | 1.20x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet Z | `(2048,6144,2560)` | 24.534 | 1.19x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet Z | `(8192,6144,2560)` | 25.160 | 1.20x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet Z | `(32768,6144,2560)` | 25.307 | 1.20x | `dense_fwd_q4_k_k2560_j128_full` |
-| GatedDeltaNet Z APEX-I-Mini | `(2048,4096,2048)` | 24.277 | 1.33x | `dense_fwd_q4_k_k2048_j128_full` |
-| GatedDeltaNet Z APEX-I-Mini | `(8192,4096,2048)` | 24.880 | 1.38x | `dense_fwd_q4_k_k2048_j128_full` |
-| GatedDeltaNet Z APEX-I-Mini | `(32768,4096,2048)` | 25.154 | 1.39x | `dense_fwd_q4_k_k2048_j128_full` |
-| Hyper-connection `up` | `(2048,8192,256)` | 21.595 | 1.54x | `dense_fwd_q4_k_k256_j128_full_staged` |
-| Hyper-connection `up` | `(8192,8192,256)` | 21.737 | 1.60x | `dense_fwd_q4_k_k256_j128_full_staged` |
-| Hyper-connection `up` | `(32768,8192,256)` | 21.990 | 1.63x | `dense_fwd_q4_k_k256_j128_full_staged` |
+| Query/query gate | `(2048,8192,2048)` | 25.122 | 1.29x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Query/query gate | `(8192,8192,2048)` | 25.648 | 1.29x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Query/query gate | `(32768,8192,2048)` | 25.840 | 1.29x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Narrow K/V/gate/up | `(2048,512,2048)` | 21.713 | 1.85x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Narrow K/V/gate/up | `(8192,512,2048)` | 24.227 | 1.53x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Narrow K/V/gate/up | `(32768,512,2048)` | 25.077 | 1.46x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Attention output | `(2048,2048,4096)` | 24.099 | 1.43x | `dense_fwd_q4_k_k4096_j128_full_staged` |
+| Attention output | `(8192,2048,4096)` | 25.480 | 1.50x | `dense_fwd_q4_k_k4096_j128_full_staged` |
+| Attention output | `(32768,2048,4096)` | 25.977 | 1.50x | `dense_fwd_q4_k_k4096_j128_full_staged` |
+| Shared down | `(2048,2048,512)` | 21.903 | 1.45x | `dense_fwd_q4_k_k512_j128_full_staged` |
+| Shared down | `(8192,2048,512)` | 23.253 | 1.43x | `dense_fwd_q4_k_k512_j128_full_staged` |
+| Shared down | `(32768,2048,512)` | 23.969 | 1.44x | `dense_fwd_q4_k_k512_j128_full_staged` |
+| QSA key/value | `(2048,512,2560)` | 21.887 | 1.84x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| QSA key/value | `(8192,512,2560)` | 24.281 | 1.50x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| QSA key/value | `(32768,512,2560)` | 25.232 | 1.45x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| QSA output | `(2048,2560,6144)` | 24.549 | 1.21x | `dense_fwd_q4_k_k6144_j128_full_staged` |
+| QSA output | `(8192,2560,6144)` | 25.609 | 1.48x | `dense_fwd_q4_k_k6144_j128_full_staged` |
+| QSA output | `(32768,2560,6144)` | 26.116 | 1.51x | `dense_fwd_q4_k_k6144_j128_full_staged` |
+| Shared-expert gate/up | `(2048,640,2560)` | 21.064 | 1.73x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| Shared-expert gate/up | `(8192,640,2560)` | 24.153 | 1.90x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| Shared-expert gate/up | `(32768,640,2560)` | 25.189 | 1.96x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet QKV | `(2048,10240,2560)` | 25.304 | 1.23x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet QKV | `(8192,10240,2560)` | 25.847 | 1.24x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet QKV | `(32768,10240,2560)` | 25.971 | 1.24x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet Z | `(2048,6144,2560)` | 25.029 | 1.23x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet Z | `(8192,6144,2560)` | 25.685 | 1.23x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet Z | `(32768,6144,2560)` | 25.942 | 1.23x | `dense_fwd_q4_k_k2560_j128_full_staged` |
+| GatedDeltaNet Z APEX-I-Mini | `(2048,4096,2048)` | 24.532 | 1.36x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| GatedDeltaNet Z APEX-I-Mini | `(8192,4096,2048)` | 25.428 | 1.42x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| GatedDeltaNet Z APEX-I-Mini | `(32768,4096,2048)` | 25.742 | 1.43x | `dense_fwd_q4_k_k2048_j128_full_staged` |
+| Hyper-connection `up` | `(2048,8192,256)` | 21.421 | 1.57x | `dense_fwd_q4_k_k256_j128_full_staged` |
+| Hyper-connection `up` | `(8192,8192,256)` | 21.587 | 1.60x | `dense_fwd_q4_k_k256_j128_full_staged` |
+| Hyper-connection `up` | `(32768,8192,256)` | 21.882 | 1.60x | `dense_fwd_q4_k_k256_j128_full_staged` |
 
-Medians are `10` repeats per block over `2` blocks at a pinned `2500 MHz`, against `torch.mm` on BF16 weights. The bodies run at `238 VGPR / 28 SGPR` with no spills and `38,400 B` of dynamic LDS.
+Every row is the deployed staged write-back at a pinned `2500 MHz`, with the sample count sized from a `60 ms` measured-time budget per arm. Our bodies are paired against a second instance of themselves. The `HIP/torch.mm` ratio comes from a separate short `torch.mm` pass on the same tensors, because pairing a weight-bound row against the BF16 baseline depresses the measured HIP time. The bodies run at `240 VGPR / 28 SGPR` with no spills and `38,400 B` of dynamic LDS.
 
 ## Kernel implementation
 
@@ -135,7 +135,7 @@ The Qwen4-Exp and GatedDeltaNet shapes added two contraction lengths, `K=2560` a
 
 The wide `I=128` dense tile that was built for the Q3_K shapes was rendered for this type as well and measured on the same points. It does not pay here either: `1.214x` slower on `(512,2560)` at `M=2048` and `1.066-1.068x` slower at `M=32768` on the three shapes with the largest activation re-read (`(2560,6144)`, `(10240,2560)`, `(6144,2560)`), so it is not deployed.
 
-The retained Q4_K bodies are faster than the Q3_K record on the shapes the two share: `27-29` against `22.7-24.7` TFLOPS on the same families and the same protocol, `21-26` at the pin. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q4k_v1.txt`.
+The retained Q4_K bodies are faster than the Q3_K record on the shapes the two share: `27-29` against `22.7-24.7` TFLOPS on the same families and the same protocol, `21-26` at the pin with the staged write-back. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q4k_v1.txt`.
 
 ### Where the forward bodies stand against the backward ones
 
@@ -195,7 +195,30 @@ The wall clock barely follows. Eight repeats per block in both measurement order
 | Q8_0 `(32768, 1024, 4096)` | 30.36 | 30.73 | `+1.24 %` |
 | Q6_K `(32768, 2560, 6144)` | 17.90 | 18.00 | `+0.59 %` |
 
-The control band there is `+/- 2.6 %`, and none of them left it. At the pin, where the band is `0.1 %`, the same comparison on the ten-stage `(6144,2560)` body at `M=2048` resolves: plain `2.629` and `2.630 ms` against staged `2.578` and `2.577 ms`, `0.9804x` and `0.9800x` in the two orders. The staged write-back is worth about `2 %` on a ten-stage body: not enough to reopen the instruction-bound argument - the epilogue is still a small share - but a real lever, and the remaining long-contraction points are queued for the same both-order measurement before the staged path is deployed there. What is left is latency and occupancy - the body addresses `38,400 B` of dynamic LDS and runs three workgroups per WGP - which the tile and layout sweeps above already failed to move.
+The control band there is `+/- 2.6 %`, so none of those rows could resolve a `1-3 %` effect. Re-measured at the pin with a log-time confidence interval instead of a percentage gate, the staged write-back wins on every shape. Candidate first, so a negative gap means the candidate is faster. Both measurement orders, sample count from a `200 ms` per-arm budget:
+
+| body | M | gap | 95 % CI | verdict |
+| --- | ---: | ---: | --- | --- |
+| staged vs plain, K2048 | 2048 | `-1.98 %` | `[-2.09, -1.87]` | staged |
+| staged vs plain, K2048 | 32768 | `-2.74 %` | `[-2.82, -2.65]` | staged |
+| staged vs plain, K4096 | 2048 | `-1.50 %` | `[-1.76, -1.23]` | staged |
+| staged vs plain, K4096 | 32768 | `-2.06 %` | `[-2.21, -1.90]` | staged |
+| staged vs plain, K512 | 2048 | `-5.95 %` | `[-6.24, -5.66]` | staged |
+| staged vs plain, K512 | 32768 | `-4.54 %` | `[-4.64, -4.44]` | staged |
+| staged vs plain, K2560, QSA k/v | 2048 | `-0.99 %` | `[-1.23, -0.74]` | staged |
+| staged vs plain, K2560, QSA k/v | 32768 | `-1.82 %` | `[-1.98, -1.67]` | staged |
+| staged vs plain, K6144 | 2048 | `-2.69 %` | `[-2.96, -2.41]` | staged |
+| staged vs plain, K6144 | 32768 | `-1.80 %` | `[-1.94, -1.66]` | staged |
+| staged vs plain, K2560, shared-expert | 2048 | `-1.19 %` | `[-1.37, -1.01]` | staged |
+| staged vs plain, K2560, shared-expert | 32768 | `-0.89 %` | `[-1.02, -0.75]` | staged |
+| staged vs plain, K2560, GatedDeltaNet QKV | 2048 | `-2.28 %` | `[-2.42, -2.14]` | staged |
+| staged vs plain, K2560, GatedDeltaNet QKV | 32768 | `-2.77 %` | `[-2.87, -2.67]` | staged |
+| staged vs plain, K2560, GatedDeltaNet Z | 2048 | `-1.79 %` | `[-1.90, -1.69]` | staged |
+| staged vs plain, K2560, GatedDeltaNet Z | 32768 | `-2.50 %` | `[-2.64, -2.36]` | staged |
+| staged vs plain, K2048, in_proj_z | 2048 | `-1.72 %` | `[-1.89, -1.55]` | staged |
+| staged vs plain, K2048, in_proj_z | 32768 | `-2.59 %` | `[-2.71, -2.48]` | staged |
+
+So the earlier "neutral" answer was the measurement band, not the epilogue: the staged write-back is worth `0.9-6.0 %` on this type and it now ships on every dense forward body, the hyper-connection one included. The instruction-bound argument still holds - the epilogue is a small share of the work - but the share is large enough to see once the clock and the comparison are honest. What is left is latency and occupancy - the body addresses `38,400 B` of dynamic LDS and runs three workgroups per WGP - which the tile and layout sweeps above already failed to move.
 
 The staged body stays in `csrc/mmq_core.cuh` behind `MMQ_EPILOGUE_STAGED` with its `staged_epilogue` catalog flag, because it is exact, bitwise identical and free at build time. The K256 hyper-connection body is the one deployed control that sets it.
 
@@ -214,7 +237,7 @@ Screen at `10` repeats and `2` blocks at the pinned `2500 MHz`, all candidates e
 
 The two-tile variants are rejected for the reasons below. The plain two-tile body spills and lands at half speed. The screen of the plain, hoisted, `J64` and wide `I=128` candidates is directionally unchanged: `J = 64` and the wide tile lose `9-16 %` because the smaller J tile doubles the weight traffic per output row and the wide tile halves the resident workgroups, and the hoisted epilogue is neutral.
 
-The staged epilogue is the one accepted change. It was confirmed in both measurement orders at `20` repeats and `3` blocks, and it is bitwise identical to the plain write-back on every row. The gain grows with the row count, `2.0 %` to `4.0 %`, which is the epilogue's share of a one-stage body: the staged write-back is worth `216 VGPR / 22 SGPR / 38,400 B LDS` against the plain body's `213 / 22 / 38,400`, and the extra three registers cost nothing. The family still lands `11-14 %` below the long-contraction rows at the pin (`21.6-22.0` against `24.5-25.7`) because the prologue, the barriers and the epilogue cannot be amortized over more than one stage. Closing that gap needs the weight stage to survive across several J tiles, which is a new mechanism rather than a knob. It was built and it does not pay, see below.
+The staged epilogue is the one accepted change. It was confirmed in both measurement orders at `20` repeats and `3` blocks, and it is bitwise identical to the plain write-back on every row. The gain grows with the row count, `2.0 %` to `4.0 %`, which is the epilogue's share of a one-stage body: the staged write-back is worth `216 VGPR / 22 SGPR / 38,400 B LDS` against the plain body's `213 / 22 / 38,400`, and the extra three registers cost nothing. The family still lands `14-17 %` below the long-contraction rows at the pin (`21.4-21.9` against `24.5-26.1`) because the prologue, the barriers and the epilogue cannot be amortized over more than one stage. Closing that gap needs the weight stage to survive across several J tiles, which is a new mechanism rather than a knob. It was built and it does not pay, see below.
 
 ### Reusing one weight stage across several J tiles
 
@@ -286,8 +309,8 @@ Retained Q4_K J128 bodies use `223 VGPR / 28-29 SGPR / 38,400 B LDS`. The K256 s
 ~/tmp/torch-ggml-ops/qwen4_fwd/screen_k256_jtiles.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/ab_staged_k256.py
 ~/tmp/torch-ggml-ops/qwen4_fwd/cold_vs_warm.py
-~/tmp/torch-ggml-ops/bench_clock.sh
-~/tmp/torch-ggml-ops/gfx1151-clock-helper-2600.sh
+~/mgpusim/amd/tests/deterministic/gfx1151/gpu_clock.sh
+~/mgpusim/amd/tests/deterministic/gfx1151/gpu_clock_helper.sh
 ~/tmp/torch-ggml-ops/qwen4_fwd/retune_log.txt
 ~/tmp/torch-ggml-ops/mmq_fwd_qwen_p4_exact_25.json
 ~/tmp/torch-ggml-ops/mmq_fwd_qwen_p4_generic_before_25.json

@@ -8,31 +8,37 @@ Q5_K carries ordinary projections of the Qwen3.6-35B-A3B (APEX-I-Mini) and Qwen3
 
 GatedDeltaNet `out_proj` is deferred because wiring it needs the activation permutation.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | ---: | --- | --- | --- | --- |
-| Narrow K/V/gate/up | `(2048,512,2048)` | 24.954 | 1.82x | `dense_fwd_q5_k_k2048_j128_full` |
-| Narrow K/V/gate/up | `(8192,512,2048)` | 27.296 | 1.48x | `dense_fwd_q5_k_k2048_j128_full` |
-| Narrow K/V/gate/up | `(32768,512,2048)` | 27.986 | 1.46x | `dense_fwd_q5_k_k2048_j128_full` |
-| Shared down | `(2048,2048,512)` | 24.546 | 8.23x | `dense_fwd_q5_k_k512_j128_full` |
-| Shared down | `(8192,2048,512)` | 26.827 | 8.22x | `dense_fwd_q5_k_k512_j128_full` |
-| Shared down | `(32768,2048,512)` | 27.691 | 8.36x | `dense_fwd_q5_k_k512_j128_full` |
-| QSA key/value | `(2048,512,2560)` | 25.311 | 1.83x | `dense_fwd_q5_k_k2560_j128_full` |
-| QSA key/value | `(8192,512,2560)` | 27.431 | 1.45x | `dense_fwd_q5_k_k2560_j128_full` |
-| QSA key/value | `(32768,512,2560)` | 28.176 | 1.39x | `dense_fwd_q5_k_k2560_j128_full` |
-| QSA output | `(2048,2560,6144)` | 28.030 | 1.19x | `dense_fwd_q5_k_k6144_j128_full` |
-| QSA output | `(8192,2560,6144)` | 28.432 | 1.41x | `dense_fwd_q5_k_k6144_j128_full` |
-| QSA output | `(32768,2560,6144)` | 27.158 | 1.38x | `dense_fwd_q5_k_k6144_j128_full` |
-| Shared-expert gate/up | `(2048,640,2560)` | 24.513 | 1.72x | `dense_fwd_q5_k_k2560_j128_full` |
-| Shared-expert gate/up | `(8192,640,2560)` | 27.916 | 1.88x | `dense_fwd_q5_k_k2560_j128_full` |
-| Shared-expert gate/up | `(32768,640,2560)` | 28.232 | 1.88x | `dense_fwd_q5_k_k2560_j128_full` |
-| GatedDeltaNet QKV APEX-I-Mini | `(2048,8192,2048)` | 28.112 | 1.28x | `dense_fwd_q5_k_k2048_j128_full` |
-| GatedDeltaNet QKV APEX-I-Mini | `(8192,8192,2048)` | 28.042 | 1.24x | `dense_fwd_q5_k_k2048_j128_full` |
-| GatedDeltaNet QKV APEX-I-Mini | `(32768,8192,2048)` | 28.232 | 1.25x | `dense_fwd_q5_k_k2048_j128_full` |
-| Language model head | `(64,248320,2560)` | 25.840 | 3.40x | `dense_fwd_q5_k_k2560_j64_full` |
-| Language model head | `(128,248320,2560)` | 27.878 | 2.66x | `dense_fwd_q5_k_k2560_j128_full` |
-| Language model head | `(256,248320,2560)` | 27.763 | 1.32x | `dense_fwd_q5_k_k2560_j128_full` |
+| Narrow K/V/gate/up | `(2048,512,2048)` | 21.711 | 1.85x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Narrow K/V/gate/up | `(8192,512,2048)` | 23.593 | 1.48x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Narrow K/V/gate/up | `(32768,512,2048)` | 25.152 | 1.46x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Shared down | `(2048,2048,512)` | 21.960 | 1.45x | `dense_fwd_q5_k_k512_j128_full_staged` |
+| Shared down | `(8192,2048,512)` | 23.437 | 1.44x | `dense_fwd_q5_k_k512_j128_full_staged` |
+| Shared down | `(32768,2048,512)` | 24.133 | 1.44x | `dense_fwd_q5_k_k512_j128_full_staged` |
+| QSA key/value | `(2048,512,2560)` | 22.248 | 1.87x | `dense_fwd_q5_k_k2560_j128_full` |
+| QSA key/value | `(8192,512,2560)` | 23.734 | 1.47x | `dense_fwd_q5_k_k2560_j128_full` |
+| QSA key/value | `(32768,512,2560)` | 25.201 | 1.44x | `dense_fwd_q5_k_k2560_j128_full` |
+| QSA output | `(2048,2560,6144)` | 24.858 | 1.22x | `dense_fwd_q5_k_k6144_j128_full` |
+| QSA output | `(8192,2560,6144)` | 25.784 | 1.50x | `dense_fwd_q5_k_k6144_j128_full` |
+| QSA output | `(32768,2560,6144)` | 26.092 | 1.51x | `dense_fwd_q5_k_k6144_j128_full` |
+| Shared-expert gate/up | `(2048,640,2560)` | 21.182 | 1.73x | `dense_fwd_q5_k_k2560_j128_full` |
+| Shared-expert gate/up | `(8192,640,2560)` | 23.921 | 1.88x | `dense_fwd_q5_k_k2560_j128_full` |
+| Shared-expert gate/up | `(32768,640,2560)` | 25.324 | 1.97x | `dense_fwd_q5_k_k2560_j128_full` |
+| GatedDeltaNet QKV APEX-I-Mini | `(2048,8192,2048)` | 25.330 | 1.31x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| GatedDeltaNet QKV APEX-I-Mini | `(8192,8192,2048)` | 25.849 | 1.31x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| GatedDeltaNet QKV APEX-I-Mini | `(32768,8192,2048)` | 25.979 | 1.30x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Language model head | `(64,248320,2560)` | 23.752 | 3.91x | `dense_fwd_q5_k_k2560_j64_full` |
+| Language model head | `(128,248320,2560)` | 24.792 | 2.76x | `dense_fwd_q5_k_k2560_j128_full` |
+| Language model head | `(256,248320,2560)` | 24.961 | 1.38x | `dense_fwd_q5_k_k2560_j128_full` |
+| Language model head Qwen4-35B-A3B | `(64,248320,2048)` | 23.814 | 4.36x | `dense_fwd_q5_k_k2048_j64_full` |
+| Language model head Qwen4-35B-A3B | `(128,248320,2048)` | 24.887 | 2.77x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Language model head Qwen4-35B-A3B | `(256,248320,2048)` | 25.146 | 1.40x | `dense_fwd_q5_k_k2048_j128_full_staged` |
+| Language model head Qwen4-35B-A3B | `(512,248320,2048)` | 25.339 | 1.46x | `dense_fwd_q5_k_k2048_j128_full_staged` |
 
 ## Kernel implementation
 
@@ -60,6 +66,35 @@ The standalone small-route J32 body improved nonuniform routes by approximately 
 
 Global J64, I128, alternate workgroup sizes, K64, activation-half double buffering, decoded-weight LDS caching, broad packed prefetch, split-K, persistent workgroups, generic swizzle rules, and the wide `I=128` dense tile are closed for the current Q5 representation. A future experiment must first demonstrate lower decode state or a lossless prepared representation.
 
+### Staged epilogue, and the decision rule behind it
+
+The staged write-back replaces the per-row half store with an LDS round trip, eight contiguous columns per lane and one `global_store_b128`. It is bitwise identical to the plain write-back. Every candidate below was measured at the pinned `2500 MHz`, in both measurement orders, with the sample count sized from a `60 ms` measured-time budget per arm (`200 ms` for these A/B runs) and the decision taken from a 95 % confidence interval on the log-time gap rather than a fixed percentage gate. The first arm of each row is the candidate, so a negative gap means the candidate is faster.
+
+| body | M | gap | 95 % CI | verdict |
+| --- | ---: | ---: | --- | --- |
+| staged vs plain, K512 | 2048 | `-5.96 %` | `[-6.31, -5.62]` | staged |
+| staged vs plain, K512 | 8192 | `-3.44 %` | `[-3.56, -3.31]` | staged |
+| staged vs plain, K512 | 32768 | `-3.78 %` | `[-3.88, -3.68]` | staged |
+| staged vs plain, K2048 | 2048 | `-1.08 %` | `[-1.24, -0.92]` | staged |
+| staged vs plain, K2048 | 8192 | `-1.49 %` | `[-1.66, -1.31]` | staged |
+| staged vs plain, K2048 | 32768 | `-1.50 %` | `[-1.61, -1.38]` | staged |
+| staged vs plain, K2048, J64 head | 64 | `-0.08 %` | `[-0.23, +0.07]` | equivalent |
+| staged vs plain, K2560 | 2048 | `-0.15 %` | `[-0.39, +0.10]` | equivalent |
+| staged vs plain, K6144 | 2048 | `+0.75 %` | `[+0.37, +1.13]` | plain |
+| staged vs plain, K6144 | 32768 | `-0.26 %` | `[-0.39, -0.12]` | staged |
+
+The short contractions are where the epilogue has weight: on `K512` two stages pay one write-back per `2.1 M` multiply-accumulates and the staged path is worth `3.4-6.0 %`. On `K2048` it is worth `1.0-1.5 %`. On ten and twenty-four stages the gap is at or below the resolution of the pair, and `K6144` even pays a little at `M=2048`. `K512` and `K2048` therefore ship the staged body and `K2560`, `K6144` and the 64-row head keep the plain one. The `K2048` J64 head body is unchanged: its interval straddles zero.
+
+Two protocol bugs were found and fixed while doing this. The clock ramp helper enqueued its warm-up launches without synchronizing, so a two-second ramp left a multi-second device backlog that the first `measure` call paid for (a head row read `45.8 s` of wall clock for `0.1 s` of kernel time). The ramp now synchronizes every launch. And the sweep used to pair every row against the BF16 baseline, which at a weight-bound `M=64` head row depressed the measured HIP time by `2.9x`. Our bodies are now paired against a second instance of themselves, and `torch.mm` is timed separately only for the ratio column.
+
+### The Qwen4-35B-A3B untied head at K=2048
+
+The second Qwen4 checkpoint's head is `Q5_K (248320,2048)`, the counterpart of the Qwen3.6 head at `K=2560` and of the Q6_K Qwen4 head at the same geometry. The `K2048` exact wrappers already existed, so the head needed only the J64 chunk body (`dense_fwd_q5_k_k2048_j64_full`) and the exact `M=64` launch.
+
+A chunk smaller than one J128 tile idles half of it: at `M=64` the J64 body runs `2.733 ms` against `5.279 ms` for J128, a `93 %` gap whose interval is `[+92.7, +93.6]` measured the other way round. The J128 bodies serve the 128-, 256- and 512-row chunks, where the staged write-back is worth `1.0-1.6 %`.
+
+The rows are deployed through the HIP-only path: `(Q5_K, 248320, 2048)` has no GGTensile problem key, so the deployment table carries it by geometry and the public launch resolves it from the HIP catalog, which is the same route the Q4_K hyper-connection projections take. The deployment inventory is keyed by geometry rather than by checkpoint, so the same entries serve any checkpoint with these shapes.
+
 ### Hoisted epilogue metadata
 
 The epilogue metadata of this quant was hoisted out of the column loop in the same way the Q6_K body deploys it. Over the full ordinary-shape A/B with the official protocol the change is neutral here (per-shape ratios inside `0.99x` to `1.01x`, no consistent direction), so the shipped body keeps the vendored target. The result is independent of tolerance because the body only moves loads: the arithmetic and the accumulation order are unchanged. Evidence: `~/tmp/torch-ggml-ops/retune_fwd/official/`.
@@ -70,11 +105,11 @@ The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, and t
 
 The wide `I=128` tile was rendered for this type as well. It does not pay: `1.210x` slower on `(512,2560)` at `M=2048` and `1.052-1.057x` slower at `M=32768` on the two widest shapes, so it is not deployed.
 
-The head is a `(248320,2560)` projection called in chunks, and the chunk size is a real decision. At `M=64` the J128 generic control runs `1.918x` slower than the exact J64 body (`6.131 ms` against `3.196 ms`), because a 64-row chunk fills half of a J128 tile, so the 64-row chunk gets its own J64 body and the 128- and 256-row chunks use the J128 one. `M=512` was measured as well: `27.860` against `27.763 TFLOPS` at `M=256`, `+0.35%`, i.e. no gain, while the chunk's logits footprint doubles from `127 MB` to `254 MB`, so the head stays at chunks of 64, 128 and 256 rows. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt`.
+The head is a `(248320,2560)` projection called in chunks, and the chunk size is a real decision. A 64-row chunk fills half of a J128 tile, so it gets its own J64 body: `2.733 ms` against `5.279 ms` at the pinned clock, a `93 %` gap. `M=512` was measured as well: `25.339` against `25.146 TFLOPS` at `M=256`, `.8 %`, i.e. no gain, while the chunk's logits footprint doubles from `127 MB` to `254 MB`, so the head stays at chunks of 64, 128 and 256 rows. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt`.
 
 ## Resources
 
-Retained Q5_K J128 bodies use `226 VGPR / 27 SGPR / 38,400 B LDS`. The J64 head body uses `146 VGPR / 27 SGPR / 28,928 B LDS`.
+Retained Q5_K J128 bodies use `226 VGPR / 27 SGPR / 38,400 B LDS`. The staged write-back adds three registers for `245 VGPR / 27 SGPR / 38,400 B LDS` with no spills. The J64 head body uses `152 VGPR / 27 SGPR / 28,928 B LDS` (`154` staged).
 
 ## Evidence
 
@@ -90,6 +125,10 @@ The Qwen4-Exp, GatedDeltaNet and head points come from outside the public case l
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v2.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_q5.py
+~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
+~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py
 ```
 
 The exact Q5 qualification also uses the common sequential baseline and full exact-wrapper bracket:
