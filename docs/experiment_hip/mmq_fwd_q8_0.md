@@ -6,38 +6,52 @@ This record covers gfx1151 HIP packed-MMQ forward for DeepSeek Q8_0 weights.
 
 The ordinary workload contains six geometry families. the language-model head is also retained as a separate Q8_0 chunk geometry. Q8_0 also carries the shared-expert down projection of the `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` checkpoint, `(2560,640)` at the training token counts of a sequence length 2048 batch (B1/B4/B16). Its contraction is two and a half `K=256` stages, which the stage-indexed body of the other types cannot express, so it has a tail body of its own.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Family | `(M,N,K)` | HIP TFLOPS | HIP/torch.mm | Kernel |
 | ---: | --- | --- | --- | --- |
-| Q-A | `(2048,1024,4096)` | 31.043 | 1.81x | `dense_fwd_q8_0_k4096_j128_full` |
-| Q-A | `(8192,1024,4096)` | 29.660 | 1.67x | `dense_fwd_q8_0_k4096_j128_full` |
-| Q-A | `(32768,1024,4096)` | 29.838 | 1.65x | `dense_fwd_q8_0_k4096_j128_full` |
-| Q-B | `(2048,32768,1024)` | 27.036 | 1.34x | `dense_fwd_q8_0_k1024_j128_full` |
-| Q-B | `(8192,32768,1024)` | 27.111 | 1.33x | `dense_fwd_q8_0_k1024_j128_full` |
-| Q-B | `(32768,32768,1024)` | 26.621 | 1.31x | `dense_fwd_q8_0_k1024_j128_full` |
-| KV | `(2048,512,4096)` | 28.632 | 2.04x | `dense_fwd_q8_0_k4096_j128_full` |
-| KV | `(8192,512,4096)` | 30.346 | 1.64x | `dense_fwd_q8_0_k4096_j128_full` |
-| KV | `(32768,512,4096)` | 29.473 | 1.51x | `dense_fwd_q8_0_k4096_j128_full` |
-| Output B | `(2048,4096,8192)` | 27.641 | 1.33x | `dense_fwd_q8_0_k8192_j128_full` |
-| Output B | `(8192,4096,8192)` | 28.379 | 1.32x | `dense_fwd_q8_0_k8192_j128_full` |
-| Output B | `(32768,4096,8192)` | 27.759 | 1.30x | `dense_fwd_q8_0_k8192_j128_full` |
-| Shared gate/up | `(2048,2048,4096)` | 30.313 | 1.61x | `dense_fwd_q8_0_k4096_j128_full` |
-| Shared gate/up | `(8192,2048,4096)` | 29.710 | 1.56x | `dense_fwd_q8_0_k4096_j128_full` |
-| Shared gate/up | `(32768,2048,4096)` | 28.683 | 1.46x | `dense_fwd_q8_0_k4096_j128_full` |
-| Shared down | `(2048,4096,2048)` | 29.741 | 1.47x | `dense_fwd_q8_0_k2048_j128_full` |
-| Shared down | `(8192,4096,2048)` | 29.241 | 1.47x | `dense_fwd_q8_0_k2048_j128_full` |
-| Shared down | `(32768,4096,2048)` | 28.401 | 1.39x | `dense_fwd_q8_0_k2048_j128_full` |
-| LM head | `(32,129280,4096)` | 12.178 | 1.92x | `dense_fwd_q8_0_k4096_j64_bounded` |
-| LM head | `(64,129280,4096)` | 24.053 | 3.07x | `dense_fwd_q8_0_k4096_j64_full` |
-| LM head | `(128,129280,4096)` | 28.418 | 2.68x | `dense_fwd_q8_0_k4096_j128_full` |
-| LM head | `(256,129280,4096)` | 28.248 | 2.35x | `dense_fwd_q8_0_k4096_j128_full` |
-| LM head | `(512,129280,4096)` | 27.757 | 1.34x | `dense_fwd_q8_0_k4096_j128_full` |
-| Shared-expert down Qwen4 | `(2048,2560,640)` | 28.126 | 1.48x | `dense_fwd_q8_0_k640_j128_full` |
-| Shared-expert down Qwen4 | `(8192,2560,640)` | 28.681 | 1.20x | `dense_fwd_q8_0_k640_j128_full` |
-| Shared-expert down Qwen4 | `(32768,2560,640)` | 28.612 | 1.16x | `dense_fwd_q8_0_k640_j128_full` |
+| Q-A | `(2048,1024,4096)` | 27.047 | 1.80x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Q-A | `(8192,1024,4096)` | 27.676 | 1.47x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Q-A | `(32768,1024,4096)` | 28.367 | 1.46x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Q-B | `(2048,32768,1024)` | 25.961 | 1.45x | `dense_fwd_q8_0_k1024_j128_full_staged` |
+| Q-B | `(8192,32768,1024)` | 26.215 | 1.46x | `dense_fwd_q8_0_k1024_j128_full_staged` |
+| Q-B | `(32768,32768,1024)` | 26.249 | 1.46x | `dense_fwd_q8_0_k1024_j128_full_staged` |
+| KV | `(2048,512,4096)` | 24.825 | 2.06x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| KV | `(8192,512,4096)` | 27.269 | 1.66x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| KV | `(32768,512,4096)` | 27.938 | 1.60x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Output B | `(2048,4096,8192)` | 26.407 | 1.46x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| Output B | `(8192,4096,8192)` | 27.173 | 1.44x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| Output B | `(32768,4096,8192)` | 27.513 | 1.45x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| Shared gate/up | `(2048,2048,4096)` | 27.457 | 1.63x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Shared gate/up | `(8192,2048,4096)` | 28.098 | 1.65x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Shared gate/up | `(32768,2048,4096)` | 28.630 | 1.65x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| Shared down | `(2048,4096,2048)` | 26.972 | 1.49x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared down | `(8192,4096,2048)` | 28.043 | 1.56x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared down | `(32768,4096,2048)` | 28.531 | 1.58x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared-expert down Qwen4 | `(2048,2560,640)` | 24.292 | 1.50x | `dense_fwd_q8_0_k640_j128_full_staged` |
+| Shared-expert down Qwen4 | `(8192,2560,640)` | 25.792 | 1.21x | `dense_fwd_q8_0_k640_j128_full_staged` |
+| Shared-expert down Qwen4 | `(32768,2560,640)` | 26.590 | 1.20x | `dense_fwd_q8_0_k640_j128_full_staged` |
+| Shared-expert gate/up Qwen4-35B-A3B | `(2048,512,2048)` | 23.826 | 2.02x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared-expert gate/up Qwen4-35B-A3B | `(8192,512,2048)` | 26.855 | 1.68x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared-expert gate/up Qwen4-35B-A3B | `(32768,512,2048)` | 27.587 | 1.60x | `dense_fwd_q8_0_k2048_j128_full_staged` |
+| Shared-expert down Qwen4-35B-A3B | `(2048,2048,512)` | 23.874 | 1.58x | `dense_fwd_q8_0_k512_j128_full_staged` |
+| Shared-expert down Qwen4-35B-A3B | `(8192,2048,512)` | 25.469 | 1.56x | `dense_fwd_q8_0_k512_j128_full_staged` |
+| Shared-expert down Qwen4-35B-A3B | `(32768,2048,512)` | 26.146 | 1.57x | `dense_fwd_q8_0_k512_j128_full_staged` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(2048,8192,256)` | 22.646 | 1.62x | `dense_fwd_q8_0_k256_j128_full_staged` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(8192,8192,256)` | 23.122 | 1.72x | `dense_fwd_q8_0_k256_j128_full_staged` |
+| Hyper-connection `up` Qwen4-35B-A3B | `(32768,8192,256)` | 23.563 | 1.75x | `dense_fwd_q8_0_k256_j128_full_staged` |
+| Hyper-connection `down` Qwen4-35B-A3B | `(2048,256,8192)` | 20.957 | 1.54x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| Hyper-connection `down` Qwen4-35B-A3B | `(8192,256,8192)` | 27.041 | 2.75x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| Hyper-connection `down` Qwen4-35B-A3B | `(32768,256,8192)` | 27.132 | 2.63x | `dense_fwd_q8_0_k8192_j128_full_staged` |
+| LM head | `(32,129280,4096)` | 11.624 | 1.93x | `dense_fwd_q8_0_k4096_j64_bounded` |
+| LM head | `(64,129280,4096)` | 23.175 | 3.44x | `dense_fwd_q8_0_k4096_j64_full_staged` |
+| LM head | `(128,129280,4096)` | 26.684 | 2.93x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| LM head | `(256,129280,4096)` | 26.802 | 2.59x | `dense_fwd_q8_0_k4096_j128_full_staged` |
+| LM head | `(512,129280,4096)` | 26.934 | 1.48x | `dense_fwd_q8_0_k4096_j128_full_staged` |
 
-The ordinary rows run the exact `dense_fwd_q8_0_k<K>_j128_full` artifacts. The LM head runs the bounded J64 body at M32, the full J64 body at M64, and the J128 bodies at M128 and above. The measured values sit above the earlier complete-call records because the producer is no longer inside the window, not because the multiply body changed.
+Every row is the deployed HIP body at a pinned `2500 MHz`, with the sample count sized from a `60 ms` measured-time budget per arm. Our bodies are paired against a second instance of themselves. The `HIP/torch.mm` ratio comes from a separate short `torch.mm` pass, because pairing a weight-bound row against the BF16 baseline depresses the measured HIP time. The ordinary rows run the exact staged `dense_fwd_q8_0_k<K>_j128_full_staged` artifacts. The LM head runs the bounded J64 body at M32 (the staged write-back is exact-tile only, so the bounded partial tile cannot use it), the full J64 staged body at M64, and the J128 staged bodies at M128 and above.
 
 ## Kernel implementation
 
@@ -60,6 +74,27 @@ The second row is not a usable mechanism and must not be read as one. The physic
 Deferring the scale needs both factors constant over the accumulation group, which in this body is only the 32 values of one block step, so the deferrable group is at most two matrix steps and the epilogue work can only halve, and only with a loop interchange that reloads the weight fragments.
 
 The third row is the stronger signal: replacing the arithmetic with an integer chain is `20%` slower than the body it replaces, so the epilogue's conversions and multiplies sit in latency the body absorbs rather than in a resource it is short of. Together with the grouped measurements in `experiment_hip_grouped_mmq_fwd_q2_k.md` and `experiment_hip_grouped_mmq_fwd_pair_iq2_xxs.md`, this closes the coarse-scale item for the deployed bodies.
+
+### Staged epilogue on every exact body
+
+The Q8_0 bodies shipped the vendored write-back until the staged write-back was tested on them at the pinned clock, in both measurement orders, with a `200 ms` per-arm sample budget and a log-time confidence interval instead of a percentage gate. The candidate is the first arm, so a negative gap means the staged body is faster:
+
+| body | M | gap | 95 % CI | verdict |
+| --- | ---: | ---: | --- | --- |
+| staged vs vendored, K4096 | 2048 | `-1.35 %` | `[-1.46, -1.25]` | staged |
+| staged vs vendored, K8192 | 32768 | `-1.97 %` | `[-2.16, -1.79]` | staged |
+| staged vs vendored, K2048 | 2048 | `-1.27 %` | `[-1.46, -1.08]` | staged |
+| staged vs vendored, K1024 | 2048 | `-3.49 %` | `[-3.62, -3.37]` | staged |
+| staged vs vendored, K640 tail | 2048 | `-4.21 %` | `[-4.42, -4.00]` | staged |
+| staged vs vendored, K512 | 32768 | `-4.51 %` | `[-4.61, -4.41]` | staged |
+| staged vs vendored, K256 | 32768 | `-8.08 %` | `[-8.26, -7.89]` | staged |
+| staged vs vendored, K8192, 256 wide | 2048 | `-0.59 %` | `[-0.74, -0.45]` | staged |
+| staged vs vendored, K2048, 512 wide | 2048 | `-0.90 %` | `[-1.24, -0.55]` | staged |
+| staged vs vendored, J64 LM head | 64 | `-0.42 %` | `[-0.52, -0.32]` | staged |
+
+The gain follows the epilogue's share exactly: `8.1 %` on the one-stage `K=256` hyper-connection `up`, `4.2-4.5 %` on the two-stage `K=512` and tail `K=640` bodies, `1.3-3.5 %` on four to sixteen stages, and `0.4-0.9 %` on the head and the narrow `K=8192` shape where the contraction is long and the tile is small. Every exact Q8_0 dense-forward control now ships the staged write-back.
+
+The bounded LM-head body at `M=32` cannot: the staged write-back asserts an exact tile (`MMQ_EPILOGUE_STAGED` static-asserts `full_j`), because it reads back whole `J`-wide rows from LDS, and a bounded partial tile has no such row set. That body keeps the vendored write-back, so the `M=32` row is the one row in the table measured without it.
 
 ## Optimization log
 
@@ -101,7 +136,7 @@ The epilogue metadata of this quant was hoisted out of the column loop in the sa
 
 ## Resources
 
-Exact ordinary J128 bodies use `216 VGPR / 28 SGPR / 38,400 B LDS`. Exact/bounded J64 bodies use `132 VGPR / 28 SGPR / 28,928 B LDS`. The Qwen4 tail body uses `214 VGPR / 32 SGPR / 38,400 B LDS`.
+Exact ordinary J128 bodies use `217 VGPR / 27 SGPR / 38,400 B LDS` staged (`216 / 28` vendored). The one-stage `K=256` body uses `205 VGPR / 21 SGPR`, and the tail `K=640` body `216 VGPR / 29 SGPR`. Exact J64 bodies use `134 VGPR / 27 SGPR / 28,928 B LDS` staged, and the bounded `M=32` body `132 VGPR / 27 SGPR`. No body spills.
 
 ## Evidence
 
@@ -116,10 +151,15 @@ Exact ordinary J128 bodies use `216 VGPR / 28 SGPR / 38,400 B LDS`. Exact/bounde
 ~/tmp/torch-ggml-ops/mmq_fwd_final_components.txt
 ```
 
-The Qwen4-Exp point comes from outside the public case list, because the shape has a HIP control but no GGTensile problem key yet. Its run uses the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
+The Qwen4-Exp and Qwen4-35B-A3B points are HIP-only deployment cases: the deployment table carries them by geometry and the public launch resolves them from the HIP catalog (GGTensile is preferred wherever its catalog carries a key, and that comparison is out of scope here). Its run uses the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q8k_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q8k_v2.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_q8k.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/ab_dense.py
+~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
+~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py
 ```
 
 Additional source-of-record artifacts for the initial DeepSeek geometry and standalone-bundle controls are:
