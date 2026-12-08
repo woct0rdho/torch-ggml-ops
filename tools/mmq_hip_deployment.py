@@ -1,8 +1,8 @@
-"""Deployed HIP control selection for the exact deployment keys.
+"""Deployed HIP kernel selection for the exact deployment keys.
 
 `tools/configs/hip_deployment.json` is the single source of truth for which
-installed HIP control serves each problem. The control's build configuration in
-`tools.mmq_hip_control_spec` remains the authority for its geometry, so a
+installed HIP kernel serves each problem. The kernel's build configuration in
+`tools.mmq_hip_kernel_spec` remains the authority for its geometry, so a
 deployment entry only names a symbol and the launch configuration is derived
 from the same record that built the artifact. The GGTensile catalogs under the
 same `configs/` directory play the same role for the public bundle.
@@ -19,13 +19,13 @@ The `families` table keys the non-routed families by their exact
 because the deployed body also depends on the aggregate routed rows and, for
 the grouped-forward tile choice, on the route entries in the bank. Their
 ordered rules live in the `routed` table of the same catalog, and every caller
-resolves them through `select_routed_control`.
+resolves them through `select_routed_kernel`.
 
-A control symbol is `<kind>_<quant>_<body tags>`. A control that serves one
-shape spells a family key: a routed control spells
+A kernel symbol is `<kind>_<quant>_<body tags>`. A kernel that serves one
+shape spells a family key: a routed kernel spells
 `n<out_features>_k<in_features>`, the weight's own letters, so the forward and
-backward symbols of one family agree, and a fixed-group control spells
-`g<group count>_k<in_features>`. A dense control serves several shapes and
+backward symbols of one family agree, and a fixed-group kernel spells
+`g<group count>_k<in_features>`. A dense kernel serves several shapes and
 keeps only its tags, sometimes with a partial shape annotation of its own. The
 body tags describe geometry:
 `mt<row block>`, `nt<result columns>` (`16 * n_tiles`), `ki<contraction
@@ -35,9 +35,9 @@ stage>` (the `k_iteration` value), `j<token tile>`, `g<group count>`,
 
 `nt` and `ki` are the matrix-instruction letters rather than the problem's:
 the instruction computes `D[M,N] = A[M,K] * B[K,N]` and the tile's `N` is the
-dimension it writes while its `K` is the contraction. A backward control
+dimension it writes while its `K` is the contraction. A backward kernel
 writes `in_features` and contracts over `out_features`, so its `nt`/`ki` are
-the transpose of the family key's `n`/`k`. A forward control's agree. The
+the transpose of the family key's `n`/`k`. A forward kernel's agree. The
 letters are kept from colliding by never spelling the contraction stage as a
 bare `k`, so `k<value>` in a symbol is `in_features`.
 """
@@ -55,7 +55,7 @@ from tools.mmq_bundle_wrapper_source import (
     GroupedBackwardConfig,
     GroupedBackwardKind,
 )
-from tools.mmq_hip_control_spec import HIPControlSpec, hip_control_specs
+from tools.mmq_hip_kernel_spec import HIPKernelSpec, hip_kernel_specs
 
 CONFIG_PATH = Path(__file__).resolve().parent / "configs" / "hip_deployment.json"
 # Split-contraction slices step by the 32-wide contraction stage, so the
@@ -107,7 +107,7 @@ def forward_lds_bytes(
         # A stage holds one 128-value half, so the weight row is one quant region
         # plus one scale region instead of two of each.
         stride = _FORWARD_MMQ_I_STRIDE_HALF
-    # A control that reads its activation fragments from global memory keeps only
+    # A kernel that reads its activation fragments from global memory keeps only
     # the four per-group scales of each token, which is what frees the workgroups.
     stride += sram_pad
     if fragment_activation:
@@ -155,10 +155,10 @@ _MMQ_SRAM_STRIDE = {
 
 
 @lru_cache(maxsize=1)
-def control_inventory() -> dict[str, HIPControlSpec]:
-    """Return every built HIP control indexed by symbol."""
+def kernel_inventory() -> dict[str, HIPKernelSpec]:
+    """Return every built HIP kernel indexed by symbol."""
 
-    return {spec.symbol: spec for spec in hip_control_specs()}
+    return {spec.symbol: spec for spec in hip_kernel_specs()}
 
 
 @lru_cache(maxsize=1)
@@ -170,7 +170,7 @@ def deployment_table() -> dict[tuple[str, str, int, int, int], str]:
     for family in payload["families"]:
         operation = family["operation"]
         quant_type = family["quant_type"]
-        for entry in family["controls"]:
+        for entry in family["kernels"]:
             key = (
                 operation,
                 quant_type,
@@ -185,20 +185,20 @@ def deployment_table() -> dict[tuple[str, str, int, int, int], str]:
 
 
 @dataclass(frozen=True)
-class HipControl:
-    """One deployed HIP control and the build record behind it."""
+class HipKernel:
+    """One deployed HIP kernel and the build record behind it."""
 
     symbol: str
-    spec: HIPControlSpec
+    spec: HIPKernelSpec
 
     def launch_configuration(
         self, m: int, out_features: int, in_features: int
     ) -> tuple[tuple[int, int, int], tuple[int, int, int], int]:
-        """Return `(grid, block, shared_bytes)` for this control.
+        """Return `(grid, block, shared_bytes)` for this kernel.
 
         `out_features` is the weight's row count and `in_features` the values
-        per packed row. A forward control writes `out_features` rows and reduces
-        over `in_features`. A backward control writes `in_features` and reduces
+        per packed row. A forward kernel writes `out_features` rows and reduces
+        over `in_features`. A backward kernel writes `in_features` and reduces
         over `out_features`.
         """
 
@@ -317,11 +317,11 @@ class HipControl:
                 )
             if config.split_k:
                 if config.group_m:
-                    raise ValueError("split-contraction controls cannot group in M")
+                    raise ValueError("split-contraction kernels cannot group in M")
                 step = split_k_step(config.k_iteration)
                 if config.exact_out_features % step:
                     raise ValueError(
-                        "split-contraction controls need a contraction bound that "
+                        "split-contraction kernels need a contraction bound that "
                         "is a multiple of the decode step"
                     )
                 # The slice width is rounded up to the stage width, so every
@@ -349,7 +349,7 @@ class HipControl:
         )
 
     def fixed_m_tile(self) -> int:
-        """Return the M tile of a fixed-grouped backward control."""
+        """Return the M tile of a fixed-grouped backward kernel."""
 
         return 192 if "tuned" in self.symbol else 256
 
@@ -378,27 +378,27 @@ def split_k_reduce_configuration(
     return ((blocks, 1, 1), (256, 1, 1), 0)
 
 
-def select_hip_control(
+def select_hip_kernel(
     operation: str, quant_type: str, m: int, n: int, k: int
-) -> HipControl:
-    """Return the deployed control for one exact key, failing closed."""
+) -> HipKernel:
+    """Return the deployed kernel for one exact key, failing closed."""
 
     symbol = deployment_table().get((operation, quant_type, m, n, k))
     if symbol is None:
         raise ValueError(
-            f"no deployed HIP control for {operation} {quant_type} M={m}, N={n}, K={k}"
+            f"no deployed HIP kernel for {operation} {quant_type} M={m}, N={n}, K={k}"
         )
-    spec = control_inventory().get(symbol)
+    spec = kernel_inventory().get(symbol)
     if spec is None:
         raise ValueError(
-            f"deployed HIP control {symbol!r} is not a built control. "
-            f"Rebuild the HIP control bundle or fix {CONFIG_PATH.name}"
+            f"deployed HIP kernel {symbol!r} is not a built kernel. "
+            f"Rebuild the HIP kernel bundle or fix {CONFIG_PATH.name}"
         )
-    return HipControl(symbol, spec)
+    return HipKernel(symbol, spec)
 
 
 def grouped_forward_geometry(config: ForwardConfig) -> tuple[int, int]:
-    """Return the `(row tile, workgroup width)` of one grouped-forward control.
+    """Return the `(row tile, workgroup width)` of one grouped-forward kernel.
 
     The vector dot gives each warp sixteen weight rows, so the row tile is the
     warp count times sixteen: the inherited configuration stages 64 rows with
@@ -410,16 +410,16 @@ def grouped_forward_geometry(config: ForwardConfig) -> tuple[int, int]:
         ForwardKind.GROUPED_SERIAL,
         ForwardKind.GROUPED_ROW_TASK,
     }:
-        raise ValueError("the geometry of a grouped-forward control needs a spec")
+        raise ValueError("the geometry of a grouped-forward kernel needs a spec")
     if config.quant_type is None:
-        raise ValueError("a grouped-forward control needs a quant type")
+        raise ValueError("a grouped-forward kernel needs a quant type")
     if config.wide_tile:
         return 128, 256
     return _GROUPED_FORWARD_TILE_I, _GROUPED_FORWARD_THREADS
 
 
-def _grouped_forward_lds_bytes(spec: HIPControlSpec) -> int:
-    """Return the dynamic LDS bytes of one grouped-forward control.
+def _grouped_forward_lds_bytes(spec: HIPKernelSpec) -> int:
+    """Return the dynamic LDS bytes of one grouped-forward kernel.
 
     Mirrors the tile layout in `csrc/mmq_core.cuh`: a J-int prefix, a `J x 36`
     activation tile padded to the workgroup width, and a `row tile x stride`
@@ -431,7 +431,7 @@ def _grouped_forward_lds_bytes(spec: HIPControlSpec) -> int:
         ForwardKind.GROUPED_SERIAL,
         ForwardKind.GROUPED_ROW_TASK,
     }:
-        raise ValueError(f"{spec.symbol} is not a routed grouped-forward control")
+        raise ValueError(f"{spec.symbol} is not a routed grouped-forward kernel")
     if config.quant_type is None:
         raise ValueError(f"{spec.symbol} has no quant type")
     tile_i, threads = grouped_forward_geometry(config)
@@ -445,7 +445,7 @@ def _grouped_forward_lds_bytes(spec: HIPControlSpec) -> int:
         tile_y = config.j * _FORWARD_META_STRIDE
     else:
         tile_y = -(-config.j * _GROUPED_TILE_Y_K // threads) * threads
-    # A control that decodes through the level table keeps its 256 expansions
+    # A kernel that decodes through the level table keeps its 256 expansions
     # behind the weight tile.
     table_bytes = (
         _Q2_0_LEVEL_TABLE_BYTES if getattr(config, "table_decode", False) else 0
@@ -454,11 +454,11 @@ def _grouped_forward_lds_bytes(spec: HIPControlSpec) -> int:
 
 
 @dataclass(frozen=True)
-class GroupedForwardControl:
-    """One deployed routed grouped-forward control and its launch geometry."""
+class GroupedForwardKernel:
+    """One deployed routed grouped-forward kernel and its launch geometry."""
 
     symbol: str
-    spec: HIPControlSpec
+    spec: HIPKernelSpec
 
     @property
     def lds_bytes(self) -> int:
@@ -477,7 +477,7 @@ class GroupedForwardControl:
             ForwardKind.GROUPED_ROW_TASK,
         }:
             raise ValueError(
-                f"{self.spec.symbol} is not a routed grouped-forward control"
+                f"{self.spec.symbol} is not a routed grouped-forward kernel"
             )
         tile_i, threads = grouped_forward_geometry(config)
         if out_features % tile_i:
@@ -501,14 +501,14 @@ class GroupedForwardControl:
 
 
 @dataclass(frozen=True)
-class RoutedControl:
-    """One deployed routed control choice for a family.
+class RoutedKernel:
+    """One deployed routed kernel choice for a family.
 
     The routed families cannot be keyed by an exact `(m, n, k)` because the
     body also depends on the aggregate routed rows and, for the routed
     grouped-forward tile choice, on the route entries in the bank. Their
     ordered rules live in the same catalog as the exact families and every
-    caller resolves them through `select_routed_control`.
+    caller resolves them through `select_routed_kernel`.
     """
 
     operation: str
@@ -555,11 +555,11 @@ _ROUTED_PREDICATES = {
 
 
 @lru_cache(maxsize=1)
-def routed_table() -> tuple[RoutedControl, ...]:
+def routed_table() -> tuple[RoutedKernel, ...]:
     """Return every catalogued routed rule in evaluation order."""
 
     payload = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    controls: list[RoutedControl] = []
+    kernels: list[RoutedKernel] = []
     for family in payload.get("routed", []):
         operation = family["operation"]
         quant_type = family["quant_type"]
@@ -577,8 +577,8 @@ def routed_table() -> tuple[RoutedControl, ...]:
             if when not in _ROUTED_PREDICATES:
                 raise ValueError(f"unknown routed predicate {when!r}")
             value = rule.get("value")
-            controls.append(
-                RoutedControl(
+            kernels.append(
+                RoutedKernel(
                     operation=operation,
                     quant_type=quant_type,
                     out_features=out_features,
@@ -591,18 +591,18 @@ def routed_table() -> tuple[RoutedControl, ...]:
                     rows=family_rows,
                 )
             )
-    return tuple(controls)
+    return tuple(kernels)
 
 
-def select_routed_control(
+def select_routed_kernel(
     operation: str,
     quant_type: str,
     out_features: int,
     in_features: int,
     rows: int,
     route_entries: int,
-) -> RoutedControl:
-    """Return the deployed routed control for one family key and route bank.
+) -> RoutedKernel:
+    """Return the deployed routed kernel for one family key and route bank.
 
     The key is the operation, quant type, and output shape. The body then
     follows the ordered rules for that key, which depend on the aggregate rows
@@ -611,44 +611,44 @@ def select_routed_control(
     """
 
     key = (operation, quant_type, out_features, in_features)
-    rules = [control for control in routed_table() if control.key == key]
+    rules = [kernel for kernel in routed_table() if kernel.key == key]
     if not rules:
         raise ValueError(
-            f"no deployed HIP routed control for {operation} {quant_type} "
+            f"no deployed HIP routed kernel for {operation} {quant_type} "
             f"N={out_features}, K={in_features}"
         )
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     for rule in rules:
         predicate = _ROUTED_PREDICATES[rule.when]
         if not predicate(rows, route_entries, rule.value or 0):
             continue
         if rule.symbol not in inventory:
             raise ValueError(
-                f"deployed HIP control {rule.symbol!r} is not a built control. "
-                f"Rebuild the HIP control bundle or fix {CONFIG_PATH.name}"
+                f"deployed HIP kernel {rule.symbol!r} is not a built kernel. "
+                f"Rebuild the HIP kernel bundle or fix {CONFIG_PATH.name}"
             )
         return rule
     raise ValueError(
-        f"no deployed HIP routed control for {operation} {quant_type} "
+        f"no deployed HIP routed kernel for {operation} {quant_type} "
         f"N={out_features}, K={in_features} at rows={rows}"
     )
 
 
-def select_grouped_forward_control(
+def select_grouped_forward_kernel(
     quant_type: str,
     out_features: int,
     in_features: int,
     rows: int,
     route_entries: int,
-) -> GroupedForwardControl:
-    """Return the deployed HIP control for one routed single-projection key."""
+) -> GroupedForwardKernel:
+    """Return the deployed HIP kernel for one routed single-projection key."""
 
     if route_entries <= 0:
         raise ValueError(
             "routed grouped-forward selection needs at least one route entry"
         )
-    choice = select_routed_control(
+    choice = select_routed_kernel(
         "GroupedForward", quant_type, out_features, in_features, rows, route_entries
     )
-    spec = control_inventory()[choice.symbol]
-    return GroupedForwardControl(choice.symbol, spec)
+    spec = kernel_inventory()[choice.symbol]
+    return GroupedForwardKernel(choice.symbol, spec)

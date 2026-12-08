@@ -98,7 +98,7 @@ The Q8_0 bodies shipped the vendored write-back until the staged write-back was 
 | staged vs vendored, K2048, 512 wide | 2048 | `-0.90 %` | `[-1.24, -0.55]` | staged |
 | staged vs vendored, J64 LM head | 64 | `-0.42 %` | `[-0.52, -0.32]` | staged |
 
-The gain follows the epilogue's share exactly: `8.1 %` on the one-stage `K=256` hyper-connection `up`, `4.2-4.5 %` on the two-stage `K=512` and tail `K=640` bodies, `1.3-3.5 %` on four to sixteen stages, and `0.4-0.9 %` on the head and the narrow `K=8192` shape where the contraction is long and the tile is small. Every exact Q8_0 dense-forward control now ships the staged write-back.
+The gain follows the epilogue's share exactly: `8.1 %` on the one-stage `K=256` hyper-connection `up`, `4.2-4.5 %` on the two-stage `K=512` and tail `K=640` bodies, `1.3-3.5 %` on four to sixteen stages, and `0.4-0.9 %` on the head and the narrow `K=8192` shape where the contraction is long and the tile is small. Every exact Q8_0 dense-forward kernel now ships the staged write-back.
 
 The bounded LM-head body at `M=32` cannot: the staged write-back asserts an exact tile (`MMQ_EPILOGUE_STAGED` static-asserts `full_j`), because it reads back whole `J`-wide rows from LDS, and a bounded partial tile has no such row set. That body keeps the vendored write-back, so the `M=32` row is the one row in the table measured without it.
 
@@ -122,7 +122,7 @@ The accepted stride-76 body measured `7.73%` LDS bank conflict, about `7.5%` ALU
 
 LM geometry retained active-two-wave M32, G0 M64, G1 M128, and G3 M256/M512. M32 limits cotangent loads, WMMA, and stores to two waves while retaining cooperative decode and barriers. Packed extraction and compact ownership improve the small chunks. M256/M512 remain constrained by packed traffic and accumulator occupancy.
 
-### Traversal and closed controls
+### Traversal and closed kernels
 
 Changing only grouped-M traversal reduced Q-B B4/B16 by `38.77%/40.16%` and output-B B4/B16 by `42.03%/42.21%`. Further complete traversal correction reduced weighted ordinary packed latency by `4.51%/18.85%/26.41%` at B1/B4/B16. The normalized disassembly remained `98.16-98.83%` opcode-identical, showing that locality and launch mapping, not a new decoder, supplied the gain.
 
@@ -134,7 +134,7 @@ The remaining Q8_0 limit is representation cost: the packed kernel reconstructs 
 
 The Qwen4 shared-expert down shape contracts `640` values, which is two and a half `K=256` stages. The stage-indexed loader addresses rows in `K=256` units, so no stage count can express that length and the generic body silently computes a two-stage, 512-value contraction. The retained body gains a tail stage: the exact contraction length carries a `tail_values` of 128, the last stage loads the packed window that ends at the row end (values 384 to 639, still inside the row) and consumes only its upper half, which is exactly the last 128 values, and its stride is the true row length rather than the stage count so every stage addresses whole rows.
 
-Only the Q8_0 loader indexes rows in 32-value blocks, so the mechanism exists for this type alone. The tail branch is compiled out of every other control, and all 243 pre-existing artifacts are byte-identical after the change.
+Only the Q8_0 loader indexes rows in 32-value blocks, so the mechanism exists for this type alone. The tail branch is compiled out of every other kernel, and all 243 pre-existing artifacts are byte-identical after the change.
 
 A zero-padded `K=768` contraction would reach the same keys by doing `20%` more arithmetic, which the measured rate does not need: the tail body reaches `28.126/28.681/28.612 TFLOPS` at B1/B4/B16, in the same band as the other Q8_0 bodies, against `1.48x/1.20x/1.16x` over the BF16 baseline. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q8k_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/fwd_q80_m32_j32_v1.txt`.
@@ -171,7 +171,7 @@ The Qwen4-Exp and Qwen4-35B-A3B points are HIP-only deployment cases: the deploy
 ~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py
 ```
 
-Additional source-of-record artifacts for the initial DeepSeek geometry and standalone-bundle controls are:
+Additional source-of-record artifacts for the initial DeepSeek geometry and standalone-bundle kernels are:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_fwd_ds4_plan_baseline_9.json

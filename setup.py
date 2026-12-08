@@ -64,7 +64,7 @@ class BuildExtension(cpp_extension.BuildExtension):
                 artifact.unlink()
         for artifact in package_files:
             shutil.copy2(artifact, built_kernel_dir / artifact.name)
-        shutil.rmtree(built_kernel_dir / "hip_controls", ignore_errors=True)
+        shutil.rmtree(built_kernel_dir / "hip_kernels", ignore_errors=True)
 
 
 stable_defines = [

@@ -39,7 +39,7 @@ Every point is above the BF16 `torch.mm` baseline on the multiply-only surface, 
 
 The body is the four-wave `I=64`, `J=128` skeleton of the other dense types, with the 256-wide stage of the K-quant bodies. One stage is exactly one block: the 128 payload bytes are read as 32 groups of four bytes, each decoded through the IQ4 byte-permute codebook lookup of the IQ4_NL record, so the eight 32-value groups land in the Q8_0 LDS slots in value order and the eight sub-block scales land in the eight f32 scale entries. The vendored Q8_0 vector dot consumes the tile unchanged.
 
-Unlike the IQ4_NL, Q4_0 and Q5_0 bodies there is no tail stage: `K=2560` and `K=6144` are ten and twenty-four whole blocks, so the contraction is exact in both directions and the generic control differs only by folding.
+Unlike the IQ4_NL, Q4_0 and Q5_0 bodies there is no tail stage: `K=2560` and `K=6144` are ten and twenty-four whole blocks, so the contraction is exact in both directions and the generic kernel differs only by folding.
 
 The `(2560,6144)` `out_proj` key adds a second body of the same decode: the fragment-order activation reads of the Q2_0 record, which keep only the per-group scales in LDS and read the quantized activation straight from the workspace. It is deployed at the training token count, where the activation set is cache resident and the five resident workgroups it buys are worth `5.6-6.5%` over the staged body, and the staged body is kept at `M=8192` and `M=32768`.
 
@@ -47,7 +47,7 @@ The `(2560,6144)` `out_proj` key adds a second body of the same decode: the frag
 
 ### Exact specialization
 
-Exact specialization is worth `1.04-1.09x` over the generic control across the fifteen points, the full-tile bounds and the folded block count.
+Exact specialization is worth `1.04-1.09x` over the generic kernel across the fifteen points, the full-tile bounds and the folded block count.
 
 ### Decode cost against the sibling types
 
@@ -57,7 +57,7 @@ Nothing in the decode is left to fold: the codebook is resolved by byte permutes
 
 ### The out-projection contraction length and the fragment-order activation
 
-`out_proj` needed one contraction length this type did not have, `K=6144` (twenty-four `K=256` blocks per packed row). The exact body over the generic control is `1.018-1.027x` here, in the same range as the other exact wrappers, and its output is bitwise identical to the generic body's. The wide `I=128` tile (`1.040/1.054/1.055x`) and the `J=64` tile (`1.011/1.037/1.054x`) lose exactly as they do on the sibling types, so the staged body is the plain exact one.
+`out_proj` needed one contraction length this type did not have, `K=6144` (twenty-four `K=256` blocks per packed row). The exact body over the generic kernel is `1.018-1.027x` here, in the same range as the other exact wrappers, and its output is bitwise identical to the generic body's. The wide `I=128` tile (`1.040/1.054/1.055x`) and the `J=64` tile (`1.011/1.037/1.054x`) lose exactly as they do on the sibling types, so the staged body is the plain exact one.
 
 The fragment-order activation path, closed for the 8-bit types on Q8_0 in the Q2_0 record, does pay for this type at the training token count. It is the same code the Q2_0 record deploys: the quants are read from the workspace with the addressing the dot already uses, only the four per-group scales of each token stay in LDS, and the request falls from `38,400 B` to `22,016 B`, which takes the body from three to five resident workgroups per WGP. The screen and three confirmation runs agree that the pairing is a win at `M=2048` and that it is a wash at the two large token counts:
 
@@ -93,4 +93,4 @@ The staged exact body uses `222 VGPR / 30 SGPR / 38,400 B LDS` (three workgroups
 ~/tmp/torch-ggml-ops/outproj/deployed_v1.txt
 ```
 
-The Qwen4-Exp shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.
+The Qwen4-Exp shapes are HIP-selected public cases: those shapes have no GGTensile problem key, so the deployment table serves them with HIP kernels. The harness launches the selected HIP body directly rather than through the public operator, whose window would include the activation producer. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.

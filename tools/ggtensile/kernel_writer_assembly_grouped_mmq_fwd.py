@@ -21,7 +21,7 @@ from .toolchain import Toolchain
 
 
 class GroupedForwardKernelWriterAssembly(AssemblyKernelWriter):
-    """Emit strict routed packed-weight forward controls."""
+    """Emit strict routed packed-weight forward kernels."""
 
     def __init__(
         self,

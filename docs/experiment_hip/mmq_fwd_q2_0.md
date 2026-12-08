@@ -44,7 +44,7 @@ The decode spreads the four codes of a payload byte to one byte each and subtrac
 
 ### Exact specialization and the tail stage
 
-Exact specialization folds the contraction length and the full-tile bounds into the kernel. It is worth `3.8-7.5%` over the generic control on the K2560 shapes (`1.038-1.067x`), and `1.12-1.16x` on the K=640 shape whose generic control cannot express a two-and-a-half-stage contraction at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
+Exact specialization folds the contraction length and the full-tile bounds into the kernel. It is worth `3.8-7.5%` over the generic kernel on the K2560 shapes (`1.038-1.067x`), and `1.12-1.16x` on the K=640 shape whose generic kernel cannot express a two-and-a-half-stage contraction at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
 
 ### Level table
 
@@ -98,4 +98,4 @@ The exact K2560 bodies use `212 VGPR / 29 SGPR / 39,424 B LDS` with the level ta
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q20_v2.txt
 ```
 
-The Qwen4-Exp shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.
+The Qwen4-Exp shapes are HIP-selected public cases: those shapes have no GGTensile problem key, so the deployment table serves them with HIP kernels. The harness launches the selected HIP body directly rather than through the public operator, whose window would include the activation producer. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.

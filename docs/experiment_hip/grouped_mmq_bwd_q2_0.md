@@ -28,15 +28,15 @@ The deployed hoisted body allocates 200 VGPR / 12288 B LDS.
 
 The decoded tile is written down its rows: a thread decodes sixteen consecutive output columns of one packed row, so its sixteen stores advance by the contraction stride while every lane starts at the same column. The plain chunk XOR (`chunk = (column / 4) ^ (row & 7)`) therefore gives the writer only the row bits the fragment reader also uses, and the counter run on the deployed Q2_0 pair body of the same shape reports `LDSBankConflict 58.75 %`. Folding the row bits one sixteen-row step above the low ones (`row ^ (row >> 4)`) adds the writer's row step without moving the reader's. The change is layout-only and the body is bit-identical to the deployed one (`max|base-candidate| 0.0` against the BF16 product for both).
 
-Paired against the previous control in one process, both orders, rotating banks, and with both arms pinned by symbol:
+Paired against the previous kernel in one process, both orders, rotating banks, and with both arms pinned by symbol:
 
-| Route | against the previous control |
+| Route | against the previous kernel |
 | --- | ---: |
 | B1 | +3.0 % / +3.1 % |
 | B4 | +4.5 % / +4.6 % |
 | B16 | +5.6 % / +5.7 % |
 
-The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their controls are removed.
+The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their kernels are removed.
 
 The fold's knob was added with a zero grain that silently dropped the swizzle term from every deployed body. The defect, its profiler evidence and the harness rules that follow are in the pair record of this family.
 
@@ -89,8 +89,8 @@ B1 is a wash because the learned bank's 58-row experts cannot fill a 256-row des
 - Inactive-wave suppression: skipping the consumer work of waves whose first row is past the task end is worth `+44 % / +17 % / +2 %` at B1/B4/B16 against the same body without it, which is the opposite of what the Q4_K and Q5_K records measured for their decodes. It stays on for this type.
 - The task bank cap: the routed family's builder scanned 256 route entries per pass, which silently produced an empty bank for this model's 352 to 497 active experts. The scan now runs once per chunk of 256 entries and carries the finished count as its base, which is what makes the 512-expert contract work at all.
 - Wider N ownership, the first-generation non-staged tile, and the sibling decode items are closed by the sibling records and do not apply here.
-- Deployment wiring. The body is catalogued as `grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar` and builds into the HIP control bundle, but it carries no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public backward routes stop at Q2_K, Q4_K, Q5_K and IQ2_S, so the family cannot be registered until a Q2_0 route exists.
+- Deployment wiring. The body is catalogued as `grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar` and builds into the HIP kernel bundle, but it carries no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public backward routes stop at Q2_K, Q4_K, Q5_K and IQ2_S, so the family cannot be registered until a Q2_0 route exists.
 
 ## Evidence
 
-The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_bwd.py` launches the deployed control through the production task bank and launcher, checks it against the BF16 grouped product and times it against that baseline.
+The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_bwd.py` launches the deployed kernel through the production task bank and launcher, checks it against the BF16 grouped product and times it against that baseline.

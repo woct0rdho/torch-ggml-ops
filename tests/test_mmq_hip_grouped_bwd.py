@@ -5,17 +5,17 @@ import pytest
 import torch
 
 from tools.mmq_bundle_wrapper_source import render_wrapper
-from tools.mmq_hip_control_spec import hip_control_specs
-from tools.mmq_hip_deployment import select_routed_control
+from tools.mmq_hip_deployment import select_routed_kernel
 from tools.mmq_hip_grouped_bwd import (
     _SYMBOL_SPECS,
-    InstalledGroupedBackwardControl,
-    InstalledGroupedBackwardRowTaskControl,
+    InstalledGroupedBackwardKernel,
+    InstalledGroupedBackwardRowTaskKernel,
 )
-from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskControl
+from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskKernel
+from tools.mmq_hip_kernel_spec import hip_kernel_specs
 from tools.mmq_launch_plan import hip_plan
 from tools.mmq_ownership import Ownership
-from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_control
+from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
 
 
 @pytest.mark.parametrize(
@@ -55,7 +55,7 @@ from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_contro
         ),
     ),
 )
-def test_standalone_backward_control_follows_the_deployed_rules(
+def test_standalone_backward_kernel_follows_the_deployed_rules(
     quant_type: str,
     out_features: int,
     in_features: int,
@@ -63,7 +63,7 @@ def test_standalone_backward_control_follows_the_deployed_rules(
     route_entries: int,
     symbol: str,
 ) -> None:
-    choice = select_routed_control(
+    choice = select_routed_kernel(
         "GroupedBackward",
         quant_type,
         out_features,
@@ -82,9 +82,9 @@ def test_standalone_backward_control_follows_the_deployed_rules(
     )
     assert plan.symbol == symbol
     if plan.ownership is Ownership.DEVICE_ROW_TASKS:
-        control = InstalledGroupedBackwardRowTaskControl(symbol)
-        assert control.spec.symbol == symbol
-        assert (control.spec.out_features, control.spec.in_features) == (
+        kernel = InstalledGroupedBackwardRowTaskKernel(symbol)
+        assert kernel.spec.symbol == symbol
+        assert (kernel.spec.out_features, kernel.spec.in_features) == (
             out_features,
             in_features,
         )
@@ -101,54 +101,54 @@ def test_standalone_backward_control_follows_the_deployed_rules(
         ("Q4_K", 1024, 512, 16_384),
     ),
 )
-def test_standalone_backward_control_rejects_invalid_dispatch(
+def test_standalone_backward_kernel_rejects_invalid_dispatch(
     quant_type: str, out_features: int, in_features: int, rows: int
 ) -> None:
-    with pytest.raises(ValueError, match="no deployed HIP routed control"):
-        select_routed_control(
+    with pytest.raises(ValueError, match="no deployed HIP routed kernel"):
+        select_routed_kernel(
             "GroupedBackward", quant_type, out_features, in_features, rows, 256
         )
-    with pytest.raises(HIPRuntimeError, match="no standalone grouped-backward control"):
-        InstalledGroupedBackwardControl("not_a_control_symbol")
+    with pytest.raises(HIPRuntimeError, match="no standalone grouped-backward kernel"):
+        InstalledGroupedBackwardKernel("not_a_kernel_symbol")
 
 
-def test_standalone_backward_control_resolves_directory_and_file(
+def test_standalone_backward_kernel_resolves_directory_and_file(
     tmp_path: Path,
 ) -> None:
-    symbol = "control_symbol"
-    artifact = tmp_path / "hip_controls" / f"{symbol}.hsaco"
+    symbol = "kernel_symbol"
+    artifact = tmp_path / "hip_kernels" / f"{symbol}.hsaco"
     artifact.parent.mkdir()
     artifact.write_bytes(b"test")
 
-    assert find_control(symbol, tmp_path) == artifact
-    assert find_control(symbol, artifact) == artifact
+    assert find_kernel(symbol, tmp_path) == artifact
+    assert find_kernel(symbol, artifact) == artifact
     assert _resolve_code_object(tmp_path, symbol) == artifact
 
     with pytest.raises(HIPRuntimeError, match="does not contain"):
         _resolve_code_object(tmp_path, "missing_symbol")
 
 
-def test_hip_control_spec_is_separate_and_complete() -> None:
-    specs = hip_control_specs()
+def test_hip_kernel_spec_is_separate_and_complete() -> None:
+    specs = hip_kernel_specs()
     assert len({spec.symbol for spec in specs}) == len(specs)
 
 
-def test_standalone_backward_control_rejects_cpu_launch() -> None:
-    control = InstalledGroupedBackwardControl.__new__(InstalledGroupedBackwardControl)
-    control.spec = _SYMBOL_SPECS["grouped_bwd_single_q4_k_n2048_k512_mt64_nt64"]
+def test_standalone_backward_kernel_rejects_cpu_launch() -> None:
+    kernel = InstalledGroupedBackwardKernel.__new__(InstalledGroupedBackwardKernel)
+    kernel.spec = _SYMBOL_SPECS["grouped_bwd_single_q4_k_n2048_k512_mt64_nt64"]
     tensors = [
-        torch.empty((16, control.spec.out_features), dtype=torch.bfloat16),
+        torch.empty((16, kernel.spec.out_features), dtype=torch.bfloat16),
         torch.empty(
-            (256, control.spec.out_features, control.spec.packed_row_bytes),
+            (256, kernel.spec.out_features, kernel.spec.packed_row_bytes),
             dtype=torch.uint8,
         ),
-        torch.empty((16, control.spec.in_features), dtype=torch.bfloat16),
+        torch.empty((16, kernel.spec.in_features), dtype=torch.bfloat16),
         torch.empty(8, dtype=torch.int64),
         torch.empty(8, dtype=torch.int32),
     ]
 
     with pytest.raises(HIPRuntimeError, match="contiguous HIP"):
-        control.launch(*tensors, stream=0)
+        kernel.launch(*tensors, stream=0)
 
 
 def _body_definitions() -> dict[str, set[str]]:
@@ -160,9 +160,9 @@ def _body_definitions() -> dict[str, set[str]]:
     }
 
 
-def test_generated_controls_include_the_header_that_defines_their_body() -> None:
+def test_generated_kernels_include_the_header_that_defines_their_body() -> None:
     definitions = _body_definitions()
-    for spec in hip_control_specs():
+    for spec in hip_kernel_specs():
         source = render_wrapper(spec.symbol, spec.config)
         headers = re.findall(r'#include "([^"]+)"', source)
         if not headers:
@@ -188,17 +188,17 @@ def test_generated_controls_include_the_header_that_defines_their_body() -> None
 def test_row_task_column_tiles_cover_their_family_width() -> None:
     """Every declared column tile must divide the width the body is launched over."""
 
-    pair_tiles = InstalledGroupedBackwardPairRowTaskControl.COLUMN_TILES
-    pair_widths = InstalledGroupedBackwardPairRowTaskControl.IN_FEATURES
+    pair_tiles = InstalledGroupedBackwardPairRowTaskKernel.COLUMN_TILES
+    pair_widths = InstalledGroupedBackwardPairRowTaskKernel.IN_FEATURES
     for symbol, tile in pair_tiles.items():
         family = next(
             name
-            for name in InstalledGroupedBackwardPairRowTaskControl.EXPERTS
+            for name in InstalledGroupedBackwardPairRowTaskKernel.EXPERTS
             if f"_{name}_" in symbol
         )
         assert tile > 0
         assert pair_widths[family] % tile == 0, (symbol, tile, pair_widths[family])
 
-    single_tiles = getattr(InstalledGroupedBackwardRowTaskControl, "COLUMN_TILES", {})
+    single_tiles = getattr(InstalledGroupedBackwardRowTaskKernel, "COLUMN_TILES", {})
     for symbol, tile in single_tiles.items():
         assert tile > 0, symbol

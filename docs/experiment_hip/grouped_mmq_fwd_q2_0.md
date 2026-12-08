@@ -51,7 +51,7 @@ Paired and order-balanced on the same banks, two passes each:
 | staged | `+9.7 % / +10.5 %` | `+5.4 % / +5.1 %` | `+1.1 % / +1.1 %` |
 | fragment | `+3.9 % / +4.1 %` | `+2.7 % / +0.8 %` | `-0.75 % / -0.73 %` |
 
-The B16 reading is a small real cost: a J32 tile doubles the packed-weight traffic of every row it covers, and the second instantiation widens the kernel. It is inside the control band while a quarter of the small-route work is not, so this family ships one body, and the B16 row of the table is `0.7 %` below what the fragment body alone measures there.
+The B16 reading is a small real cost: a J32 tile doubles the packed-weight traffic of every row it covers, and the second instantiation widens the kernel. It is inside the kernel band while a quarter of the small-route work is not, so this family ships one body, and the B16 row of the table is `0.7 %` below what the fragment body alone measures there.
 
 ### J16 tail
 
@@ -73,7 +73,7 @@ Any valid expert partition leaves a last row tile that is not full, and a fragme
 
 Paired and order-balanced against the staged body on the same banks:
 
-| Batch | harness builds, pass 1 / pass 2 | installed controls, pass 1 / pass 2 |
+| Batch | harness builds, pass 1 / pass 2 | installed kernels, pass 1 / pass 2 |
 | ---: | ---: | ---: |
 | 1 | `+15.4 % / +13.7 %` | `+10.0 % / +10.7 %` |
 | 4 | `+11.4 % / +9.7 %` | `+9.7 % / +10.9 %` |
@@ -85,12 +85,12 @@ The stage code is shared with every other routed type, so the mechanism is avail
 
 ### Closed and deferred mechanisms
 
-- Activation prefetch (`MMQ_PREFETCH_ACT`, the grouped register staging of the second activation plane) is inert for this family: the staging lives in the two-stage grouped block, and a `K = 640` control takes the row-tile path with its contraction tail instead, so the two builds of the earlier record differed only in a define that no reachable code reads. The knob stays in the bundle for the routed types that do take that block.
+- Activation prefetch (`MMQ_PREFETCH_ACT`, the grouped register staging of the second activation plane) is inert for this family: the staging lives in the two-stage grouped block, and a `K = 640` kernel takes the row-tile path with its contraction tail instead, so the two builds of the earlier record differed only in a define that no reachable code reads. The knob stays in the bundle for the routed types that do take that block.
 - The level table (`table_decode`) is threaded through the grouped body and measured: paired against the shipped body it is `-0.2 % / -0.8 % / -0.8 %` at B1/B4/B16. The table's `1,024 B` leave the request at `21,760 B` and six workgroups, so the lookup replaces a spread and a subtract for an LDS read in the inner loop and nothing else, which is a small loss where the dense record measured a small win.
 - The weight pipeline (`MMQ_WEIGHT_PIPELINE`) is an IQ2_XXS payload mechanism and does not apply to an 18-byte block.
 - Row-task ownership was the lever the padding analysis first pointed at, and it does not remove the padding: a row tile cannot span two experts because its packed weights differ, so a task bank changes who issues the tiles, not how many empty rows the tile height costs. The empty rows need a tile height that follows each group's remainder, which is what the J32 tail now does. What stays open is balance: the static grid gives one block per route entry, so at B16 a block whose group holds `17,896` rows walks `280` row tiles while thousands of single-tile blocks finish immediately.
-- Deployment wiring. The staged body is catalogued as `grouped_fwd_serial_q2_0_n2560_k640_j64`, the fragment body as `grouped_fwd_serial_q2_0_n2560_k640_j64_frag`, and the shipped body as `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_frag`. All three build into the HIP control bundle, but none carries a routed rule yet: the routed table is asserted to mirror the public route set exactly, and no Q2_0 grouped-forward route exists in the public bundle, so the family cannot be registered until that route does. Every number above comes from a built control, launched through the grouped forward ABI with the route bank the law produced.
+- Deployment wiring. The staged body is catalogued as `grouped_fwd_serial_q2_0_n2560_k640_j64`, the fragment body as `grouped_fwd_serial_q2_0_n2560_k640_j64_frag`, and the shipped body as `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_frag`. All three build into the HIP kernel bundle, but none carries a routed rule yet: the routed table is asserted to mirror the public route set exactly, and no Q2_0 grouped-forward route exists in the public bundle, so the family cannot be registered until that route does. Every number above comes from a built kernel, launched through the grouped forward ABI with the route bank the law produced.
 
 ## Evidence
 
-The campaign lives in `~/tmp/torch-ggml-ops/grouped_fwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, `check_expert.py` checks one expert at any group size, `bench_bank.py` measures a full bank with the BF16 baseline, `sweep_j.py` / `sweep_v.py` run the tile swarms, `frag_probe.py` and `debug_frag.py` build and separate the two activation paths, `tail_probe.py` builds the four tile/path combinations, `deploy_measure.py` measures the installed controls through the deployment geometry, `occ_probe.py` sweeps the LDS request, and `profile_bank.py` / `read_prof.py` / `cat_pc.py` collect and categorize the counters.
+The campaign lives in `~/tmp/torch-ggml-ops/grouped_fwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, `check_expert.py` checks one expert at any group size, `bench_bank.py` measures a full bank with the BF16 baseline, `sweep_j.py` / `sweep_v.py` run the tile swarms, `frag_probe.py` and `debug_frag.py` build and separate the two activation paths, `tail_probe.py` builds the four tile/path combinations, `deploy_measure.py` measures the installed kernels through the deployment geometry, `occ_probe.py` sweeps the LDS request, and `profile_bank.py` / `read_prof.py` / `cat_pc.py` collect and categorize the counters.

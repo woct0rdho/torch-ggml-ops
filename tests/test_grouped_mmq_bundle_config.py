@@ -17,8 +17,8 @@ def _is_support(kernel) -> bool:
     return kernel.symbol.startswith("quantize") or kernel.symbol in SUPPORT_SYMBOLS
 
 
-def _is_hip_control(kernel, support: set[str]) -> bool:
-    """Whether one bundle item is a selected HIP compute control."""
+def _is_hip_kernel(kernel, support: set[str]) -> bool:
+    """Whether one bundle item is a selected HIP compute kernel."""
 
     return (
         kernel.instance is None
@@ -42,24 +42,24 @@ def test_public_bundle_ships_only_the_selected_hip_compute_artifacts() -> None:
 
     The public launch resolves GGTensile first and the HIP deployment table
     second, so the bundle carries the support artifacts plus exactly the HIP
-    controls that resolution picks.
+    kernels that resolution picks.
     """
 
     bundle = kernels()
     support = {kernel.cpp_id for kernel in bundle if _is_support(kernel)}
     # Every bundle item is one of three things: a GGTensile kernel, a support
-    # artifact, or a HIP compute control the resolution selects. The support
+    # artifact, or a HIP compute kernel the resolution selects. The support
     # artifacts are the quantizers, the shared row-task setup, and the
     # split-contraction reduction.
     assert all(
         kernel.instance is not None
         or _is_support(kernel)
-        or _is_hip_control(kernel, support)
+        or _is_hip_kernel(kernel, support)
         for kernel in bundle
     )
     hip_records = [entry for entry in deployments(bundle) if entry.implementation == 1]
     shipped = {
-        index for index, kernel in enumerate(bundle) if _is_hip_control(kernel, support)
+        index for index, kernel in enumerate(bundle) if _is_hip_kernel(kernel, support)
     }
     assert hip_records
     assert shipped == {entry.kernel_index for entry in hip_records}

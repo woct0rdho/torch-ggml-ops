@@ -269,7 +269,7 @@ class DenseBackwardConfig:
     # matrix-instruction letters (`D[M,N] = A[M,K] * B[K,N]`), so for a backward
     # input gradient the written dimension is `in_features` and the contraction
     # `out_features` - the transpose of the problem's `N` and `K`, which are the
-    # weight's `out_features` and `in_features`. The control symbol spells them
+    # weight's `out_features` and `in_features`. The kernel symbol spells them
     # `nt<16 * n_tiles>` and `ki<k_iteration>` for that reason.
     n_tiles: int
     k_iteration: int
@@ -1137,7 +1137,7 @@ _ROW_TASK_KINDS = {
 }
 
 
-# The control that wraps a body includes only the header that defines it, so the
+# The kernel that wraps a body includes only the header that defines it, so the
 # generated translation units stay independent of each other.
 _GROUPED_HEADERS = {
     GroupedBackwardKind.GENERIC_SINGLE: "ck/grouped_mmq_backward.cuh",

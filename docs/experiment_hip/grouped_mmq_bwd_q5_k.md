@@ -26,7 +26,7 @@ The retained Q5_K bodies use an M128/N64 tile, a 32-wide contraction stage, two 
 
 ### Swizzle grain screen
 
-A tile-layout candidate (folding the writer's row bits above the reader's, see the Q2_0 pair record) was screened on this family. The comparison is void: the shared tile layout carried a defect that dropped the swizzle term for the default grain, so the control the candidate was measured against was itself regressed by roughly a fifth. The defect is repaired, the deployed control here is unchanged and reproduces its recorded rate, and no fold control is deployed.
+A tile-layout candidate (folding the writer's row bits above the reader's, see the Q2_0 pair record) was screened on this family. The comparison is void: the shared tile layout carried a defect that dropped the swizzle term for the default grain, so the kernel the candidate was measured against was itself regressed by roughly a fifth. The defect is repaired, the deployed kernel here is unchanged and reproduces its recorded rate, and no fold kernel is deployed.
 
 ### Staged row-task redesign
 
@@ -40,9 +40,9 @@ The original generic grouped kernel used eight waves, N16/K16 ownership, scalar 
 
 N-major order nearly doubled B16 latency. Fixed 1,024-program traversal spilled Q5 state. Runtime full/tail branching and split task lists regressed nonuniform routes. Row-task setup is approximately `0.004 ms` and is not the residual cost.
 
-### Extraction and swizzle controls
+### Extraction and swizzle kernels
 
-Width-16 low/high decode and bounded packed prefetch improved the initial port by `12-24%`. A universal swizzle8 policy regressed M64/B1 by `5.6-22.5%`. Sequential row-task controls improved B4/B16 by `4.2-6.4%` and `5.2-6.6%`, so swizzle8 remains row-task-specific.
+Width-16 low/high decode and bounded packed prefetch improved the initial port by `12-24%`. A universal swizzle8 policy regressed M64/B1 by `5.6-22.5%`. Sequential row-task kernels improved B4/B16 by `4.2-6.4%` and `5.2-6.6%`, so swizzle8 remains row-task-specific.
 
 Inactive-M suppression was retained for Q5 row tasks. The row-task body fell from 256 to 233 VGPRs before final suppression and remains near the resource warning boundary. M256/N64, width-8 decode, broad J changes, two-LDS caches, split-K, Stream-K, and persistent traversal were rejected.
 
@@ -58,7 +58,7 @@ Paired in one process, both orders, rotating route banks, both arms pinned by sy
 | B4 | +3.5 % / +3.4 % |
 | B16 | +1.5 % / +1.1 % |
 
-### Shared backward arithmetic controls
+### Shared backward arithmetic kernels
 
 The grouped backward campaign tested reduced-precision accumulation as a separate kernel mechanism. Direct BF16-C reached `0.86089` NRMSE at 513 rows and was rejected for accuracy. Full-N FP32 K32/K64 slabs reached 256 VGPRs with 647/2,069 spills and 1,568/5,248 private bytes and were rejected before timing. Pair-serial slabs reached `0.01343/0.00959` NRMSE and were 35.0%/82.9% slower. Row-normalized FP16-C reached `0.00723-0.00727` NRMSE. Even without its scale scan it was 33.3% slower.
 

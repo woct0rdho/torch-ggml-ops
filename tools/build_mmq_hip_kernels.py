@@ -1,4 +1,11 @@
-"""Build the HIP controls outside the public GGTensile bundle."""
+"""Build the HIP kernel set the deployment table selects from.
+
+A kernel in this set is not a comparison artifact: the public launch selects it
+for every key the GGTensile catalogs do not carry, and the bundle builder copies
+the selected files into the package. The set is built here so the direct-launch
+harnesses and the tests can time and check every kernel, including the ones that
+serve non-public keys.
+"""
 
 import argparse
 import concurrent.futures
@@ -10,30 +17,30 @@ from pathlib import Path
 
 from tools.ggtensile.digest import sha256_hex
 from tools.ggtensile.toolchain import Toolchain
-from tools.mmq_hip_control_spec import (
-    HIPControlSpec,
-    control_filename,
-    hip_control_specs,
-    render_control,
+from tools.mmq_hip_kernel_spec import (
+    HIPKernelSpec,
+    hip_kernel_specs,
+    kernel_filename,
+    render_kernel,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCH = "gfx1151"
-OUTPUT_DIR = ROOT / "build/mmq_hip_controls/gfx1151"
-SOURCE_DIR = ROOT / "build/mmq_hip_control_sources/gfx1151"
-STAMP = ".mmq-hip-controls-build-input"
+OUTPUT_DIR = ROOT / "build/mmq_hip_kernels/gfx1151"
+SOURCE_DIR = ROOT / "build/mmq_hip_kernel_sources/gfx1151"
+STAMP = ".mmq-hip-kernels-build-input"
 
 
 def _hipcc(value: Path | None) -> Path:
     selected = value or Path(shutil.which("hipcc") or "")
     selected = selected.resolve()
     if not selected.is_file():
-        raise FileNotFoundError("hipcc is required to build HIP controls")
+        raise FileNotFoundError("hipcc is required to build HIP kernels")
     return selected
 
 
 def _build_input_digest(
-    specs: tuple[HIPControlSpec, ...], hipcc: Path, toolchain: Toolchain
+    specs: tuple[HIPKernelSpec, ...], hipcc: Path, toolchain: Toolchain
 ) -> str:
     payload = bytearray()
     payload += str(hipcc).encode()
@@ -46,9 +53,9 @@ def _build_input_digest(
     ).stdout
     for path in (
         Path(__file__),
-        ROOT / "tools/mmq_hip_control_spec.py",
+        ROOT / "tools/mmq_hip_kernel_spec.py",
         ROOT / "tools/mmq_bundle_wrapper_source.py",
-        ROOT / "tools/configs/hip_control_catalog.json",
+        ROOT / "tools/configs/hip_kernel_catalog.json",
         ROOT / "tools/configs/hip_deployment.json",
         ROOT / "csrc/mmq_core.cuh",
         *sorted((ROOT / "csrc/ck").rglob("*.cuh")),
@@ -58,14 +65,14 @@ def _build_input_digest(
         payload += path.read_bytes()
     for spec in specs:
         payload += spec.symbol.encode()
-        payload += render_control(spec).encode()
+        payload += render_kernel(spec).encode()
     return sha256_hex(bytes(payload))
 
 
 def _verify(path: Path, symbol: str, readelf: Path) -> bytes:
     data = path.read_bytes()
     if not data.startswith(b"\x7fELF") or ARCH.encode() not in data:
-        raise RuntimeError(f"invalid gfx1151 HIP control {path}")
+        raise RuntimeError(f"invalid gfx1151 HIP kernel {path}")
     output = subprocess.run(
         [str(readelf), "--symbols", "--wide", str(path)],
         check=True,
@@ -83,16 +90,16 @@ def _verify(path: Path, symbol: str, readelf: Path) -> bytes:
 
 
 def _compile(
-    spec: HIPControlSpec,
+    spec: HIPKernelSpec,
     staging: Path,
     hipcc: Path,
     readelf: Path,
 ) -> tuple[str, bytes]:
-    source_text = render_control(spec)
+    source_text = render_kernel(spec)
     source = SOURCE_DIR / f"{spec.symbol}.cu"
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_text(source_text, encoding="utf-8")
-    destination = staging / control_filename(spec.symbol)
+    destination = staging / kernel_filename(spec.symbol)
     command = [
         str(hipcc),
         "--genco",
@@ -112,8 +119,8 @@ def _compile(
     return spec.symbol, _verify(destination, spec.symbol, readelf)
 
 
-def _current(specs: tuple[HIPControlSpec, ...], build_input_digest: str) -> bool:
-    expected = {control_filename(spec.symbol) for spec in specs}
+def _current(specs: tuple[HIPKernelSpec, ...], build_input_digest: str) -> bool:
+    expected = {kernel_filename(spec.symbol) for spec in specs}
     actual = {path.name for path in OUTPUT_DIR.glob("*.hsaco")}
     return (
         OUTPUT_DIR.is_dir()
@@ -125,10 +132,10 @@ def _current(specs: tuple[HIPControlSpec, ...], build_input_digest: str) -> bool
 
 
 def _build(
-    specs: tuple[HIPControlSpec, ...], hipcc: Path, readelf: Path, jobs: int
+    specs: tuple[HIPKernelSpec, ...], hipcc: Path, readelf: Path, jobs: int
 ) -> tuple[Path, list[bytes]]:
     OUTPUT_DIR.parent.mkdir(parents=True, exist_ok=True)
-    staging = Path(tempfile.mkdtemp(prefix=".mmq-hip-controls-", dir=OUTPUT_DIR.parent))
+    staging = Path(tempfile.mkdtemp(prefix=".mmq-hip-kernels-", dir=OUTPUT_DIR.parent))
     keep_staging = False
     try:
         images: dict[str, bytes] = {}
@@ -170,12 +177,12 @@ def main() -> None:
         parser.error("--jobs must be positive")
     hipcc = _hipcc(args.hipcc)
     toolchain = Toolchain.discover()
-    specs = hip_control_specs()
+    specs = hip_kernel_specs()
     build_input_digest = _build_input_digest(specs, hipcc, toolchain)
     if args.check:
         if not _current(specs, build_input_digest):
-            raise SystemExit("HIP control bundle is stale")
-        print(f"HIP control bundle is current ({len(specs)} kernels)")
+            raise SystemExit("HIP kernel bundle is stale")
+        print(f"HIP kernel bundle is current ({len(specs)} kernels)")
         return
     if (
         not args.force
@@ -189,9 +196,9 @@ def main() -> None:
         shutil.rmtree(second, ignore_errors=True)
         if images != second_images:
             shutil.rmtree(first, ignore_errors=True)
-            raise RuntimeError("non-reproducible HIP control bundle")
+            raise RuntimeError("non-reproducible HIP kernel bundle")
     _install(first, build_input_digest)
-    print(f"installed {len(specs)} HIP controls in {OUTPUT_DIR}")
+    print(f"installed {len(specs)} HIP kernels in {OUTPUT_DIR}")
 
 
 if __name__ == "__main__":

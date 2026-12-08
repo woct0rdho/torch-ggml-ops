@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 from tools.mmq_deployment_cases import public_deployment_cases
-from tools.mmq_hip_deployment import select_hip_control, select_routed_control
+from tools.mmq_hip_deployment import select_hip_kernel, select_routed_kernel
 
 DOCS = Path(__file__).resolve().parents[1] / "docs/experiment_hip"
 
@@ -117,11 +117,11 @@ def deployed_symbol(operation: str, quant: str, numbers: tuple[int, ...]) -> str
         if len(matches) != 1:
             return None
         case = matches[0]
-        return select_routed_control(
+        return select_routed_kernel(
             operation, quant, case.out_features, case.in_features, case.rows, 256
         ).symbol
     try:
-        return select_hip_control(operation, quant, *numbers[-3:]).symbol
+        return select_hip_kernel(operation, quant, *numbers[-3:]).symbol
     except ValueError:
         return None
 
@@ -147,7 +147,7 @@ def main() -> int:
                 continue
             symbol = deployed_symbol(operation, quant, numbers)
             if symbol is None:
-                problems.append(f"   {numbers}: no deployed control")
+                problems.append(f"   {numbers}: no deployed kernel")
                 unknown += 1
             elif kernel is None:
                 problems.append(f"   {numbers}: no documented kernel")

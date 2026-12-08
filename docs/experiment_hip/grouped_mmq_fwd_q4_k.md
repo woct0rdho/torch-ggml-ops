@@ -101,7 +101,7 @@ The original campaign evidence is:
 
 The next meaningful Q4_K experiment must reduce packed scale/minimum decode or change the weight representation.
 
-The final campaign also retained the shared grouped-forward controls and exact-key resource evidence:
+The final campaign also retained the shared grouped-forward kernels and exact-key resource evidence:
 
 ```text
 ~/tmp/torch-ggml-ops/grouped-fwd-prior-v1.json

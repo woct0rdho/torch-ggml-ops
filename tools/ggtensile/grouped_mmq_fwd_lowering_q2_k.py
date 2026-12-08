@@ -15,7 +15,7 @@ from .mmq_fwd_spec import F16D2S6ActivationMetadata
 
 
 class GroupedQ2KDecodedWeightLdsLowering(GroupedDecodedWeightLdsLowering):
-    """Emit non-paired Q2_K 32-, 64-, or 128-row decoded-LDS controls."""
+    """Emit non-paired Q2_K 32-, 64-, or 128-row decoded-LDS kernels."""
 
     def _q2_decode_policy(self) -> GroupedQ2DecodePolicy:
         policy = self.context.state.kernel_spec.decode

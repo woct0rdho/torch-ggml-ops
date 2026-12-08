@@ -1,4 +1,4 @@
-"""Launchers for the deployed paired grouped-backward HIP controls.
+"""Launchers for the deployed paired grouped-backward HIP kernels.
 
 Every body is chosen by `tools.mmq_hip_deployment`. This module only binds a
 symbol to its launch geometry and validation.
@@ -22,7 +22,7 @@ from tools.mmq_runtime import (
 )
 
 
-class InstalledGroupedBackwardPairQ3KControl(_HIPModule):
+class InstalledGroupedBackwardPairQ3KKernel(_HIPModule):
     """Launch one installed specialized Qwen Q3_K backward-pair body."""
 
     _SYMBOLS: ClassVar[tuple[str, ...]] = (
@@ -45,7 +45,7 @@ class InstalledGroupedBackwardPairQ3KControl(_HIPModule):
     ) -> None:
         if symbol not in self._SYMBOLS:
             raise HIPRuntimeError(
-                f"no installed Q3_K pair control for symbol {symbol!r}"
+                f"no installed Q3_K pair kernel for symbol {symbol!r}"
             )
         self.symbol = symbol
         super().__init__(
@@ -79,7 +79,7 @@ class InstalledGroupedBackwardPairQ3KControl(_HIPModule):
         )
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError(
-                "installed Q3_K pair control requires contiguous HIP tensors"
+                "installed Q3_K pair kernel requires contiguous HIP tensors"
             )
         if any(tensor.storage_offset() != 0 for tensor in tensors):
             raise HIPRuntimeError(
@@ -153,7 +153,7 @@ class InstalledGroupedBackwardPairQ3KControl(_HIPModule):
         )
 
 
-class InstalledGroupedBackwardPairIQ2SControl(_HIPModule):
+class InstalledGroupedBackwardPairIQ2SKernel(_HIPModule):
     """Launch one installed specialized Qwen IQ2_S backward-pair body."""
 
     _SYMBOLS: ClassVar[tuple[str, ...]] = (
@@ -177,7 +177,7 @@ class InstalledGroupedBackwardPairIQ2SControl(_HIPModule):
     ) -> None:
         if symbol not in self._SYMBOLS:
             raise HIPRuntimeError(
-                f"no installed IQ2_S pair control for symbol {symbol!r}"
+                f"no installed IQ2_S pair kernel for symbol {symbol!r}"
             )
         self.symbol = symbol
         super().__init__(
@@ -211,7 +211,7 @@ class InstalledGroupedBackwardPairIQ2SControl(_HIPModule):
         )
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError(
-                "installed IQ2_S pair control requires contiguous HIP tensors"
+                "installed IQ2_S pair kernel requires contiguous HIP tensors"
             )
         if any(tensor.storage_offset() != 0 for tensor in tensors):
             raise HIPRuntimeError(
@@ -285,7 +285,7 @@ class InstalledGroupedBackwardPairIQ2SControl(_HIPModule):
         )
 
 
-class InstalledGroupedBackwardPairIQ2XXSControl(_HIPModule):
+class InstalledGroupedBackwardPairIQ2XXSKernel(_HIPModule):
     """Launch one installed specialized DeepSeek IQ2_XXS backward pair."""
 
     _SYMBOLS: ClassVar[tuple[str, ...]] = (
@@ -309,7 +309,7 @@ class InstalledGroupedBackwardPairIQ2XXSControl(_HIPModule):
     ) -> None:
         if symbol not in self._SYMBOLS:
             raise HIPRuntimeError(
-                f"no installed IQ2_XXS pair control for symbol {symbol!r}"
+                f"no installed IQ2_XXS pair kernel for symbol {symbol!r}"
             )
         self.symbol = symbol
         super().__init__(
@@ -418,7 +418,7 @@ class InstalledGroupedBackwardPairIQ2XXSControl(_HIPModule):
 PAIR_ROW_TASK_PREFIX = "grouped_bwd_pair_task_"
 
 
-class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
+class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
     """Launch one installed device row-task paired-backward body.
 
     The body consumes the task descriptor bank built by
@@ -511,7 +511,7 @@ class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
 
         if symbol not in cls._SYMBOLS:
             raise HIPRuntimeError(
-                f"no installed paired row-task control for symbol {symbol!r}"
+                f"no installed paired row-task kernel for symbol {symbol!r}"
             )
         column_tile = cls.COLUMN_TILES.get(symbol, 64)
         if in_features % column_tile:
@@ -533,7 +533,7 @@ class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
     ) -> None:
         if symbol not in self._SYMBOLS:
             raise HIPRuntimeError(
-                f"no installed paired row-task control for symbol {symbol!r}"
+                f"no installed paired row-task kernel for symbol {symbol!r}"
             )
         self.symbol = symbol
         family = next(
@@ -584,7 +584,7 @@ class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
         )
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError(
-                "paired row-task control requires contiguous HIP tensors"
+                "paired row-task kernel requires contiguous HIP tensors"
             )
         out_features = self.OUT_FEATURES[self.family]
         in_features = self.IN_FEATURES[self.family]

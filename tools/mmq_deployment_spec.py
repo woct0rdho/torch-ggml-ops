@@ -23,11 +23,11 @@ from tools.mmq_bundle_wrapper_source import (
     SplitKReduceConfig,
 )
 from tools.mmq_hip_deployment import (
-    control_inventory,
     deployment_table,
+    kernel_inventory,
     routed_table,
-    select_hip_control,
-    select_routed_control,
+    select_hip_kernel,
+    select_routed_kernel,
     split_k_chunk,
 )
 from tools.mmq_launch_plan import LaunchPlan, launch_plan
@@ -38,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "tools/ggtensile/configs"
 
 # The public launch resolves one kernel per exact problem: GGTensile whenever
-# its catalogs carry the key, the HIP control otherwise. The choice is made
+# its catalogs carry the key, the HIP kernel otherwise. The choice is made
 # here, at generation time, and baked into the host table, so a launch is one
 # table lookup with no catalog or inventory arbitration at runtime.
 IMPLEMENTATION_GGTENSILE = 0
@@ -165,7 +165,7 @@ def kernels() -> tuple[BundleKernel, ...]:
                 instance,
             )
         )
-    # Only the control artifacts the resolution above actually selects enter
+    # Only the kernel artifacts the resolution above actually selects enter
     # the public bundle, and each is built once no matter how many keys use it.
     selected: dict[str, BundleKernel] = {}
     routed = {
@@ -176,11 +176,11 @@ def kernels() -> tuple[BundleKernel, ...]:
         routed_entry = routed.get(key)
         if routed_entry is not None:
             symbol = routed_entry.symbol
-            config = control_inventory()[symbol].config
+            config = kernel_inventory()[symbol].config
         else:
-            control = select_hip_control(*key)
-            symbol = control.symbol
-            config = control.spec.config
+            kernel = select_hip_kernel(*key)
+            symbol = kernel.symbol
+            config = kernel.spec.config
         if symbol in selected:
             continue
         selected[symbol] = BundleKernel(
@@ -274,35 +274,35 @@ def _routed_hip_deployments() -> tuple[HipDeployment, ...]:
     """Materialize one record per declared routed row count.
 
     A routed family declares the aggregate row counts it is deployed for (the
-    physical batches of its model), and the ordered rules pick the control for
+    physical batches of its model), and the ordered rules pick the kernel for
     each of them. The device grid's Y dimension is the route or task count,
     which every launch replaces with its own bank's, so the record stores zero
     there and the launch supplies the solved value.
     """
 
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     result: list[HipDeployment] = []
     emitted: set[tuple[str, str, int, int]] = set()
-    for control in routed_table():
+    for kernel in routed_table():
         family = (
-            control.operation,
-            control.quant_type,
-            control.out_features,
-            control.in_features,
+            kernel.operation,
+            kernel.quant_type,
+            kernel.out_features,
+            kernel.in_features,
         )
         if family in emitted:
             continue
         emitted.add(family)
-        if not control.rows:
+        if not kernel.rows:
             continue
-        for rows in control.rows:
-            selected = select_routed_control(
-                control.operation,
-                control.quant_type,
-                control.out_features,
-                control.in_features,
+        for rows in kernel.rows:
+            selected = select_routed_kernel(
+                kernel.operation,
+                kernel.quant_type,
+                kernel.out_features,
+                kernel.in_features,
                 rows,
-                control.experts,
+                kernel.experts,
             )
             spec = inventory[selected.symbol]
             if selected.operation == "GroupedForwardPair" and not getattr(
@@ -312,7 +312,7 @@ def _routed_hip_deployments() -> tuple[HipDeployment, ...]:
                     f"routed paired forward {selected.symbol!r} is not a fused "
                     "paired bank body"
                 )
-            # The plan is the one place that turns a control into geometry, so a
+            # The plan is the one place that turns a kernel into geometry, so a
             # record cannot disagree with the launch that reads the same plan.
             plan = launch_plan(
                 selected.operation,
@@ -344,7 +344,7 @@ def hip_only_keys() -> tuple[tuple[str, str, int, int, int], ...]:
     """Return the deployed problems that only the HIP catalog serves.
 
     These are the ordinary dense problems with no GGTensile key, including the
-    split-contraction controls the public launch drives with a Python-owned
+    split-contraction kernels the public launch drives with a Python-owned
     partial buffer and a reduction, and the routed families that declare their
     aggregate row counts in the catalog. A routed key is admitted only through
     a declared family. An undeclared one still fails closed.
@@ -373,7 +373,7 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
     indices = {item.symbol: index for index, item in enumerate(items)}
     producers = {item.cpp_id: index for index, item in enumerate(items)}
     reduce_index = producers["SplitKReduce"]
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     routed = {
         (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry
         for entry in _routed_hip_deployments()
@@ -438,7 +438,7 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
             m,
             n,
             k,
-            select_hip_control(operation, quant_name, m, n, k).symbol,
+            select_hip_kernel(operation, quant_name, m, n, k).symbol,
         )
         config = inventory[plan.symbol].config
         result.append(

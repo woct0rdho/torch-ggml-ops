@@ -1,7 +1,7 @@
-"""The public route serves HIP-only problems with the selected HIP control.
+"""The public route serves HIP-only problems with the selected HIP kernel.
 
 The public bundle resolves one kernel per exact problem: GGTensile whenever a
-catalog carries the key, the deployed HIP control otherwise. These tests pin
+catalog carries the key, the deployed HIP kernel otherwise. These tests pin
 that resolution and check the HIP-selected routes against the external oracle.
 """
 
@@ -25,7 +25,7 @@ from tools.mmq_deployment_spec import (
     hip_only_keys,
     kernels,
 )
-from tools.mmq_hip_deployment import select_hip_control
+from tools.mmq_hip_deployment import select_hip_kernel
 from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 ITEMS = kernels()
@@ -34,7 +34,7 @@ HIP_ENTRIES = tuple(
     entry for entry in ENTRIES if entry.implementation == IMPLEMENTATION_HIP
 )
 MATRIX_KEYS = sorted({(entry.operation, entry.quant_type) for entry in HIP_ENTRIES})
-# Every key of one matrix resolves to the same control family, so one
+# Every key of one matrix resolves to the same kernel family, so one
 # representative per matrix covers the arithmetic of the whole family.
 REPRESENTATIVES = tuple(
     next(
@@ -43,9 +43,10 @@ REPRESENTATIVES = tuple(
     for matrix in MATRIX_KEYS
 )
 PAIR_OPERATIONS = {"GroupedForwardPair", "GroupedBackwardPair"}
-# Operations the HIP fallback may serve: ordinary dense problems, plus the
-# routed families that declare their own row counts in the deployment catalog.
-HIP_FALLBACK_OPERATIONS = {
+# Operations the public route may serve with a HIP kernel: ordinary dense
+# problems, plus the routed families that declare their own row counts in the
+# deployment catalog.
+HIP_SERVED_OPERATIONS = {
     "OrdinaryForward",
     "OrdinaryBackward",
     "GroupedForward",
@@ -105,7 +106,7 @@ def test_resolution_prefers_ggtensile_and_falls_back_to_hip() -> None:
             for entry in HIP_ENTRIES
         }
     )
-    assert all(entry.operation in HIP_FALLBACK_OPERATIONS for entry in HIP_ENTRIES)
+    assert all(entry.operation in HIP_SERVED_OPERATIONS for entry in HIP_ENTRIES)
     assert all(
         entry.operation in {"OrdinaryForward", "OrdinaryBackward"}
         for entry in HIP_ENTRIES
@@ -113,8 +114,8 @@ def test_resolution_prefers_ggtensile_and_falls_back_to_hip() -> None:
     )
 
 
-def test_every_hip_artifact_is_a_selected_control() -> None:
-    """Each HIP-selected record names the control the deployment table selects."""
+def test_every_hip_artifact_is_a_selected_kernel() -> None:
+    """Each HIP-selected record names the kernel the deployment table selects."""
 
     routed = {
         (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry.symbol
@@ -125,11 +126,11 @@ def test_every_hip_artifact_is_a_selected_control() -> None:
         if key in routed:
             assert ITEMS[entry.kernel_index].symbol == routed[key]
             continue
-        control = select_hip_control(*key)
-        assert ITEMS[entry.kernel_index].symbol == control.symbol
+        kernel = select_hip_kernel(*key)
+        assert ITEMS[entry.kernel_index].symbol == kernel.symbol
         # A split-contraction record carries its slice count and the reduction
         # kernel. A single-launch record carries neither.
-        split = int(getattr(control.spec.config, "split_k", 0) or 0)
+        split = int(getattr(kernel.spec.config, "split_k", 0) or 0)
         assert entry.split_slices == split
         assert bool(entry.reduce_kernel) == bool(split)
 

@@ -48,7 +48,7 @@ void launch_record(
         record.block_y,
         record.block_z,
         // A GGTensile artifact owns its LDS in the code object's group segment
-        // and records zero here. A HIP control records its request.
+        // and records zero here. A HIP kernel records its request.
         record.dynamic_shared_bytes,
         stream,
         arguments);
@@ -284,7 +284,7 @@ void launch_grouped_pair_forward_row_tasks(
     // buffer is positional, so the extra scalars of one land on a pointer of
     // the other. A GGTensile artifact takes the expert count, the weight rows
     // and the block count before the stride (96 bytes of arguments). A HIP
-    // control's row-task section takes the task bank, the activation rows and
+    // kernel's row-task section takes the task bank, the activation rows and
     // the stride (88 bytes).
     if (record.implementation == kImplementationHip) {
         void * arguments[]{
@@ -363,7 +363,7 @@ void launch_dense_backward(
     unsigned int out_features_value = static_cast<unsigned int>(out_features);
     unsigned int in_features_value = static_cast<unsigned int>(in_features);
     // A GGTensile backward artifact walks the contraction in 256-value stages.
-    // A HIP control strides the packed row in its own quantization blocks.
+    // A HIP kernel strides the packed row in its own quantization blocks.
     unsigned int blocks_per_weight_row =
         record.implementation == kImplementationHip
         ? static_cast<unsigned int>(in_features / weight_block_values)
@@ -559,7 +559,7 @@ void launch_dense_backward_split(
     const MMQDeploymentRecord & record = exact_record(
         kOrdinaryBackward, quant_type, rows, out_features, in_features);
     if (record.split_slices <= 0) {
-        fail("exact dense-backward deployment is not a split-contraction control");
+        fail("exact dense-backward deployment is not a split-contraction kernel");
     }
     unsigned int rows_value = static_cast<unsigned int>(rows);
     unsigned int out_features_value = static_cast<unsigned int>(out_features);

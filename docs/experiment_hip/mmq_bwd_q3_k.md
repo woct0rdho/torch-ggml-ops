@@ -59,7 +59,7 @@ Representative first redesign results included query Q3_K M32768 moving from `1,
 
 ### Extraction, prefetch, and LDS layout
 
-Wide Q3_K packed extraction, two-row prefetch, and the eight-BF16 XOR LDS layout were retained for the query body. Removing those controls regressed by `1.06-11.78%` depending on the measured point. Narrow Q3_K does not prefetch because its 110-byte block layout made the path slower.
+Wide Q3_K packed extraction, two-row prefetch, and the eight-BF16 XOR LDS layout were retained for the query body. Removing those kernels regressed by `1.06-11.78%` depending on the measured point. Narrow Q3_K does not prefetch because its 110-byte block layout made the path slower.
 
 K-loop unrolling, activation-half double buffering, generic padding, decoded-weight LDS caching, and broad local-load rules were rejected. The accepted Q3 path keeps packed state bounded to the active decode phase. Keeping the next iteration's packed fragments live across WMMA extended register lifetimes without a timing benefit.
 
@@ -77,9 +77,9 @@ On `(2560,6144)` the wider row tile wins every token count: `mw4_sw16` is `0.928
 
 The reading is consistent with the length effect the Qwen4 section above reports: at a 6144-long contraction a `mw4` block's whole-tile staging pays for itself, and at 4096 it does not. Every deployed body is within `5.7-7.0e-05` normalized RMSE of the BF16 product of the dequantized weight, i.e. at the BF16 floor.
 
-### Packaged-kernel controls
+### Packaged-kernel kernels
 
-The source-built HSACO conversion produced a `+0.56%` initial geometric movement and a `+1.12%` embedded/bundle bracket movement, while embedded controls themselves drifted by `+1.04%`. Q3 query showed `2.9-7.0%` placement-sensitive movement without a device semantic change. Warm standalone modules, normalized ISA, and sequential controls are required before treating a timing change as a kernel result.
+The source-built HSACO conversion produced a `+0.56%` initial geometric movement and a `+1.12%` embedded/bundle bracket movement, while embedded kernels themselves drifted by `+1.04%`. Q3 query showed `2.9-7.0%` placement-sensitive movement without a device semantic change. Warm standalone modules, normalized ISA, and sequential kernels are required before treating a timing change as a kernel result.
 
 ### Swizzle-only twin of the padded tile
 
@@ -135,7 +135,7 @@ The original campaign evidence is:
 ~/tmp/torch-ggml-ops/mmq_bwd_qwen_qb1_q3_selected_after_25.json
 ```
 
-The source log's shared-body and packaging controls are:
+The source log's shared-body and packaging kernels are:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_bwd_baseline_primary_sequential.json

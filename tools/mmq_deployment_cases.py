@@ -43,7 +43,7 @@ class DeploymentCase:
     family: str
     instance: KernelInstance | None
     # Which implementation the public launch selects for this key. GGTensile
-    # wins whenever its catalog carries the key. The HIP control serves the
+    # wins whenever its catalog carries the key. The HIP kernel serves the
     # rest. That asymmetry is deliberate. Everything downstream treats the two
     # the same way.
     implementation: str = "ggtensile"

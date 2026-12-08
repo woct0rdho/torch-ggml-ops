@@ -26,11 +26,11 @@ Q1 uses one 128-thread wave32 workgroup to own 64 routed rows and 64 output colu
 
 Q2 preserves the arithmetic, register plan, and LDS plan but consumes device-built 64-row tasks through the existing row-task ABI. Both anchors derive 148 VGPRs, 44 SGPRs, and 19,456 bytes of fixed LDS with 128 static integer WMMAs and eight barriers. The first control probe used 29,952 dynamic LDS bytes instead of the installed J64 allocation of 30,976 bytes and differed in 356 BF16 values per projection. Correcting only the control launch allocation restored bitwise agreement.
 
-The R35 matrix matched the installed controls and the fused paired control bit-for-bit for both destinations on first, odd, even, last, repeated, sparse, skewed, boundary, and expert-255 routes. The production-row runner then confirmed repeated and boundary routes at all three aggregate sizes, and synthetic uniform, skewed, sparse, and boundary controls preserved both correctness and the retained performance direction.
+The R35 matrix matched the installed kernels and the fused paired control bit-for-bit for both destinations on first, odd, even, last, repeated, sparse, skewed, boundary, and expert-255 routes. The production-row runner then confirmed repeated and boundary routes at all three aggregate sizes, and synthetic uniform, skewed, sparse, and boundary controls preserved both correctness and the retained performance direction.
 
 ### P2 performance qualification
 
-The B16 nine-repeat screen measured `54.5254 ms` complete versus `58.0474 ms` for the installed control and `58.0001 ms` for the adjacent row-task parent. All five medoids were exact, with weakest ratios `1.0598x` and `1.0597x`. Reversed-order 25-repeat confirmation produced GGTensile/HIP complete-call speedups of `1.1966x`, `1.0898x`, and `1.0630x` at B1/B4/B16, with weakest per-medoid ratios `1.0838x`, `1.0641x`, and `1.0584x`. The synthetic route families also kept the retained direction, with weighted HIP ratios `1.1667x`, `1.0800x`, and `1.0622x`.
+The B16 nine-repeat screen measured `54.5254 ms` complete versus `58.0474 ms` for the installed kernel and `58.0001 ms` for the adjacent row-task parent. All five medoids were exact, with weakest ratios `1.0598x` and `1.0597x`. Reversed-order 25-repeat confirmation produced GGTensile/HIP complete-call speedups of `1.1966x`, `1.0898x`, and `1.0630x` at B1/B4/B16, with weakest per-medoid ratios `1.0838x`, `1.0641x`, and `1.0584x`. The synthetic route families also kept the retained direction, with weighted HIP ratios `1.1667x`, `1.0800x`, and `1.0622x`.
 
 ### Q3-2 variable-offset BFE scale extraction
 

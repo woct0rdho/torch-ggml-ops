@@ -1,4 +1,4 @@
-"""Launchers for the deployed paired grouped-forward HIP controls.
+"""Launchers for the deployed paired grouped-forward HIP kernels.
 
 Every body is chosen by `tools.mmq_hip_deployment`, which owns the routed rule
 tables for all problem types. This module only binds a symbol to its launch
@@ -15,7 +15,7 @@ from tools.mmq_abi import (
     GROUPED_FORWARD_PAIR_BANK_ROW_TASK_ABI,
 )
 from tools.mmq_bundle_wrapper_source import ForwardConfig, ForwardKind
-from tools.mmq_hip_deployment import GroupedForwardControl, control_inventory
+from tools.mmq_hip_deployment import GroupedForwardKernel, kernel_inventory
 from tools.mmq_hip_row_task import GroupedForwardPairRowTaskWorkspace
 from tools.mmq_runtime import HIPRuntimeError, _find_installed_kernel, _HIPModule
 from torch_ggml_ops.runtime_contract import QUANT_WORKSPACE_BLOCK_BYTES
@@ -25,7 +25,7 @@ def paired_forward_rows(activations: torch.Tensor) -> int:
     """Return the routed row count of a paired-forward activation workspace.
 
     Every forward quantizer produces `(K / 128, rows, block_bytes)` uint8
-    workspace, so the routed row count is its middle axis. Controls derive the
+    workspace, so the routed row count is its middle axis. Kernels derive the
     value here instead of taking it from the caller, and validate their output
     against it.
     """
@@ -39,13 +39,13 @@ def paired_forward_rows(activations: torch.Tensor) -> int:
     return int(activations.shape[1])
 
 
-class InstalledGroupedForwardPairBankControl(_HIPModule):
+class InstalledGroupedForwardPairBankKernel(_HIPModule):
     """Launch one fused paired grouped-forward body.
 
     The body takes both packed banks and both outputs and reads its bank from
-    `blockIdx.z`, so one launch issues the work the per-projection controls
+    `blockIdx.z`, so one launch issues the work the per-projection kernels
     issue in two. Geometry, dynamic LDS and the launch bounds come from the
-    catalog control itself, so a new shape needs a catalog entry rather than a
+    catalog kernel itself, so a new shape needs a catalog entry rather than a
     new Python class.
     """
 
@@ -57,16 +57,16 @@ class InstalledGroupedForwardPairBankControl(_HIPModule):
         code_object: Path | None = None,
         hip_library: Path | None = None,
     ) -> None:
-        spec = control_inventory()[symbol]
+        spec = kernel_inventory()[symbol]
         config = spec.config
         if not isinstance(config, ForwardConfig) or not config.pair_bank:
             raise HIPRuntimeError(f"{symbol} is not catalogued as a paired bank body")
-        self.control = GroupedForwardControl(symbol, spec)
+        self.kernel = GroupedForwardKernel(symbol, spec)
         self.config = config
         self.row_task = config.kind is ForwardKind.GROUPED_ROW_TASK
         self.out_features = out_features
         self.in_features = in_features
-        self.dynamic_lds_bytes = self.control.lds_bytes
+        self.dynamic_lds_bytes = self.kernel.lds_bytes
         super().__init__(
             code_object or _find_installed_kernel(symbol),
             hip_library,
@@ -106,7 +106,7 @@ class InstalledGroupedForwardPairBankControl(_HIPModule):
         if self.row_task:
             if tasks is None:
                 raise HIPRuntimeError("a fused row-task pair needs a task bank")
-            grid, block, _ = self.control.launch_configuration(
+            grid, block, _ = self.kernel.launch_configuration(
                 self.out_features, tasks.capacity
             )
             packed_arguments = GROUPED_FORWARD_PAIR_BANK_ROW_TASK_ABI.pack(
@@ -127,7 +127,7 @@ class InstalledGroupedForwardPairBankControl(_HIPModule):
         else:
             if expert_indices is None or expert_offsets is None:
                 raise HIPRuntimeError("a fused serial pair needs the route bank")
-            grid, block, _ = self.control.launch_configuration(
+            grid, block, _ = self.kernel.launch_configuration(
                 self.out_features, int(expert_indices.numel())
             )
             packed_arguments = GROUPED_FORWARD_PAIR_ABI.pack(

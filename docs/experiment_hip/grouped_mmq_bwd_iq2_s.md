@@ -32,9 +32,9 @@ The deployed body is `155` VGPR / `26` SGPR / `4` KB LDS per stage. Its bench re
 
 The original eight-wave N16/K16 body was spill-free but ownership-limited. Representative task timing improved the original serial B16 point from `38.992 ms` to `32.806 ms`.
 
-N-major ordering nearly doubled B16 latency. A fixed 1,024-program traversal was slower and spilled Q5 controls. Runtime full/tail branches created private segments and spills. Split full/tail lists regressed nonuniform routes due to the second launch.
+N-major ordering nearly doubled B16 latency. A fixed 1,024-program traversal was slower and spilled Q5 kernels. Runtime full/tail branches created private segments and spills. Split full/tail lists regressed nonuniform routes due to the second launch.
 
-### Decode, swizzle, and ownership controls
+### Decode, swizzle, and ownership kernels
 
 Width-8 IQ2_S decode duplicated scale work and loader groups. M256/N64 doubled N workgroups and regressed B4/B16. The pair/down swizzle comparison showed opposite timing preferences, so the down layout remains independent. Inactive-M suppression was tested for the IQ2_S row-task body but produced mixed route movement and two regressions. It was rejected.
 
@@ -56,7 +56,7 @@ Paired in one process, both orders, rotating route banks, both arms pinned by sy
 | B4 | +6.4 % / +6.7 % |
 | B16 | +0.9 % / +0.7 % |
 
-### Shared backward arithmetic controls
+### Shared backward arithmetic kernels
 
 The grouped backward campaign tested reduced-precision accumulation as a separate kernel mechanism. Direct BF16-C reached `0.86089` NRMSE at 513 rows and was rejected for accuracy. Full-N FP32 K32/K64 slabs reached 256 VGPRs with 647/2,069 spills and 1,568/5,248 private bytes and were rejected before timing. Pair-serial slabs reached `0.01343/0.00959` NRMSE and were 35.0%/82.9% slower. Row-normalized FP16-C reached `0.00723-0.00727` NRMSE. Even without its scale scan it was 33.3% slower.
 

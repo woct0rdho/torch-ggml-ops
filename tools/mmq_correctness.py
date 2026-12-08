@@ -424,11 +424,11 @@ def _route(case: DeploymentCase, device: torch.device) -> RouteData | None:
     if not case.operation.startswith("Grouped"):
         return None
     entries = 8 if case.family == "qwen" else 6
-    # The installed paired-backward Q3 control dispatches M64 only when the
+    # The installed paired-backward Q3 kernel dispatches M64 only when the
     # aggregate rows are below 128 rows per active route. Keep the neutral
-    # route large enough to exercise that exact selected control.
+    # route large enough to exercise that exact selected kernel.
     if case.operation == "GroupedBackwardPair" and case.instance is not None:
-        # HIP-only paired controls carry no GGTensile instance. Their route
+        # HIP-only paired kernels carry no GGTensile instance. Their route
         # shape follows the same neutral construction as the other families.
         spec = case.instance.kernel_spec
         assert isinstance(spec, GroupedBackwardPairKernelSpec)

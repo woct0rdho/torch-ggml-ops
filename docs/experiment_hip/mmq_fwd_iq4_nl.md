@@ -26,13 +26,13 @@ The body is the four-wave `I=64`, `J=128` skeleton of the other dense types. A s
 
 The codebook is resolved with byte permutes rather than a memory gather. For each group of eight nibbles, the low three bits of every index select a byte of one half of the table with one permute per plane and half, and the fourth bit of every index selects between the halves with a second pair of permutes, so the whole lookup is six permutes and about ten index operations. The table itself is the sixteen-byte constant the quantizer defines, so no per-block state is loaded.
 
-The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0, Q2_0, Q4_0 and Q5_0 records describe. The generic stage-indexed control cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
+The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0, Q2_0, Q4_0 and Q5_0 records describe. The generic stage-indexed kernel cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
 
 ## Optimization log
 
 ### Exact specialization and the tail stage
 
-The tail body is worth `1.13-1.18x` against the generic control, the sum of the exact contraction length, the full-tile bounds and the tail stage the generic control does not have. Because the generic control would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
+The tail body is worth `1.13-1.18x` against the generic kernel, the sum of the exact contraction length, the full-tile bounds and the tail stage the generic kernel does not have. Because the generic kernel would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
 
 ### Codebook lookup cost
 
@@ -52,4 +52,4 @@ The tail body uses `213 VGPR / 33 SGPR / 38,400 B LDS` and is spill-free.
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_iq4nl_v1.txt
 ```
 
-The Qwen4-Exp shape has a HIP control but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.
+The Qwen4-Exp shape has a HIP kernel but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.

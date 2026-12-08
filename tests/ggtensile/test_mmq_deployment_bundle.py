@@ -14,11 +14,11 @@ from tools.mmq_deployment_spec import (
     hip_only_keys,
 )
 from tools.mmq_deployment_spec import kernels as public_kernels
-from tools.mmq_hip_deployment import select_hip_control
+from tools.mmq_hip_deployment import select_hip_kernel
 
 
 def _hip_selected_symbols() -> set[str]:
-    """Return the HIP control symbols the resolution selects.
+    """Return the HIP kernel symbols the resolution selects.
 
     A routed rule that a GGTensile key covers never reaches the bundle, so the
     expectation follows `hip_only_keys()` rather than the whole routed table.
@@ -32,7 +32,7 @@ def _hip_selected_symbols() -> set[str]:
     }
     for key in hip_only:
         if key[:1] in {("OrdinaryForward",), ("OrdinaryBackward",)}:
-            symbols.add(select_hip_control(*key).symbol)
+            symbols.add(select_hip_kernel(*key).symbol)
     return symbols
 
 
@@ -50,8 +50,8 @@ def test_bundle_retains_hip_only_for_quantization_and_task_setup() -> None:
     ggtensile = [kernel for kernel in bundle[7:] if kernel.instance is not None]
     assert ggtensile
     assert all(isinstance(kernel.instance, KernelInstance) for kernel in ggtensile)
-    # The remaining artifacts are exactly the HIP controls the resolution
-    # selects, one artifact per control symbol.
+    # The remaining artifacts are exactly the HIP kernels the resolution
+    # selects, one artifact per kernel symbol.
     support = {kernel.cpp_id for kernel in bundle[:7]}
     symbols = {
         kernel.symbol

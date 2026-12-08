@@ -48,7 +48,7 @@ The B1 gain is padding arithmetic and nothing else: the same body without the J3
 - The wide tile (`MMQ_I 128` with a 256-thread workgroup) is closed for this shape: it halves the activation passes but also halves the independent workgroups per WGP, and it measures `-13 % / -7 % / +0.9 %` at B1/B4/B16, with the tail variants a further nine points behind at B16.
 - The shipped body is the J16 variant: it wins on the training route and gives up `0.5 %` at B4, which the family accepts for a two-and-a-half percent B1 gain.
 - J80 is dominated rather than rejected: it is `3.3 %` ahead of the J64 staged body at B16 but six to eight percent behind at B1, and the J64+J32 / J128 split beats it at both ends.
-- Deployment wiring. Both bodies are catalogued and build into the HIP control bundle, but they carry no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public pair routes stop at IQ2_S, IQ2_XXS and Q3_K, so the family cannot be registered until a Q2_0 pair route exists.
+- Deployment wiring. Both bodies are catalogued and build into the HIP kernel bundle, but they carry no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public pair routes stop at IQ2_S, IQ2_XXS and Q3_K, so the family cannot be registered until a Q2_0 pair route exists.
 
 ## Evidence
 

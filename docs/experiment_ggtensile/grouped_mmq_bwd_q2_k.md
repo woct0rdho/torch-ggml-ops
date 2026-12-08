@@ -76,7 +76,7 @@ Row-task ownership, U4, broad split sweeps, and N128 reopening after the selecte
 
 ## Open Items
 
-Focused B4 requalification: B4 is the only selected shape that may need retuning. Start from the existing B4 M128/N64 `SecondaryTile`/serial-body alternatives and their DependencyBatch4 decode, with the corrected HIP control and the fitted learned/hash objective, before changing geometry. Do not broaden the split sweep until that comparison is resolved.
+Focused B4 requalification: B4 is the only selected shape that may need retuning. Start from the existing B4 M128/N64 `SecondaryTile`/serial-body alternatives and their DependencyBatch4 decode, with the corrected HIP kernel and the fitted learned/hash objective, before changing geometry. Do not broaden the split sweep until that comparison is resolved.
 
 Tail-boundary check: recheck the existing B4 `Mixed128_64` and threshold candidates around the 64/128-row boundary on the current protocol. Reopen only those exact threshold identities. A new row-task or broad ownership search needs a separate mechanism that removes Q2 scale/minimum reconstruction work. B1 and B16 do not justify retuning, and the B16 DependencyBatch4 rejection, SplitRoutes32 selection, and broad geometry closures remain closed.
 

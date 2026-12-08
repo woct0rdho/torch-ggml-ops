@@ -1,7 +1,7 @@
 """HIP launchers for paired grouped MMQ artifacts.
 
 These launch the paired forward and paired backward code objects built by the
-GGTensile writer path. The deployed installed-control counterparts live in
+GGTensile writer path. The deployed installed-kernel counterparts live in
 `tools.mmq_hip_grouped_pair_fwd` and `tools.mmq_hip_grouped_pair_bwd`.
 """
 

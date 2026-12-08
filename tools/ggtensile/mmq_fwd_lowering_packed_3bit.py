@@ -83,7 +83,7 @@ class Packed3BitTiledLdsLowering:
             )
 
     def body(self) -> str:
-        """Lower the isolated wave-N 128x64 Q3_K LDS control."""
+        """Lower the isolated wave-N 128x64 Q3_K LDS kernel."""
         asm = Assembly()
         physical = self.context.state.physical_plan
         assert isinstance(physical, Packed3BitTiledLdsPhysicalPlan)
@@ -107,7 +107,7 @@ class Packed3BitTiledLdsLowering:
         )
         assert self._producer_plan.producer_wave_ids == (0, 1)
 
-        asm.comment("Load pointers for the four-wave Q3_K half-tile control.")
+        asm.comment("Load pointers for the four-wave Q3_K half-tile kernel.")
         emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
         asm.comment("Map each wave to sixteen output-feature rows.")
         asm.inst(f"v_bfe_u32 v{wave}, v0, 10, 10")

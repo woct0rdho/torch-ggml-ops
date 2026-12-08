@@ -397,7 +397,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
     bf16_fragment a_second[BOTH_A_BEFORE_BARRIER ? K / 16 : 1][M_TILES];
     // The second projection's head fragment, issued before the barrier so its
     // first multiply does not wait on a load. Measured negative on all four
-    // paired families (-5 to -15 %), so no control selects it: the extra
+    // paired families (-5 to -15 %), so no kernel selects it: the extra
     // fragment set and the split multiply cost more than the exposed latency.
     // first multiply does not wait on a load. Its accumulation order is
     // unchanged: the head is consumed first, then the remaining tiles.

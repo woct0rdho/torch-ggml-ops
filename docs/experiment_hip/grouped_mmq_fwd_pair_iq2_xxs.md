@@ -67,7 +67,7 @@ The kernel's structural constraint is that a workgroup needs 31.5 KiB of shared 
 
 ## Weight-side redesign: wider activation tiles
 
-The ablation that removed the packed-weight loads entirely was worth `1.241x`, which made a wider activation tile the campaign's largest remaining ceiling: a workgroup re-reads its weight tile once per J-row activation chunk, so the total packed-weight traffic of an expert is proportional to `1 / J`, and a wider tile trades shared memory and registers for it. The design that was built does that in the general way rather than as a one-off: the row tile and the workgroup width became overridable per control, and the grouped-forward launch geometry follows the control instead of a module constant.
+The ablation that removed the packed-weight loads entirely was worth `1.241x`, which made a wider activation tile the campaign's largest remaining ceiling: a workgroup re-reads its weight tile once per J-row activation chunk, so the total packed-weight traffic of an expert is proportional to `1 / J`, and a wider tile trades shared memory and registers for it. The design that was built does that in the general way rather than as a one-off: the row tile and the workgroup width became overridable per kernel, and the grouped-forward launch geometry follows the kernel instead of a module constant.
 
 Two candidates were built and measured against the deployed J80 route on the same case (`(196608, 2048, 4096)`, paired grouped forward, six even repeats, both routings through the catalog so that the quantified activations, the packed weights and the route banks are identical on both sides).
 
@@ -77,7 +77,7 @@ Two candidates were built and measured against the deployed J80 route on the sam
 | narrow, widest that keeps two workgroups per unit | 88 | 128 | 44 | no spill | 0 | 32,608 B | 284.2 ms |
 | wide, widest spill-free wide tile | 128 | 256 | 64 | 247 | 0 | 57,856 B | 274.8 ms, 276.3 ms |
 
-The register sweep that chose the candidates is in `~/tmp/torch-ggml-ops/r8_wide/sweep_j.py`: it renders the real control for each J, compiles it with the build flags and reads the code-object metadata, and it puts the spill cliff between J128 (`247` registers, no spills) and J136 (`256` registers, seven spills, a `32`-byte private segment). J160 needs `63,104` bytes of LDS and spills sixty registers, which is why the plan's first check was register pressure rather than time.
+The register sweep that chose the candidates is in `~/tmp/torch-ggml-ops/r8_wide/sweep_j.py`: it renders the real kernel for each J, compiles it with the build flags and reads the code-object metadata, and it puts the spill cliff between J128 (`247` registers, no spills) and J136 (`256` registers, seven spills, a `32`-byte private segment). J160 needs `63,104` bytes of LDS and spills sixty registers, which is why the plan's first check was register pressure rather than time.
 
 Both candidates lose, and the loss is informative. The narrow one removes about ten percent of the weight traffic while keeping the deployed occupancy and loses four percent, and the wide one removes about thirty-eight percent of the traffic and loses one percent: the traffic is not what this body pays. The `1.241x` of the load ablation came from removing the loads' latency and their arbiter pressure, which a wider tile does not remove, while a wider tile changes the work decomposition for the worse: the narrow candidate pads its `88 x 36` activation tile up to `128` and the wide candidate halves the number of workgroups per expert and drops to one workgroup per compute unit, so a single workgroup's barrier-separated stages can no longer overlap with another's. On a body whose profile is arbiter and barrier stalls, that is exactly the wrong trade.
 
@@ -106,7 +106,7 @@ The pipeline is therefore closed, with the mechanism left in the tree and the th
 
 The staging loader spends three loads per thread per staged row (two adjacent payload words and the block scale), and the two payload words cannot be merged into one wider load because the packed layout leaves them two-byte aligned. Together with the loader being about six to eight instructions per code word, this closes the decode side: the measured `1.241x` for removing the packed-weight loads is latency, not instruction count, and the register budget closes that avenue as well (see the tile and pipeline sections above).
 
-A disassembly sweep of every installed control scores integer multiplies and 64-bit address add pairs. This body is one of only two deployed controls with forty or more integer multiplies, and its `42` of `4043` instructions are about one percent. The PC sampling agrees, putting integer multiplies at `1.1%` of issued samples behind the accumulator conversion at `25.6%`, the matrix step at `12.4%` and the float arithmetic at `15.2%`. They are not an addressing dependency chain of the kind the Q6_K forward fix removed.
+A disassembly sweep of every installed kernel scores integer multiplies and 64-bit address add pairs. This body is one of only two deployed kernels with forty or more integer multiplies, and its `42` of `4043` instructions are about one percent. The PC sampling agrees, putting integer multiplies at `1.1%` of issued samples behind the accumulator conversion at `25.6%`, the matrix step at `12.4%` and the float arithmetic at `15.2%`. They are not an addressing dependency chain of the kind the Q6_K forward fix removed.
 
 The one idea left on the weight side is a resident weight window: the packed weights of a workgroup are small enough that keeping a window of them in cache would remove the load latency the ablation priced at `1.241x`, but it needs a cheaper form than widening the tile, because widening the tile is measured to be the wrong trade on this body (the tile removes traffic and loses time because it halves the workgroups per expert).
 
@@ -116,13 +116,13 @@ The one idea left on the weight side is a resident weight window: the packed wei
 
 IQ2_XXS expanded each sign byte with the parity trick plus two `__vcmpne4` emulations per value group, which is the most expensive sign path of the grouped forward family. The byte passed to `unpack_ksigns` is the only input of both masks, so a `256`-entry `int2` table now supplies them.
 
-Paired in-process A/B: `1.1%` at B1, `0.3%` at B4 (inside noise) and `2.6%` at B16 on the J80 body. Under the benchmark protocol all three batches improve (`1.3%`, `1.6%`, `2.9%`), with B16 at `1.797x` against AITER GMM. The DeepSeek J64 body and the dense IQ2_XXS controls share the table.
+Paired in-process A/B: `1.1%` at B1, `0.3%` at B4 (inside noise) and `2.6%` at B16 on the J80 body. Under the benchmark protocol all three batches improve (`1.3%`, `1.6%`, `2.9%`), with B16 at `1.797x` against AITER GMM. The DeepSeek J64 body and the dense IQ2_XXS kernels share the table.
 
 The J64/J80 split was re-checked against the learned route with the existing bodies: J80 is `8.2%` slower at B1, level at B4 and `4.0%` faster at B16, which matches the deployed split.
 
 ### Initial exact decoder
 
-The generic grouped body used narrow N16/K16 ownership and serial row work. Exact IQ2_XXS pair geometry and cooperative width-16 decode removed repeated metadata work and made the B1/B4 packed path substantially faster than the baseline. Early width32 controls had mixed route movement without a legal shape-only separator and were rejected.
+The generic grouped body used narrow N16/K16 ownership and serial row work. Exact IQ2_XXS pair geometry and cooperative width-16 decode removed repeated metadata work and made the B1/B4 packed path substantially faster than the baseline. Early width32 kernels had mixed route movement without a legal shape-only separator and were rejected.
 
 The initial exact J64 body moved the B1 uniform pair from `77.549 ms` to `33.581 ms`. This is the historical tiled-kernel milestone behind the retained four-wave body, not an additional final workload result.
 
@@ -144,7 +144,7 @@ Still open for this pair: the grid lookup and the IQ2_XXS grid selector remain t
 
 The gate/up projections of decoder layers 0-23 are IQ2_XXS, so the pair geometry this record does not cover is `2 x (R,512,2048)` at `R = 16384 / 65536 / 262144`, the routed rows of `qwen4-35b-learned` at physical B1/B4/B16.
 
-The decode measured here is the one the new keys need, and the `n=512, k=2048` layout is the one the IQ2_S and Q3_K pair records deploy, so the work was this type moved onto that geometry: one control and three forward records for 24 layers. It is implemented and measured, and the three rows are in the results table above.
+The decode measured here is the one the new keys need, and the `n=512, k=2048` layout is the one the IQ2_S and Q3_K pair records deploy, so the work was this type moved onto that geometry: one kernel and three forward records for 24 layers. It is implemented and measured, and the three rows are in the results table above.
 
 The geometry change is not cosmetic for this type. The DeepSeek body is serial, walks the route bank directly and stages an 80-row tile, which suits a 2048-wide output over a 4096-wide contraction. At 512 outputs over a 2048 contraction the same ownership straggles on the tall experts of a top-8 route, so the screened field was ownership (row task or serial), row tile (32, 64, 80) and bank axis, all on the same route bank, the same quantified activations and the same packed banks:
 
@@ -162,7 +162,7 @@ The bank axis is inside the noise. Paired in both orders over thirty route vecto
 
 Resources are comfortable: the body is `200 VGPR / 48 SGPR`, spill-free, at `28,928 B` of dynamic LDS against the IQ2_S pair's `30,976 B` at the same tile. Under the benchmark protocol the three rows read `14.86 / 20.20 / 22.84` TFLOPS at `2.282x / 1.713x / 1.337x` against the two AITER calls, and correctness is the external oracle's: the public launch reproduces the dequantized reference for all three rows in `tests/test_public_deployment_correctness.py`.
 
-One defect surfaced while deploying it, and it is fixed in the tree. The public paired row-task launch carried the GGTensile artifact's argument list unconditionally, while a HIP control's row-task section takes the task bank, the activation row count and the stride - eleven arguments against fourteen, with the expert count, the weight rows and the block count in between. The kernarg buffer is positional, so the HIP body read the expert count as its activation rows and the weight rows as its expert stride, and the launch violated the memory aperture. The fix is a branch on the record's implementation, the same convention `launch_dense_backward` already uses for its block count. The three GGTensile pair keys this path also serves were the ones that crashed once the list was shortened, which is how the two contracts were told apart.
+One defect surfaced while deploying it, and it is fixed in the tree. The public paired row-task launch carried the GGTensile artifact's argument list unconditionally, while a HIP kernel's row-task section takes the task bank, the activation row count and the stride - eleven arguments against fourteen, with the expert count, the weight rows and the block count in between. The kernarg buffer is positional, so the HIP body read the expert count as its activation rows and the weight rows as its expert stride, and the launch violated the memory aperture. The fix is a branch on the record's implementation, the same convention `launch_dense_backward` already uses for its block count. The three GGTensile pair keys this path also serves were the ones that crashed once the list was shortened, which is how the two contracts were told apart.
 
 ## Evidence
 

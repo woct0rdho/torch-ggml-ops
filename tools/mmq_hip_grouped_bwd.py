@@ -1,4 +1,4 @@
-"""Direct launchers for installed standalone grouped-backward controls."""
+"""Direct launchers for installed standalone grouped-backward kernels."""
 
 import ctypes
 from dataclasses import dataclass, replace
@@ -12,11 +12,11 @@ from tools.mmq_abi import (
     GROUPED_BACKWARD_ROW_TASK_ABI,
 )
 from tools.mmq_hip_row_task import RowTaskWorkspace
-from tools.mmq_runtime import HIPRuntimeError, _HIPModule, find_control
+from tools.mmq_runtime import HIPRuntimeError, _HIPModule, find_kernel
 
 
 @dataclass(frozen=True)
-class _ControlSpec:
+class _KernelSpec:
     symbol: str
     out_features: int
     in_features: int
@@ -31,57 +31,53 @@ class _ControlSpec:
         return self.out_features * self.packed_row_bytes
 
 
-_SYMBOL_SPECS: dict[str, _ControlSpec] = {
+_SYMBOL_SPECS: dict[str, _KernelSpec] = {
     spec.symbol: replace(spec, row_task=spec.symbol.startswith("grouped_bwd_row_task_"))
     for spec in (
-        _ControlSpec("grouped_bwd_single_q2_k_n4096_k2048_mt64_nt64", 4096, 2048, 672),
-        _ControlSpec("grouped_bwd_single_q2_k_n4096_k2048_mt128_nt64", 4096, 2048, 672),
-        _ControlSpec(
+        _KernelSpec("grouped_bwd_single_q2_k_n4096_k2048_mt64_nt64", 4096, 2048, 672),
+        _KernelSpec("grouped_bwd_single_q2_k_n4096_k2048_mt128_nt64", 4096, 2048, 672),
+        _KernelSpec(
             "grouped_bwd_single_q2_k_n4096_k2048_mt128_nt64_u2", 4096, 2048, 672
         ),
-        _ControlSpec("grouped_bwd_single_q4_k_n2048_k512_mt64_nt64", 2048, 512, 288),
-        _ControlSpec("grouped_bwd_single_q4_k_n2048_k512_mt128_nt64", 2048, 512, 288),
-        _ControlSpec("grouped_bwd_single_q5_k_n2048_k512_mt64_nt64", 2048, 512, 352),
-        _ControlSpec("grouped_bwd_single_iq2_s_n2048_k512_mt64_nt64", 2048, 512, 164),
-        _ControlSpec("grouped_bwd_single_iq2_s_n2048_k512_mt128_nt64", 2048, 512, 164),
-        _ControlSpec(
-            "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt128", 2048, 512, 288
-        ),
-        _ControlSpec(
-            "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt128", 2048, 512, 352
-        ),
-        _ControlSpec(
+        _KernelSpec("grouped_bwd_single_q4_k_n2048_k512_mt64_nt64", 2048, 512, 288),
+        _KernelSpec("grouped_bwd_single_q4_k_n2048_k512_mt128_nt64", 2048, 512, 288),
+        _KernelSpec("grouped_bwd_single_q5_k_n2048_k512_mt64_nt64", 2048, 512, 352),
+        _KernelSpec("grouped_bwd_single_iq2_s_n2048_k512_mt64_nt64", 2048, 512, 164),
+        _KernelSpec("grouped_bwd_single_iq2_s_n2048_k512_mt128_nt64", 2048, 512, 164),
+        _KernelSpec("grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt128", 2048, 512, 288),
+        _KernelSpec("grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt128", 2048, 512, 352),
+        _KernelSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt128", 2048, 512, 164
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3",
             2048,
             512,
             288,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2",
             2048,
             512,
             352,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2",
             2048,
             512,
             164,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3",
             4096,
             2048,
             672,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar",
             2560,
             640,
@@ -89,7 +85,7 @@ _SYMBOL_SPECS: dict[str, _ControlSpec] = {
             tiled_n=64,
             physical_experts=512,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar",
             2560,
             640,
@@ -97,42 +93,42 @@ _SYMBOL_SPECS: dict[str, _ControlSpec] = {
             tiled_n=64,
             physical_experts=512,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar",
             2048,
             512,
             164,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar",
             2048,
             512,
             352,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q2_k_n4096_k2048_mt256_nt64_s3_g4_ki64",
             4096,
             2048,
             672,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4_abar",
             4096,
             2048,
             672,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2",
             2048,
             512,
             352,
             tiled_n=64,
         ),
-        _ControlSpec(
+        _KernelSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2",
             2048,
             512,
@@ -143,7 +139,7 @@ _SYMBOL_SPECS: dict[str, _ControlSpec] = {
 }
 
 
-class InstalledGroupedBackwardControl(_HIPModule):
+class InstalledGroupedBackwardKernel(_HIPModule):
     """Launch the old specialized grouped-backward HIP body directly."""
 
     PHYSICAL_EXPERTS = 256
@@ -157,11 +153,11 @@ class InstalledGroupedBackwardControl(_HIPModule):
         spec = _SYMBOL_SPECS.get(symbol)
         if spec is None:
             raise HIPRuntimeError(
-                f"no standalone grouped-backward control for symbol {symbol!r}"
+                f"no standalone grouped-backward kernel for symbol {symbol!r}"
             )
         self.spec = spec
         super().__init__(
-            find_control(spec.symbol, code_object), hip_library, spec.symbol
+            find_kernel(spec.symbol, code_object), hip_library, spec.symbol
         )
 
     def launch(
@@ -183,11 +179,11 @@ class InstalledGroupedBackwardControl(_HIPModule):
         )
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError(
-                "grouped-backward control requires contiguous HIP tensors"
+                "grouped-backward kernel requires contiguous HIP tensors"
             )
         if any(tensor.storage_offset() != 0 for tensor in tensors):
             raise HIPRuntimeError(
-                "grouped-backward control requires zero storage offsets"
+                "grouped-backward kernel requires zero storage offsets"
             )
         if (
             grad_output.dtype != torch.bfloat16
@@ -196,32 +192,30 @@ class InstalledGroupedBackwardControl(_HIPModule):
             or expert_indices.dtype != torch.int64
             or expert_offsets.dtype != torch.int32
         ):
-            raise HIPRuntimeError("grouped-backward control tensor dtypes are invalid")
+            raise HIPRuntimeError("grouped-backward kernel tensor dtypes are invalid")
         spec = self.spec
         rows = grad_output.shape[0]
         if tuple(grad_output.shape) != (rows, spec.out_features):
-            raise HIPRuntimeError("grouped-backward control gradient shape is invalid")
+            raise HIPRuntimeError("grouped-backward kernel gradient shape is invalid")
         if tuple(packed_weight.shape) != (
             spec.physical_experts,
             spec.out_features,
             spec.packed_row_bytes,
         ):
-            raise HIPRuntimeError("grouped-backward control weight shape is invalid")
+            raise HIPRuntimeError("grouped-backward kernel weight shape is invalid")
         if tuple(grad_input.shape) != (rows, spec.in_features):
-            raise HIPRuntimeError("grouped-backward control output shape is invalid")
+            raise HIPRuntimeError("grouped-backward kernel output shape is invalid")
         route_entries = expert_indices.numel()
         if expert_indices.ndim != 1 or expert_offsets.ndim != 1:
             raise HIPRuntimeError(
-                "grouped-backward control routes must be one-dimensional"
+                "grouped-backward kernel routes must be one-dimensional"
             )
         if route_entries <= 0 or route_entries > self.PHYSICAL_EXPERTS:
-            raise HIPRuntimeError("grouped-backward control route count is invalid")
+            raise HIPRuntimeError("grouped-backward kernel route count is invalid")
         if expert_offsets.numel() != route_entries:
-            raise HIPRuntimeError("grouped-backward control route lengths differ")
+            raise HIPRuntimeError("grouped-backward kernel route lengths differ")
         if len({tensor.device for tensor in tensors}) != 1:
-            raise HIPRuntimeError(
-                "grouped-backward control tensors must share a device"
-            )
+            raise HIPRuntimeError("grouped-backward kernel tensors must share a device")
         arguments = GROUPED_BACKWARD_ABI.pack(
             {
                 "grad_output": grad_output.data_ptr(),
@@ -252,7 +246,7 @@ class InstalledGroupedBackwardControl(_HIPModule):
         )
 
 
-class InstalledGroupedBackwardRowTaskControl(_HIPModule):
+class InstalledGroupedBackwardRowTaskKernel(_HIPModule):
     """Launch one M128/N128 row-task grouped-backward body.
 
     The body indexes lanes with `threadIdx.x` only and expects the 128-thread
@@ -303,7 +297,7 @@ class InstalledGroupedBackwardRowTaskControl(_HIPModule):
         spec = _SYMBOL_SPECS.get(symbol)
         if spec is None or not spec.row_task:
             raise HIPRuntimeError(
-                f"no grouped-backward row-task control for symbol {symbol!r}"
+                f"no grouped-backward row-task kernel for symbol {symbol!r}"
             )
         return (
             ((in_features + spec.tiled_n - 1) // spec.tiled_n, 0, 1),
@@ -321,10 +315,10 @@ class InstalledGroupedBackwardRowTaskControl(_HIPModule):
         spec = _SYMBOL_SPECS.get(symbol)
         if spec is None or not spec.row_task:
             raise HIPRuntimeError(
-                f"no grouped-backward row-task control for symbol {symbol!r}"
+                f"no grouped-backward row-task kernel for symbol {symbol!r}"
             )
         self.spec = spec
-        super().__init__(find_control(symbol, code_object), hip_library, symbol)
+        super().__init__(find_kernel(symbol, code_object), hip_library, symbol)
 
     def launch(
         self,
@@ -347,7 +341,7 @@ class InstalledGroupedBackwardRowTaskControl(_HIPModule):
         )
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError(
-                "grouped-backward row-task control requires contiguous HIP tensors"
+                "grouped-backward row-task kernel requires contiguous HIP tensors"
             )
         spec = self.spec
         rows = int(grad_output.shape[0])

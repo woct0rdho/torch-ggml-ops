@@ -54,11 +54,11 @@ The shared Q8_1 producer was changed from one 64-thread workgroup per padded row
 
 ### Q5 extraction and LDS choices
 
-Q5_K padding did not transfer from Q4_K: the broad padded layout regressed Q5_K and was rejected. Explicit aligned fragment loads also regressed Q5_K by about `2-4%` in the shared cross-format controls. The final Q5 path therefore keeps its own packed extraction and four-BF16 shared-down layout rather than inheriting a global padding or vector-load rule.
+Q5_K padding did not transfer from Q4_K: the broad padded layout regressed Q5_K and was rejected. Explicit aligned fragment loads also regressed Q5_K by about `2-4%` in the shared cross-format kernels. The final Q5 path therefore keeps its own packed extraction and four-BF16 shared-down layout rather than inheriting a global padding or vector-load rule.
 
-The exact Qwen wrappers improved their generic controls by `11.66-32.60%`. Narrow Q5 extraction is selected by row regime in the measured kernel records: scalar extraction improved the smallest row count by `17.41%`, but regressed the larger row counts by `2.34%` and `6.52%`. Shared-down Q5 retained the four-BF16 XOR layout after an isolated swizzle8 gain failed to survive the complete matrix.
+The exact Qwen wrappers improved their generic kernels by `11.66-32.60%`. Narrow Q5 extraction is selected by row regime in the measured kernel records: scalar extraction improved the smallest row count by `17.41%`, but regressed the larger row counts by `2.34%` and `6.52%`. Shared-down Q5 retained the four-BF16 XOR layout after an isolated swizzle8 gain failed to survive the complete matrix.
 
-The cross-format extraction controls also established that Q5 padding regresses, while generic aligned fragment loads lose about `2-4%`. Shared-down alternatives with 4x4 or 1x16 ownership reached roughly `7.3-9.2 ms`. K64 reached `6.565 ms`, and disabling packed-byte prefetch reduced the artifact to 234 VGPRs but reached `6.186 ms`. These controls closed the local tile and register-pressure neighborhood rather than only one source variant.
+The cross-format extraction kernels also established that Q5 padding regresses, while generic aligned fragment loads lose about `2-4%`. Shared-down alternatives with 4x4 or 1x16 ownership reached roughly `7.3-9.2 ms`. K64 reached `6.565 ms`, and disabling packed-byte prefetch reduced the artifact to 234 VGPRs but reached `6.186 ms`. These kernels closed the local tile and register-pressure neighborhood rather than only one source variant.
 
 The standalone small-route J32 body improved nonuniform routes by approximately `14-16%` but regressed the uniform route. That is why the small-row mechanism is retained as a bounded Q5 identity and not treated as a universal replacement.
 
@@ -117,7 +117,7 @@ The epilogue metadata of this quant was hoisted out of the column loop in the sa
 
 ### K2560, K6144, and the chunked head
 
-The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, and the untied head. Exact specialization over the generic control is worth `2.4-13.6%` on the new projection shapes (`1.082-1.136x` on the narrow `(512,2560)`, `1.024-1.046x` on the QSA output, `1.051-1.066x` on shared-expert gate/up, `1.081-1.089x` on the APEX-I-Mini `(8192,2048)`), in the same range as the K512 and K2048 wrappers.
+The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, and the untied head. Exact specialization over the generic kernel is worth `2.4-13.6%` on the new projection shapes (`1.082-1.136x` on the narrow `(512,2560)`, `1.024-1.046x` on the QSA output, `1.051-1.066x` on shared-expert gate/up, `1.081-1.089x` on the APEX-I-Mini `(8192,2048)`), in the same range as the K512 and K2048 wrappers.
 
 The wide `I=128` tile was rendered for this type as well. It does not pay: `1.210x` slower on `(512,2560)` at `M=2048` and `1.052-1.057x` slower at `M=32768` on the two widest shapes, so it is not deployed.
 
@@ -137,7 +137,7 @@ Retained Q5_K J128 bodies use `226 VGPR / 27 SGPR / 38,400 B LDS`. The staged wr
 ~/tmp/torch-ggml-ops/mmq_fwd_final_components.txt
 ```
 
-The Qwen4-Exp, GatedDeltaNet and head points come from outside the public case list, because those shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
+The Qwen4-Exp, GatedDeltaNet and head points are HIP-selected public cases: those shapes have no GGTensile problem key, so the deployment table serves them with HIP kernels. The harness launches the selected HIP body directly rather than through the public operator, whose window would include the activation producer. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt

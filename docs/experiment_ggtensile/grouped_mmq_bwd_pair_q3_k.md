@@ -34,7 +34,7 @@ Splitting each route into an unbounded M128 full-tile body plus a bounded tail b
 
 ### Activation prefetch, serial-prefetch selection, and B16 overlap
 
-PGR2/SIA4 activation prefetch was composed with direct pointers while retaining serial packed-bank reads. Resources rose only for the second activation-fragment bank, to `143 VGPR / 41 SGPR / 10,240 B` LDS, while static VALU issues fell from 1,230 to 1,150. The candidate won all three production search banks, including B1 where the installed HIP control selects M64, with weighted complete-call medians of `5.1071`/`12.0159`/`45.5463 ms` against HIP `5.4059`/`13.8792`/`48.4686 ms` (`1.0585x`/`1.1551x`/`1.0642x`).
+PGR2/SIA4 activation prefetch was composed with direct pointers while retaining serial packed-bank reads. Resources rose only for the second activation-fragment bank, to `143 VGPR / 41 SGPR / 10,240 B` LDS, while static VALU issues fell from 1,230 to 1,150. The candidate won all three production search banks, including B1 where the installed HIP kernel selects M64, with weighted complete-call medians of `5.1071`/`12.0159`/`45.5463 ms` against HIP `5.4059`/`13.8792`/`48.4686 ms` (`1.0585x`/`1.1551x`/`1.0642x`).
 
 Reversed-order 25-repeat confirmation measured `5.2683`/`11.9553`/`45.3026 ms` against HIP `5.4349`/`13.6357`/`48.0428 ms`, or `1.0316x`, `1.1405x`, and `1.0605x`, with robust independent and paired intervals classifying every key as confidently faster. A later resource-neutral successor issued the second packed-bank VMEM and first-projection A VMEM together, waited for both with one exact `vmcnt(0)`, and then decoded the second bank.
 

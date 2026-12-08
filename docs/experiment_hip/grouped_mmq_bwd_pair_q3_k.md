@@ -36,19 +36,19 @@ A sweep over M64/M128/M256 x two/three stages x suppression measured M128/N64 wi
 
 The original grouped body used eight waves, N16/K16 ownership, scalar decode, and serial 128-row chunks. The first tiled Q3_K pair introduced four-wave N64/K32 ownership, cooperative payload/scale extraction, padded LDS rows, and one pair accumulation. Representative B4/B16 points improved by 8-14x over the generic baseline and beat AITER by about 2.1-2.9x.
 
-Universal M128 ownership was rejected because uniform 64-row groups became half-empty bounded tiles. M64 and M128 pair bodies were kept as separate exact geometry controls.
+Universal M128 ownership was rejected because uniform 64-row groups became half-empty bounded tiles. M64 and M128 pair bodies were kept as separate exact geometry kernels.
 
 ### Row tasks and N geometry
 
-Large Q3_K pair controls use M-major row-task ownership where measured. N64 reduced pair accumulator pressure and improved representative points by `1-7%` over larger N ownership. N-major ordering nearly doubled B16 latency and was rejected.
+Large Q3_K pair kernels use M-major row-task ownership where measured. N64 reduced pair accumulator pressure and improved representative points by `1-7%` over larger N ownership. N-major ordering nearly doubled B16 latency and was rejected.
 
-The learned-route B1 ownership retune compared serial and row-task bodies. The fitted prior gain was `1.1074x`, but captured-route gain was only `1.0179x`. B1 therefore retains serial ownership while the M128 body serves the larger routed rows in the current deployment. The typed campaign found no alternate J geometry that passed the full route controls.
+The learned-route B1 ownership retune compared serial and row-task bodies. The fitted prior gain was `1.1074x`, but captured-route gain was only `1.0179x`. B1 therefore retains serial ownership while the M128 body serves the larger routed rows in the current deployment. The typed campaign found no alternate J geometry that passed the full route kernels.
 
-### Decode and layout controls
+### Decode and layout kernels
 
 Width-16 decode shares packed payload and scale work. Width-8 duplicated metadata and loader work and was rejected. Q3_K pair uses padded LDS rows. Pair and down layouts remain separate because their reuse and accumulator lifetimes differ. Cross-iteration packed prefetch, universal swizzle, decoded-weight caching, split-K, persistent workgroups, and compiler-managed local arrays were rejected.
 
-### Shared backward arithmetic controls
+### Shared backward arithmetic kernels
 
 The grouped backward campaign tested reduced-precision accumulation as a separate kernel mechanism. Direct BF16-C reached `0.86089` NRMSE at 513 rows and was rejected for accuracy. Full-N FP32 K32/K64 slabs reached 256 VGPRs with 647/2,069 spills and 1,568/5,248 private bytes and were rejected before timing. Pair-serial slabs reached `0.01343/0.00959` NRMSE and were 35.0%/82.9% slower. Row-normalized FP16-C reached `0.00723-0.00727` NRMSE. Even without its scale scan it was 33.3% slower. The fused Q3_K pair therefore retains one FP32 accumulation and one BF16 rounding per output.
 

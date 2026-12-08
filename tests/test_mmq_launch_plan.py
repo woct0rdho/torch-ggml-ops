@@ -14,7 +14,7 @@ import pytest
 
 from tools.mmq_deployment_cases import public_deployment_cases
 from tools.mmq_deployment_spec import deployments, kernels
-from tools.mmq_hip_deployment import control_inventory
+from tools.mmq_hip_deployment import kernel_inventory
 from tools.mmq_launch_plan import GridY, Ownership, hip_plan
 
 ENTRIES = {
@@ -86,7 +86,7 @@ def test_a_ggtensile_case_still_plans_a_hip_launch(case) -> None:
         case.in_features,
         route_entries=256,
     )
-    config = control_inventory()[plan.symbol].config
+    config = kernel_inventory()[plan.symbol].config
     assert plan.operation == case.operation
     # A fixed-group body carries its quantization in its name rather than in its
     # config, so the type is compared only where the config declares one.
@@ -108,7 +108,7 @@ def test_fixed_group_plan_matches_the_kernel_specification(
     """The fixed-group plan is derived on the HIP side, so cross-check it.
 
     The installed launchers used to take their grid from the GGTensile kernel
-    specification. The plan derives the same grid from the catalog control, and
+    specification. The plan derives the same grid from the catalog kernel, and
     this compares the two derivations for every deployed token count.
     """
 

@@ -26,13 +26,13 @@ The body is the four-wave `I=64`, `J=128` skeleton of the other dense types and 
 
 The deployed body reads the fifth-bit spread from a 16-entry table in LDS instead of building it with four shifts, four masks and three ors per group. The nibble plane needs no expansion because it already is one nibble per byte.
 
-The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0, Q2_0 and Q4_0 records describe, and the window load reads the table as well. The generic stage-indexed control cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
+The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0, Q2_0 and Q4_0 records describe, and the window load reads the table as well. The generic stage-indexed kernel cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
 
 ## Optimization log
 
 ### Exact specialization and the tail stage
 
-The tail body is worth `1.11-1.19x` against the generic control, the sum of the exact contraction length, the full-tile bounds and the tail stage the generic control does not have. Because the generic control would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
+The tail body is worth `1.11-1.19x` against the generic kernel, the sum of the exact contraction length, the full-tile bounds and the tail stage the generic kernel does not have. Because the generic kernel would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
 
 ### Fifth-bit table
 
@@ -54,4 +54,4 @@ The deployed table body uses `214 VGPR / 30 SGPR / 38,464 B LDS` and is spill-fr
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q50_v1.txt
 ```
 
-The Qwen4-Exp shape has a HIP control but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.
+The Qwen4-Exp shape has a HIP kernel but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.

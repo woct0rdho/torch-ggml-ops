@@ -95,7 +95,7 @@ The retained body uses four wave32 waves, exact 128x128/K32 ownership where appl
 
 The first four-wave Qwen body replaced scalar decode and serial 16x16 ownership with cooperative extraction, LDS staging, multiple WMMA accumulators, and exact shape/row geometry. Exact Q5_K wrappers then removed runtime bounds and address state while retaining bounds-safe fallback code.
 
-The exact Q5_K matrix improved its generic controls by `11.66-32.60%`. The smallest narrow row count is the main extraction discriminator. Larger rows favor the packed path.
+The exact Q5_K matrix improved its generic kernels by `11.66-32.60%`. The smallest narrow row count is the main extraction discriminator. Larger rows favor the packed path.
 
 ### Split-contraction head and the projection probe
 
@@ -103,11 +103,11 @@ The head contracts `248320` values with a result of `(M,2560)`, so its non-split
 
 The same mechanism was then measured on the longest-contraction projection, the APEX-I-Mini `in_proj_qkv` `(M,8192,2048)`, where the grid is already `16 x 16 x 1` at `M=2048` and `256 x 16 x 1` at `M=32768`. Split-contraction loses there by `1.52-1.60x` at `M=2048` and `2.77-3.15x` at `M=32768`, because the partial workspace becomes `(slices, M, 2048)` f32, up to `1 GiB`, and the parallelism the split buys is parallelism the grid already had. Re-testing it with the pipelined slice body changes nothing: two and four slices are `1.73x` and `1.88x` behind at `M=2048` and `3.5-4.9x` behind at the two larger row counts, so the projection closure holds with both bodies. Split-contraction is therefore deployed for the chunked head only.
 
-The projection keys were screened against `_k2048`, `_k512` and the scalar-extraction control: `_k2048` wins every point except the APEX-I-Mini `in_proj_qkv` at `M=2048`, where `_k512` is `3.6%` ahead, and the scalar control is `2-6%` behind the winner on every point it was timed.
+The projection keys were screened against `_k2048`, `_k512` and the scalar-extraction kernel: `_k2048` wins every point except the APEX-I-Mini `in_proj_qkv` at `M=2048`, where `_k512` is `3.6%` ahead, and the scalar kernel is `2-6%` behind the winner on every point it was timed.
 
-### Extraction and LDS controls
+### Extraction and LDS kernels
 
-Q5_K reused the Q4_K framework for width-16 low/high decode and bounded packed prefetch. Prefetch improved the initial port by `12-24%`. A universal padded layout regressed Q5_K and was rejected, and aligned fragment loads regressed Q5_K by about `2-4%` in cross-format controls.
+Q5_K reused the Q4_K framework for width-16 low/high decode and bounded packed prefetch. Prefetch improved the initial port by `12-24%`. A universal padded layout regressed Q5_K and was rejected, and aligned fragment loads regressed Q5_K by about `2-4%` in cross-format kernels.
 
 Narrow Q5 retained scalar extraction only at 2,048 rows, where it improved `17.41%`. It regressed `2.34%` and `6.52%` at 8,192 and 32,768 rows. Shared-down Q5 retained its four-BF16 XOR layout after an isolated swizzle8 improvement did not survive the complete matrix.
 

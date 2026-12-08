@@ -4,19 +4,19 @@ import pytest
 
 from tools.mmq_bundle_wrapper_source import DenseBackwardConfig, ForwardConfig
 from tools.mmq_deployment_cases import public_deployment_cases
-from tools.mmq_hip_control_spec import hip_control_specs, retained_symbols
 from tools.mmq_hip_deployment import (
     SPLIT_K_REDUCE_SYMBOL,
-    GroupedForwardControl,
-    HipControl,
-    RoutedControl,
-    control_inventory,
+    GroupedForwardKernel,
+    HipKernel,
+    RoutedKernel,
     deployment_table,
+    kernel_inventory,
     routed_table,
-    select_grouped_forward_control,
-    select_hip_control,
-    select_routed_control,
+    select_grouped_forward_kernel,
+    select_hip_kernel,
+    select_routed_kernel,
 )
+from tools.mmq_hip_kernel_spec import hip_kernel_specs, retained_symbols
 
 _CATALOGUED_OPERATIONS = (
     "OrdinaryForward",
@@ -45,10 +45,10 @@ def test_every_deployed_key_derives_a_launch_configuration() -> None:
     for (operation, quant_type, m, n, k), symbol in deployment_table().items():
         if operation not in ("OrdinaryBackward", "OrdinaryForward"):
             continue
-        control = select_hip_control(operation, quant_type, m, n, k)
-        assert control.symbol == symbol
+        kernel = select_hip_kernel(operation, quant_type, m, n, k)
+        assert kernel.symbol == symbol
         try:
-            control.launch_configuration(m, n, k)
+            kernel.launch_configuration(m, n, k)
         except ValueError as error:  # pragma: no cover - failure path
             raise AssertionError(
                 f"{symbol} cannot launch key {operation} {quant_type} "
@@ -91,23 +91,23 @@ def _public_keys() -> set[tuple[str, str, int, int, int]]:
 
 def test_catalog_keys_cover_the_public_keys() -> None:
     missing = _public_keys() - set(deployment_table())
-    assert not missing, f"public keys without a deployed control: {sorted(missing)}"
+    assert not missing, f"public keys without a deployed kernel: {sorted(missing)}"
 
 
 def _hip_only_keys() -> set[tuple[str, str, int, int, int]]:
     """Return deployment keys whose shapes have no GGTensile problem key yet.
 
-    The Qwen4-Exp and GatedDeltaNet shapes get HIP controls first, so they are
+    The Qwen4-Exp and GatedDeltaNet shapes get HIP kernels first, so they are
     selectable before any GGTensile kernel covers them. Every other deployment
     key must be a public key, and a HIP-only key must still select a built
-    control for a whole number of 64-row tiles, in either direction.
+    kernel for a whole number of 64-row tiles, in either direction.
     """
 
     return set(deployment_table()) - _public_keys()
 
 
 def test_extra_catalog_keys_are_hip_only_shapes() -> None:
-    inventory = {spec.symbol for spec in hip_control_specs()}
+    inventory = {spec.symbol for spec in hip_kernel_specs()}
     for operation, quant_type, m, n, k in sorted(_hip_only_keys()):
         assert operation in {"OrdinaryForward", "OrdinaryBackward"}
         assert quant_type in {
@@ -122,22 +122,22 @@ def test_extra_catalog_keys_are_hip_only_shapes() -> None:
             "Q6_K",
             "Q8_0",
         }
-        control = select_hip_control(operation, quant_type, m, n, k)
-        assert control.symbol in inventory
+        kernel = select_hip_kernel(operation, quant_type, m, n, k)
+        assert kernel.symbol in inventory
         assert n % 64 == 0
 
 
-def test_every_catalogued_symbol_is_a_built_control() -> None:
-    inventory = {spec.symbol for spec in hip_control_specs()}
+def test_every_catalogued_symbol_is_a_built_kernel() -> None:
+    inventory = {spec.symbol for spec in hip_kernel_specs()}
     for key, symbol in sorted(deployment_table().items()):
-        assert symbol in inventory, f"{key} selects unbuilt control {symbol}"
+        assert symbol in inventory, f"{key} selects unbuilt kernel {symbol}"
 
 
-def test_every_public_key_selects_a_built_control() -> None:
-    inventory = {spec.symbol for spec in hip_control_specs()}
+def test_every_public_key_selects_a_built_kernel() -> None:
+    inventory = {spec.symbol for spec in hip_kernel_specs()}
     for operation, quant_type, m, n, k in sorted(_public_keys()):
-        control = select_hip_control(operation, quant_type, m, n, k)
-        assert control.symbol in inventory
+        kernel = select_hip_kernel(operation, quant_type, m, n, k)
+        assert kernel.symbol in inventory
 
 
 def test_every_ordinary_key_selects_a_body_of_its_own_direction() -> None:
@@ -150,7 +150,7 @@ def test_every_ordinary_key_selects_a_body_of_its_own_direction() -> None:
     """
 
     directions = {"OrdinaryBackward": "_bwd_", "OrdinaryForward": "_fwd_"}
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     crossed = []
     for key, symbol in deployment_table().items():
         operation, quant_type = key[0], key[1]
@@ -181,18 +181,18 @@ def test_every_ordinary_key_selects_a_body_of_its_own_direction() -> None:
 
 
 def test_unknown_key_fails_closed() -> None:
-    with pytest.raises(ValueError, match="no deployed HIP control"):
-        select_hip_control("OrdinaryForward", "Q4_K", 7, 512, 2048)
+    with pytest.raises(ValueError, match="no deployed HIP kernel"):
+        select_hip_kernel("OrdinaryForward", "Q4_K", 7, 512, 2048)
 
 
-def test_dense_forward_launch_geometry_follows_the_control_config() -> None:
-    control = select_hip_control("OrdinaryForward", "Q4_K", 2048, 512, 2048)
-    grid, block, shared = control.launch_configuration(2048, 512, 2048)
+def test_dense_forward_launch_geometry_follows_the_kernel_config() -> None:
+    kernel = select_hip_kernel("OrdinaryForward", "Q4_K", 2048, 512, 2048)
+    grid, block, shared = kernel.launch_configuration(2048, 512, 2048)
     assert grid == (8, 16, 1)
     assert block == (32, 4, 1)
     assert shared == 38_400
 
-    small = select_hip_control("OrdinaryForward", "Q8_0", 32, 129280, 4096)
+    small = select_hip_kernel("OrdinaryForward", "Q8_0", 32, 129280, 4096)
     assert small.symbol.endswith("j64_bounded")
     grid, block, shared = small.launch_configuration(32, 129280, 4096)
     assert grid == (2020, 1, 1)
@@ -201,7 +201,7 @@ def test_dense_forward_launch_geometry_follows_the_control_config() -> None:
 
 
 def test_fixed_grouped_selection_uses_the_narrow_row_tile() -> None:
-    backward = select_hip_control("FixedGroupedBackward", "Q8_0", 2048, 1024, 4096)
+    backward = select_hip_kernel("FixedGroupedBackward", "Q8_0", 2048, 1024, 4096)
     assert backward.fixed_m_tile() == 192
 
 
@@ -214,41 +214,41 @@ def test_the_fixed_group_family_derives_its_geometry() -> None:
     workgroup.
     """
 
-    forward = select_hip_control("FixedGroupedForward", "Q8_0", 2048, 1024, 4096)
+    forward = select_hip_kernel("FixedGroupedForward", "Q8_0", 2048, 1024, 4096)
     grid, block, shared = forward.launch_configuration(2048, 1024, 4096)
     assert grid == (16, 32, 8)
     assert block == (32, 4, 1)
     assert shared == 28_928
 
-    backward = select_hip_control("FixedGroupedBackward", "Q8_0", 2048, 1024, 4096)
+    backward = select_hip_kernel("FixedGroupedBackward", "Q8_0", 2048, 1024, 4096)
     grid, block, shared = backward.launch_configuration(2048, 1024, 4096)
     assert grid == (32, 16, 8)
     assert block == (32, 4, 1)
     assert shared == 0
 
 
-def test_launch_configuration_rejects_a_non_launch_control() -> None:
+def test_launch_configuration_rejects_a_non_launch_kernel() -> None:
     """The reduction helper and the task setup are not launchable problems."""
 
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     with pytest.raises(ValueError, match="no derived launch configuration"):
-        HipControl(
+        HipKernel(
             SPLIT_K_REDUCE_SYMBOL, inventory[SPLIT_K_REDUCE_SYMBOL]
         ).launch_configuration(2048, 1024, 4096)
 
 
-def test_grouped_forward_rules_select_only_built_controls() -> None:
-    inventory = control_inventory()
+def test_grouped_forward_rules_select_only_built_kernels() -> None:
+    inventory = kernel_inventory()
     families: dict[tuple[str, int, int], list[tuple[int, str]]] = {}
-    for control in routed_table():
-        if control.operation != "GroupedForward":
+    for kernel in routed_table():
+        if kernel.operation != "GroupedForward":
             continue
-        assert control.symbol in inventory, (
-            f"{control.quant_type} selects unbuilt control {control.symbol}"
+        assert kernel.symbol in inventory, (
+            f"{kernel.quant_type} selects unbuilt kernel {kernel.symbol}"
         )
         families.setdefault(
-            (control.quant_type, control.out_features, control.in_features), []
-        ).append((control.value or 0, control.symbol))
+            (kernel.quant_type, kernel.out_features, kernel.in_features), []
+        ).append((kernel.value or 0, kernel.symbol))
     for key, rules in families.items():
         assert rules[-1][0] == 0, f"{key} has no unconditional default rule"
         defaults = {symbol for value, symbol in rules if value == 0}
@@ -269,7 +269,7 @@ def test_the_catalog_holds_exactly_the_deployed_bodies() -> None:
     candidate named, and that candidate is dropped before the change lands.
     """
 
-    catalog = {spec.symbol for spec in hip_control_specs()}
+    catalog = {spec.symbol for spec in hip_kernel_specs()}
     retained = set(retained_symbols())
     extra = sorted(catalog - retained)
     missing = sorted(retained - catalog)
@@ -285,29 +285,29 @@ def test_the_catalog_holds_exactly_the_deployed_bodies() -> None:
 def test_paired_forward_rules_deploy_only_fused_bank_bodies() -> None:
     """A routed paired forward names one fused body, never a single projection.
 
-    The operation used to be two launches of a single-projection control, and a
-    rule that names such a control resolves a kernel that computes one bank.
+    The operation used to be two launches of a single-projection kernel, and a
+    rule that names such a kernel resolves a kernel that computes one bank.
     The deployment refuses it now. This pins the catalogued rules to the fused
     form so the failure is caught at the rule rather than at generation.
     """
 
     rules = [c for c in routed_table() if c.operation == "GroupedForwardPair"]
     assert rules
-    inventory = control_inventory()
-    for control in rules:
-        config = inventory[control.symbol].config
+    inventory = kernel_inventory()
+    for kernel in rules:
+        config = inventory[kernel.symbol].config
         assert isinstance(config, ForwardConfig)
         assert config.pair_bank, (
-            f"{control.quant_type} paired forward deploys {control.symbol}, "
+            f"{kernel.quant_type} paired forward deploys {kernel.symbol}, "
             "which is not catalogued as a fused paired bank body"
         )
 
 
-def test_every_routed_symbol_is_a_built_control() -> None:
-    inventory = {spec.symbol for spec in hip_control_specs()}
-    for control in routed_table():
-        assert control.symbol in inventory, (
-            f"{control.key} selects unbuilt control {control.symbol}"
+def test_every_routed_symbol_is_a_built_kernel() -> None:
+    inventory = {spec.symbol for spec in hip_kernel_specs()}
+    for kernel in routed_table():
+        assert kernel.symbol in inventory, (
+            f"{kernel.key} selects unbuilt kernel {kernel.symbol}"
         )
 
 
@@ -320,24 +320,22 @@ def test_routed_families_cover_the_public_routed_keys() -> None:
     deployed for, because those rows are the records the resolution materializes.
     """
 
-    catalogued = {control.key for control in routed_table()}
+    catalogued = {kernel.key for kernel in routed_table()}
     public = {
         (case.operation, case.quant_type, case.out_features, case.in_features)
         for case in _routed_cases()
     }
     assert public <= catalogued
-    for control in routed_table():
-        if control.key in public:
+    for kernel in routed_table():
+        if kernel.key in public:
             continue
-        assert control.rows, (
-            f"HIP-only routed family {control.key} must declare its rows"
-        )
+        assert kernel.rows, f"HIP-only routed family {kernel.key} must declare its rows"
 
 
 def test_routed_rules_shape_and_defaults_are_consistent() -> None:
-    families: dict[tuple[str, str, int, int], list[RoutedControl]] = {}
-    for control in routed_table():
-        families.setdefault(control.key, []).append(control)
+    families: dict[tuple[str, str, int, int], list[RoutedKernel]] = {}
+    for kernel in routed_table():
+        families.setdefault(kernel.key, []).append(kernel)
     for key, rules in families.items():
         assert rules, key
         for rule in rules:
@@ -351,10 +349,10 @@ def test_routed_rules_shape_and_defaults_are_consistent() -> None:
         assert [rule.when for rule in rules].count("always") <= 1, key
 
 
-def test_every_public_routed_case_selects_a_built_control() -> None:
-    inventory = {spec.symbol for spec in hip_control_specs()}
+def test_every_public_routed_case_selects_a_built_kernel() -> None:
+    inventory = {spec.symbol for spec in hip_kernel_specs()}
     for case in _routed_cases():
-        choice = select_routed_control(
+        choice = select_routed_kernel(
             case.operation,
             case.quant_type,
             case.out_features,
@@ -363,33 +361,30 @@ def test_every_public_routed_case_selects_a_built_control() -> None:
             256,
         )
         assert choice.symbol in inventory, (
-            f"{case.name} selects unbuilt control {choice.symbol}"
+            f"{case.name} selects unbuilt kernel {choice.symbol}"
         )
 
 
-def test_paired_controls_carry_their_tile() -> None:
-    for control in routed_table():
-        if control.operation == "GroupedBackwardPair":
+def test_paired_kernels_carry_their_tile() -> None:
+    for kernel in routed_table():
+        if kernel.operation == "GroupedBackwardPair":
             # The task tile a paired backward rule was tuned with: 64- and
             # 128-row bodies are the four-wave shapes, 256 the eight-wave one.
-            assert control.tile in {64, 128, 256}, control
-        if (
-            control.operation == "GroupedForwardPair"
-            and control.quant_type == "IQ2_XXS"
-        ):
-            assert control.tile in {64, 80}, control
+            assert kernel.tile in {64, 128, 256}, kernel
+        if kernel.operation == "GroupedForwardPair" and kernel.quant_type == "IQ2_XXS":
+            assert kernel.tile in {64, 80}, kernel
 
 
 def test_grouped_forward_policy_fails_closed() -> None:
-    with pytest.raises(ValueError, match="no deployed HIP routed control"):
-        select_grouped_forward_control("Q6_K", 2048, 512, 16_384, 256)
-    with pytest.raises(ValueError, match="no deployed HIP routed control"):
-        select_grouped_forward_control("Q4_K", 1024, 512, 16_384, 256)
+    with pytest.raises(ValueError, match="no deployed HIP routed kernel"):
+        select_grouped_forward_kernel("Q6_K", 2048, 512, 16_384, 256)
+    with pytest.raises(ValueError, match="no deployed HIP routed kernel"):
+        select_grouped_forward_kernel("Q4_K", 1024, 512, 16_384, 256)
     with pytest.raises(ValueError, match="at least one route entry"):
-        select_grouped_forward_control("Q4_K", 2048, 512, 16_384, 0)
-    control = select_grouped_forward_control("Q4_K", 2048, 512, 16_384, 256)
+        select_grouped_forward_kernel("Q4_K", 2048, 512, 16_384, 0)
+    kernel = select_grouped_forward_kernel("Q4_K", 2048, 512, 16_384, 256)
     with pytest.raises(ValueError, match="at least one route entry"):
-        control.launch_configuration(2048, 0)
+        kernel.launch_configuration(2048, 0)
 
 
 def test_grouped_forward_lds_tracks_the_deployed_tile_shape() -> None:
@@ -401,7 +396,7 @@ def test_grouped_forward_lds_tracks_the_deployed_tile_shape() -> None:
     registers allow six.
     """
 
-    inventory = control_inventory()
+    inventory = kernel_inventory()
     expected = {
         "grouped_fwd_serial_q2_k_n4096_k2048_j32": 14_976,
         "grouped_fwd_serial_q2_k_n4096_k2048_j32_j16": 14_976,
@@ -409,5 +404,5 @@ def test_grouped_forward_lds_tracks_the_deployed_tile_shape() -> None:
         "grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag": 20_736,
     }
     for symbol, lds_bytes in expected.items():
-        control = GroupedForwardControl(symbol, inventory[symbol])
-        assert control.lds_bytes == lds_bytes, symbol
+        kernel = GroupedForwardKernel(symbol, inventory[symbol])
+        assert kernel.lds_bytes == lds_bytes, symbol

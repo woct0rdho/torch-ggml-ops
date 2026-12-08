@@ -2,9 +2,9 @@
 
 ## Purpose
 
-This document defines how the selected GGTensile MMQ kernels and the selected HIP controls are turned into a deterministic gfx1151 bundle and launched by the public Python API. Kernel construction, physical planning, search, and performance promotion are documented in `ggtensile_plan.md` and the format-specific experiment records.
+This document defines how the selected GGTensile MMQ kernels and the selected HIP kernels are turned into a deterministic gfx1151 bundle and launched by the public Python API. Kernel construction, physical planning, search, and performance promotion are documented in `ggtensile_plan.md` and the format-specific experiment records.
 
-The public compute path is exact-key only. A problem whose key a GGTensile catalog carries is served by that kernel and every other deployed problem by its HIP control, and the resolution is baked into the generated table at build time, so a launch never picks a kernel from the shape at runtime. There is no nearby-shape selection, heuristic dispatch, online tuning, prepared-weight path, dense shadow, or implicit native allocation.
+The public compute path is exact-key only. A problem whose key a GGTensile catalog carries is served by that kernel and every other deployed problem by its HIP kernel, and the resolution is baked into the generated table at build time, so a launch never picks a kernel from the shape at runtime. There is no nearby-shape selection, heuristic dispatch, online tuning, prepared-weight path, dense shadow, or implicit native allocation.
 
 ## Public API architecture
 
@@ -77,7 +77,7 @@ Every failure occurs before quantization, task setup, or multiply launch. Native
 
 All selected winners are loaded from the strict canonical catalogs in `tools/ggtensile/configs/mmq_*_catalog.json`.
 
-The current public bundle contains 228 independently loadable artifacts:
+The current public bundle contains 247 independently loadable artifacts:
 
 | Artifact class | Count |
 | --- | ---: |
@@ -92,13 +92,13 @@ The current public bundle contains 228 independently loadable artifacts:
 | Grouped paired backward GGTensile | 9 |
 | Fixed grouped forward GGTensile | 3 |
 | Fixed grouped backward GGTensile | 3 |
-| HIP controls | 73 |
+| HIP kernels | 92 |
 
-The 73 HIP controls serve 240 exact records: 225 ordinary dense keys, the 15 routed Qwen3.8 Q2_0 keys, and the three split-contraction Q5_K LM-head backward keys.
+The 92 HIP kernels serve 298 exact records: 280 ordinary dense keys, the 15 routed Qwen3.8 Q2_0 keys, and the three routed IQ2_XXS paired-forward keys of Qwen4-35B-A3B. The split-contraction Q5_K LM-head backward keys are among the ordinary dense records and select their partial-tile and reduction kernels through the same table.
 
-Resolution happens once, at generation time: a problem whose key is in a GGTensile catalog is served by that kernel, and a deployed problem without one is served by its HIP control. Both catalogs stay the single source of truth for their own winner, and the rule prefers GGTensile even where the HIP control is currently faster. A launch is therefore one host-table lookup with no runtime arbitration. Every routed and fixed-group problem of the two migrated families has a GGTensile kernel, so for them the fallback covers ordinary dense problems only. The Qwen3.8 Q2_0 routed family is HIP-only and is deployed through the routed rules of the same catalog.
+Resolution happens once, at generation time: a problem whose key is in a GGTensile catalog is served by that kernel, and a deployed problem without one is served by its HIP kernel. Both catalogs stay the single source of truth for their own winner, and the rule prefers GGTensile even where the HIP kernel is currently faster. A launch is therefore one host-table lookup with no runtime arbitration. Every routed and fixed-group problem of the two migrated families has a GGTensile kernel, so for them the HIP-selected records are ordinary dense problems only. The Qwen3.8 Q2_0 routed family is HIP-only and is deployed through the routed rules of the same catalog.
 
-A deployed split-contraction control is selected like any other HIP control. Its partial tiles and its reduction are two launches over buffers the Python layer allocates, which is what lets an enclosing compiled graph plan them. The public signatures are unchanged, and the C++ record carries the slice count, the reduction kernel index, and the slice width.
+A deployed split-contraction kernel is selected like any other HIP kernel. Its partial tiles and its reduction are two launches over buffers the Python layer allocates, which is what lets an enclosing compiled graph plan them. The public signatures are unchanged, and the C++ record carries the slice count, the reduction kernel index, and the slice width.
 
 Two of the five Q8_1 producers are the grouped body that the F32_D4 and F16_D4S4 quantizers dispatch to while the activation row set is cache resident. The F16_D2S6 producer has no grouped body because its scale spans 64 values. The producer is part of the resolved record: a Q2_K problem takes F16_D2S6, a forward Q4_K or Q5_K problem takes F16_D4S4, and every other forward problem takes F32_D4. A backward problem consumes the BF16 gradient and quantizes nothing.
 
@@ -120,7 +120,7 @@ There is no generic `KernelNNN` runtime identity or tuning database.
 - Loads every public canonical catalog from `tools/ggtensile/configs/` and the deployed HIP table from `tools/configs/hip_deployment.json`.
 - Initializes every GGTensile writer serially and emits deterministic assembly.
 - Assembles and links GGTensile sources for gfx1151, wave32, code-object v5.
-- Compiles the five quantizers, row-task setup, the dense split-contraction reduction, and the selected HIP controls with HIP using deterministic compiler-unit settings.
+- Compiles the five quantizers, row-task setup, the dense split-contraction reduction, and the selected HIP kernels with HIP using deterministic compiler-unit settings.
 - Verifies ELF target data and the single expected exported symbol.
 - Generates operation/quant constants, the exact host table, and the Python record contract from the typed inventory.
 - Installs the complete set transactionally and removes stale artifacts.
@@ -133,40 +133,40 @@ The build entry point is:
 python -m tools.mmq_deployment_bundle --jobs 16
 ```
 
-`setup.py build_ext`, wheel builds, and editable installs run the public bundle builder before compiling `_C.abi3.so`, then copy the exact public HSACO set into the wheel build tree. HIP controls remain outside the public package. Source distributions are not supported. HSACOs remain ignored by Git.
+`setup.py build_ext`, wheel builds, and editable installs run the public bundle builder before compiling `_C.abi3.so`, then copy the exact public HSACO set into the wheel build tree. The public set is whatever the deployment table selects for the public keys, which is a GGTensile artifact for some keys and a HIP kernel for others, so a HIP kernel that serves a public key ships in the package. The separate HIP kernel build in `build/mmq_hip_kernels/` is the workspace those files are published from, not a second tier. Source distributions are not supported. HSACOs remain ignored by Git.
 
-The HIP control build is a separate step. The HSACOs are ignored build outputs and are expected to be rebuilt on a new checkout or after a compiler/source change.
+The HIP kernel build is a separate step. The HSACOs are ignored build outputs and are expected to be rebuilt on a new checkout or after a compiler/source change.
 
 From the repository root, with the gfx1151 ROCm toolchain available:
 
 ```bash
-python -m tools.build_mmq_hip_controls --jobs 16
-python -m tools.build_mmq_hip_controls --check
+python -m tools.build_mmq_hip_kernels --jobs 16
+python -m tools.build_mmq_hip_kernels --check
 ```
 
 Use `--force` when recovering from a stale or partially copied output directory:
 
 ```bash
-python -m tools.build_mmq_hip_controls --force --jobs 16
+python -m tools.build_mmq_hip_kernels --force --jobs 16
 ```
 
 `--verify-reproducible` compiles the complete retained inventory twice, compares the resulting bytes, and installs the first build only after the comparison succeeds:
 
 ```bash
-python -m tools.build_mmq_hip_controls --verify-reproducible --jobs 16
+python -m tools.build_mmq_hip_kernels --verify-reproducible --jobs 16
 ```
 
 The builder requires `hipcc` (or `--hipcc /path/to/hipcc`) and the matching `amdclang++`, `llvm-readelf`, `llvm-objdump`, and `llvm-objcopy` tools. `amdclang++` may be selected with `GGTENSILE_AMDCLANGXX`. The LLVM tools are normally found beside it or on `PATH`. The checked-in `csrc/mmq_core.cuh`, `csrc/ck/`, and `csrc/vendor/llama_cpp/` headers are the source inputs. No GPU is required to compile, although the device tests still require a compatible gfx1151 system and runtime.
 
-Every header under `csrc/` is self-contained, so include order never matters and a translation unit includes exactly what it uses. `python -m tools.check_mmq_headers` compiles each header as its own translation unit and fails on a missing include, a missing include guard, or an unresolvable quoted include. Each HIP control includes only the family header that defines its body, so the generated translation units stay independent of each other. The three vendored `csrc/vendor/llama_cpp/mmq-*.cuh` templates are configuration fragments rather than headers: they expand against the `MMQ_*` settings and helpers that `mmq_core.cuh` defines before including them, and that header is their only include site.
+Every header under `csrc/` is self-contained, so include order never matters and a translation unit includes exactly what it uses. `python -m tools.check_mmq_headers` compiles each header as its own translation unit and fails on a missing include, a missing include guard, or an unresolvable quoted include. Each HIP kernel includes only the family header that defines its body, so the generated translation units stay independent of each other. The three vendored `csrc/vendor/llama_cpp/mmq-*.cuh` templates are configuration fragments rather than headers: they expand against the `MMQ_*` settings and helpers that `mmq_core.cuh` defines before including them, and that header is their only include site.
 
 `python -m tools.check_cpp_style` enforces the block convention that Composable Kernel and llama.cpp share on every checked-in C++/CUDA file: four spaces per block level, no tabs, no line shallower than its block level, and local includes before parent-directory includes. Line breaks, line width and vertical alignment are semantic choices and are not checked.
 
-The inventory itself is data. `tools/configs/hip_deployment.json` names the body each exact key selects and lists the bodies the direct launchers use outside a key under `helpers`. `tools/configs/hip_control_catalog.json` holds the build parameters of exactly those bodies, one record per symbol. `tools/mmq_hip_control_spec.py` loads the two files and renders each wrapper. A candidate that no key selects is not built - the experiment records hold its screen - so adding a candidate means adding its record, and dropping a screen means deleting it.
+The inventory itself is data. `tools/configs/hip_deployment.json` names the body each exact key selects and lists the bodies the direct launchers use outside a key under `helpers`. `tools/configs/hip_kernel_catalog.json` holds the build parameters of exactly those bodies, one record per symbol. `tools/mmq_hip_kernel_spec.py` loads the two files and renders each wrapper. A candidate that no key selects is not built - the experiment records hold its screen - so adding a candidate means adding its record, and dropping a screen means deleting it.
 
-A successful build atomically installs one bare-symbol file per control in that inventory under `build/mmq_hip_controls/gfx1151/` and writes a freshness stamp there. The current launchers expect names such as `grouped_fwd_serial_q2_k_n4096_k2048_j32.hsaco`. Older prefixed files such as `torch_ggml_ops_mmq_gfx1151_v1_<symbol>.hsaco` do not satisfy lookup and are replaced by a current rebuild. `--check` exits nonzero when the inventory, stamp, compiler, or source inputs are stale.
+A successful build atomically installs one bare-symbol file per kernel in that inventory under `build/mmq_hip_kernels/gfx1151/` and writes a freshness stamp there. The current launchers expect names such as `grouped_fwd_serial_q2_k_n4096_k2048_j32.hsaco`. Older prefixed files such as `torch_ggml_ops_mmq_gfx1151_v1_<symbol>.hsaco` do not satisfy lookup and are replaced by a current rebuild. `--check` exits nonzero when the inventory, stamp, compiler, or source inputs are stale.
 
-`tools/configs/hip_deployment.json` is the single source of truth for the fastest HIP kernel of every problem: it names the body each exact key selects. Direct-kernel benchmark runners accept `--hip-root` for the directory containing the built control set. Tests and runners otherwise use `GGTENSILE_HIP_CONTROL_ROOT` when set, followed by `build/mmq_hip_controls/gfx1151` when it is available. These controls are comparison artifacts only. Their presence does not change the 148-route public inventory.
+`tools/configs/hip_deployment.json` is the single source of truth for the fastest HIP kernel of every problem: it names the body each exact key selects. Direct-kernel benchmark runners accept `--hip-root` for the directory containing the built kernel set. Tests and runners otherwise use `GGTENSILE_HIP_KERNEL_ROOT` when set, followed by `build/mmq_hip_kernels/gfx1151` when it is available. A HIP kernel is not a comparison artifact: it is the deployed kernel for every public key the GGTensile catalogs do not carry, and it is copied into the package for those keys. The kernel set also holds the bodies that serve non-public keys the experiment records measure, which is why it is built on its own.
 
 ## Runtime loading and launch
 
@@ -179,9 +179,9 @@ torch_ggml_ops/
     <exact-symbol>.hsaco
     ...
 
-# Optional HIP controls (outside the public package):
-build/mmq_hip_controls/gfx1151/
-  <control-symbol>.hsaco
+# The HIP kernel set the deployment table publishes from:
+build/mmq_hip_kernels/gfx1151/
+  <kernel-symbol>.hsaco
   ...
 ```
 
@@ -195,21 +195,21 @@ Artifact read, module load, symbol lookup, or launch failure is fatal and names 
 
 Most families share one positional contract between the two implementations, and `tools/mmq_abi.py` states it once: `FixedGroupedForward`, `FixedGroupedBackward`, `GroupedForward`, `GroupedBackward`, `GroupedBackwardPair`, the serial `GroupedForwardPair` and `Ordinary{Forward,Backward}` declare the same names, kinds and order as the GGTensile artifacts they may be swapped with.
 
-One family does not. A `GroupedForwardPair` row-task kernel takes fourteen arguments from a GGTensile artifact - the task bank, then the expert count, the weight rows, the block count and the stride - and eleven from a HIP control, which takes the task bank, the activation rows and the stride. The difference is specialization, not capability: the HIP body is instantiated with its weight rows and block count as template constants, so those two runtime scalars, and the expert count they belong with, have nothing left to say. The same substitution appears elsewhere without a contract change, because the runtime argument stays in the ABI and is simply dead: `grouped_mmq_bf16_body` selects `fixed_shape ? fixed_* : runtime`, and every one of the eighteen deployed grouped-forward controls pins both.
+One family does not. A `GroupedForwardPair` row-task kernel takes fourteen arguments from a GGTensile artifact - the task bank, then the expert count, the weight rows, the block count and the stride - and eleven from a HIP kernel, which takes the task bank, the activation rows and the stride. The difference is specialization, not capability: the HIP body is instantiated with its weight rows and block count as template constants, so those two runtime scalars, and the expert count they belong with, have nothing left to say. The same substitution appears elsewhere without a contract change, because the runtime argument stays in the ABI and is simply dead: `grouped_mmq_bf16_body` selects `fixed_shape ? fixed_* : runtime`, and every one of the eighteen deployed grouped-forward kernels pins both.
 
-The kernarg buffer is positional and the driver does not compare it with the artifact, so a launcher that carries one list for both implementations writes the expert count into the activation-row slot and the weight rows into the qword that holds the expert stride. The launch then fails on the device with a memory-aperture violation rather than at packing time. The paired row-task launcher branches on the record's implementation for that reason, and a new control for an operation that until then only a GGTensile artifact served has to be checked against `tools/mmq_abi.py` the same way.
+The kernarg buffer is positional and the driver does not compare it with the artifact, so a launcher that carries one list for both implementations writes the expert count into the activation-row slot and the weight rows into the qword that holds the expert stride. The launch then fails on the device with a memory-aperture violation rather than at packing time. The paired row-task launcher branches on the record's implementation for that reason, and a new kernel for an operation that until then only a GGTensile artifact served has to be checked against `tools/mmq_abi.py` the same way.
 
 ## Exact public compatibility
 
 `M`, `N`, and `K` below are exact problem coordinates: `M` is the row count, `N` is the weight's `out_features` (its packed rows) and `K` is its `in_features` (the values per packed row), in both directions. Forward computes `[M,K] @ [N,K]^T -> [M,N]`. Backward computes the input gradient `[M,N] @ [N,K] -> [M,K]`. Both directions therefore list the same `(N,K)` for a quant type.
 
-The table lists every GGTensile key. A deployed ordinary dense problem outside it, such as the Q2_0, Q4_0, Q5_0, IQ4_NL, and IQ4_XS matrices, the extra shapes of the shared quant types, and the chunked Q5_K LM-head keys, is served by the HIP control its key selects. The Qwen3.8 matrices widen the deployed set with `(N,K)` in `{(12288,2560),(6144,2560),(10240,2560),(640,2560),(2560,640),(512,2560),(2560,6144)}` for Q2_0, Q3_K, Q4_K, Q5_K, Q6_K, Q4_0, Q5_0, Q8_0, IQ4_NL and IQ4_XS, and with `M in {64,128,256}`, `(N,K)=(248320,2560)` for the split-contraction Q5_K LM head in both directions. The two GatedDeltaNet output projections add `(2560,6144)` for Q3_K and IQ4_XS in both directions, which is what closes the last projection family that had no exact key, and `(2048,4096)` for Q3_K in the APEX-I-Mini checkpoint.
+The table lists every GGTensile key. A deployed ordinary dense problem outside it, such as the Q2_0, Q4_0, Q5_0, IQ4_NL, and IQ4_XS matrices, the extra shapes of the shared quant types, and the chunked Q5_K LM-head keys, is served by the HIP kernel its key selects. The Qwen3.8 matrices widen the deployed set with `(N,K)` in `{(12288,2560),(6144,2560),(10240,2560),(640,2560),(2560,640),(512,2560),(2560,6144)}` for Q2_0, Q3_K, Q4_K, Q5_K, Q6_K, Q4_0, Q5_0, Q8_0, IQ4_NL and IQ4_XS, and with `M in {64,128,256}`, `(N,K)=(248320,2560)` for the split-contraction Q5_K LM head in both directions. The two GatedDeltaNet output projections add `(2560,6144)` for Q3_K and IQ4_XS in both directions, which is what closes the last projection family that had no exact key, and `(2048,4096)` for Q3_K in the APEX-I-Mini checkpoint.
 
 A forward key and its backward key are selected independently. If a supported forward is used with an input requiring gradients, its corresponding backward key must also appear below.
 
-HIP control symbols spell the same letters, plus a tile geometry that follows the matrix instruction. A control that serves one shape spells a family key: a routed control `n<out_features>_k<in_features>`, the weight's own letters, identical for the forward and backward symbol of a family, and a fixed-group control `g<group count>_k<in_features>`. A dense control serves several shapes and carries only the trailing tags: `mt<row block>`, `nt<result columns, or the count of 16-column tiles>`, `ki<contraction stage, or its count>`, `j<token tile>`, `g<group count>`, `pad<LDS padding words>`, `sw<LDS swizzle chunk>`, `mw<m_tiles_per_wave>`, `s<split or stage count>` and `mb<min resident blocks>`.
+HIP kernel symbols spell the same letters, plus a tile geometry that follows the matrix instruction. A kernel that serves one shape spells a family key: a routed kernel `n<out_features>_k<in_features>`, the weight's own letters, identical for the forward and backward symbol of a family, and a fixed-group kernel `g<group count>_k<in_features>`. A dense kernel serves several shapes and carries only the trailing tags: `mt<row block>`, `nt<result columns, or the count of 16-column tiles>`, `ki<contraction stage, or its count>`, `j<token tile>`, `g<group count>`, `pad<LDS padding words>`, `sw<LDS swizzle chunk>`, `mw<m_tiles_per_wave>`, `s<split or stage count>` and `mb<min resident blocks>`.
 
-The instruction computes `D[M,N] = A[M,K] * B[K,N]`, so its `N` is the dimension a tile writes and its `K` the contraction it walks: a backward control writes `in_features` and contracts over `out_features`, which makes its `nt`/`ki` the transpose of the family key's `n`/`k`, while a forward control's letters agree. The contraction stage is never written as a bare `k`, so `k<value>` in a symbol means `in_features`.
+The instruction computes `D[M,N] = A[M,K] * B[K,N]`, so its `N` is the dimension a tile writes and its `K` the contraction it walks: a backward kernel writes `in_features` and contracts over `out_features`, which makes its `nt`/`ki` the transpose of the family key's `n`/`k`, while a forward kernel's letters agree. The contraction stage is never written as a bare `k`, so `k<value>` in a symbol means `in_features`.
 
 ### Ordinary MMQ
 
@@ -285,7 +285,7 @@ Correctness, benchmark, and sweep runs do not read a checkpoint. Packed weights 
 
 `public_deployment_cases()` returns one case per resolved public problem, and each case names the implementation the public launch selects for it:
 - `implementation="ggtensile"` when the GGTensile catalogs carry the key. This preference is deliberate: a tuned GGTensile kernel wins whenever one exists.
-- `implementation="hip"` otherwise: the key is served by a HIP control from the deployment catalog.
+- `implementation="hip"` otherwise: the key is served by a HIP kernel from the deployment catalog.
 
 The two are treated the same way where the surface is the same. `bench/` times prepared kernels: the activation quantization and the weight dequantization happen outside the timed window, and the compared implementations are the `baseline` BF16 `torch.mm` and the direct kernel (`--implementation hip` or `ggtensile`). It never benchmarks the public operator, because that surface includes the activation producer. Case selection therefore admits only keys with a prepared-kernel launch plan. A HIP-only key is exercised by the correctness tests and the sweep harnesses.
 

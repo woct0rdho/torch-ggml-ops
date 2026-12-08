@@ -26,13 +26,13 @@ The bank axis is the whole of the kernel change. On a grid plane the two banks r
 
 ## Address arithmetic sweep
 
-A disassembly sweep of every installed control scores integer multiplies and 64-bit address add pairs, and this body is one of only two deployed controls that carries forty or more integer multiplies: `40` of its `3335` instructions, about one percent. It is not an addressing dependency chain of the kind the Q6_K forward fix removed (`1.27-1.30x` for 128 multiplies per unrolled loop body), so no hoisting is warranted here.
+A disassembly sweep of every installed kernel scores integer multiplies and 64-bit address add pairs, and this body is one of only two deployed kernels that carries forty or more integer multiplies: `40` of its `3335` instructions, about one percent. It is not an addressing dependency chain of the kind the Q6_K forward fix removed (`1.27-1.30x` for 128 multiplies per unrolled loop body), so no hoisting is warranted here.
 
 ## Optimization log
 
 ### Initial grouped redesign
 
-The historical grouped baseline used eight waves, narrow N16/K16 ownership, scalar decode, and serial row work. The first four-wave tiled pair introduced exact `(N,K)=(512,2048)` ownership, cooperative decode, separate weight LDS images, pair accumulation, and one final BF16 store path per output. Representative B4/B16 points improved by roughly 8-14x over the generic baseline and beat AITER by about 2.1-2.9x in the early controls.
+The historical grouped baseline used eight waves, narrow N16/K16 ownership, scalar decode, and serial row work. The first four-wave tiled pair introduced exact `(N,K)=(512,2048)` ownership, cooperative decode, separate weight LDS images, pair accumulation, and one final BF16 store path per output. Representative B4/B16 points improved by roughly 8-14x over the generic baseline and beat AITER by about 2.1-2.9x in the early kernels.
 
 The small-row M64 body and the larger M128 body were both measured. Universal M128 ownership was rejected because uniform 64-row groups would become half-empty bounded tiles. Serial and row-task ownership were therefore evaluated as separate kernel variants.
 

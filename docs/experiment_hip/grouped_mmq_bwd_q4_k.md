@@ -24,7 +24,7 @@ The retained Q4_K bodies use an M128/N64 tile, a 32-wide contraction stage, thre
 
 ### Swizzle grain screen
 
-A tile-layout candidate (folding the writer's row bits above the reader's, see the Q2_0 pair record) was screened on this family. The comparison is void: the shared tile layout carried a defect that dropped the swizzle term for the default grain, so the control the candidate was measured against was itself regressed by roughly a fifth. The defect is repaired, the deployed control here is unchanged and reproduces its recorded rate, and no fold control is deployed.
+A tile-layout candidate (folding the writer's row bits above the reader's, see the Q2_0 pair record) was screened on this family. The comparison is void: the shared tile layout carried a defect that dropped the swizzle term for the default grain, so the kernel the candidate was measured against was itself regressed by roughly a fifth. The defect is repaired, the deployed kernel here is unchanged and reproduces its recorded rate, and no fold kernel is deployed.
 
 ### Staged row-task redesign
 
@@ -38,17 +38,17 @@ The deployed body is `150` VGPR / `24` SGPR / `4` KB LDS per stage against `216`
 
 ### Initial tiled kernel
 
-The generic grouped body used eight waves, N16/K16 ownership, scalar Q4 decode, and serial 128-row chunks. The first tiled Q4_K body established M128/N128/K32 ownership, width-16 decode, and sixteen-BF16 XOR LDS. It improved representative B4/B16 controls by 5-8x over the generic baseline.
+The generic grouped body used eight waves, N16/K16 ownership, scalar Q4 decode, and serial 128-row chunks. The first tiled Q4_K body established M128/N128/K32 ownership, width-16 decode, and sixteen-BF16 XOR LDS. It improved representative B4/B16 kernels by 5-8x over the generic baseline.
 
 M64/N64 bodies were added for small groups. Universal M128 ownership was rejected because uniform 64-row groups became half-empty. M-major row tasks were retained for large routes. N-major ordering nearly doubled B16 latency.
 
-### Row-task and tail controls
+### Row-task and tail kernels
 
 The row-task body improved the representative Q4_K B16 uniform point from `40.270 ms` to `35.821 ms`. Fixed 1,024-program traversal, runtime full/tail branching, and split full/tail task lists were rejected for timing or resources. The task setup is about `0.004 ms`, so it is not the residual bottleneck.
 
-Inactive-M suppression was applied around cotangent loads, WMMA, and stores while packed decode and barriers remained unconditional. It reduced Q4_K B4/B16 route costs by `5.27-11.60%` in the final controls and was retained. Q4 and Q5 share this consumer mechanism but retain separate decode/resource identities.
+Inactive-M suppression was applied around cotangent loads, WMMA, and stores while packed decode and barriers remained unconditional. It reduced Q4_K B4/B16 route costs by `5.27-11.60%` in the final kernels and was retained. Q4 and Q5 share this consumer mechanism but retain separate decode/resource identities.
 
-### Decode and layout controls
+### Decode and layout kernels
 
 Width-16 decode, Q4-specific scale/minimum reconstruction, and the sixteen-BF16 XOR layout were retained. K64, broad swizzles, two LDS buffers, decoded-weight caching, direct-to-VGPR, split-K, GSU, Stream-K, and persistent traversal were rejected. The remaining loss is repeated packed scale/minimum decode and limited reuse, not a saturated LDS interface.
 
@@ -64,7 +64,7 @@ Paired in one process, both orders, rotating route banks, both arms pinned by sy
 | B4 | -0.7 % / +0.6 % |
 | B16 | +1.4 % / -1.0 % |
 
-### Shared backward arithmetic controls
+### Shared backward arithmetic kernels
 
 The grouped backward campaign tested reduced-precision accumulation as a separate kernel mechanism. Direct BF16-C reached `0.86089` NRMSE at 513 rows and was rejected for accuracy. Full-N FP32 K32/K64 slabs reached 256 VGPRs with 647/2,069 spills and 1,568/5,248 private bytes and were rejected before timing. Pair-serial slabs reached `0.01343/0.00959` NRMSE and were 35.0%/82.9% slower. Row-normalized FP16-C reached `0.00723-0.00727` NRMSE. Even without its scale scan it was 33.3% slower.
 
@@ -72,7 +72,7 @@ The grouped backward campaign tested reduced-precision accumulation as a separat
 
 The deployed Q4_K row-task body uses 150 VGPR / 24 SGPR / 4096 B LDS per stage. The retired M128/N128 row-task body used 216 / 128 / 8192.
 
-The hoisted twin measures neutral on this decoder and is not deployed. The control still allocates 152 VGPR over three 4096 B stages.
+The hoisted twin measures neutral on this decoder and is not deployed. The kernel still allocates 152 VGPR over three 4096 B stages.
 
 ## Evidence
 
@@ -93,7 +93,7 @@ The hoisted twin measures neutral on this decoder and is not deployed. The contr
 ~/tmp/torch-ggml-ops/grouped_mmq_bwd_qwen_rowtask_tail_predicate_control_true_25.json
 ```
 
-The Q4 sparse and small-group controls that established the M64/M128 boundary are also retained:
+The Q4 sparse and small-group kernels that established the M64/M128 boundary are also retained:
 
 ```text
 ~/tmp/torch-ggml-ops/grouped_mmq_bwd_step3_s2.json

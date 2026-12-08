@@ -56,7 +56,7 @@ Every row is the deployed staged write-back at a pinned `2500 MHz`, with the sam
 
 ## Kernel implementation
 
-The retained Q4_K body uses four wave32 waves, `I=64`, `J=128`, and K256 packed reductions. Exact K256, K512, K2048, K2560, K4096, and K6144 wrappers fold packed-row bytes, block counts, and full-tile bounds. The K256 body is the only deployed control that writes its tile back through the staged epilogue.
+The retained Q4_K body uses four wave32 waves, `I=64`, `J=128`, and K256 packed reductions. Exact K256, K512, K2048, K2560, K4096, and K6144 wrappers fold packed-row bytes, block counts, and full-tile bounds. The K256 body is the only deployed kernel that writes its tile back through the staged epilogue.
 
 The Q8_1 F16_D4S4 producer emits four 32-value subblocks per 256-value Q4_K block.
 
@@ -80,7 +80,7 @@ Removing that factor requires coarsening the two quantization scales to a common
 
 ### Minimum-term precision measurement
 
-The minimum term was worth `7.4%`, so the fold's other gate is precision. It was measured on the deployed case's real weights and activations (`(32768,8192,2048)`, the qwen attention projection) with `~/tmp/torch-ggml-ops/r3_epilogue/r4_precision.py`, which reads the packed Q4_K blocks and the Q8_1 activation metadata exactly as the kernel's tiles carry them (`d = amax/127`, the block sum `s = d*sum(q)`), forms the exact term `T = minimum_w @ s_act`, and re-forms it with both factors quantized to int8 under a scale constant over a group of blocks. The main term of the same outputs is `w_scaled @ x`, so the output-level error of the fold is measured directly rather than estimated.
+The minimum term was worth `7.4%`, so the fold's other gate is precision. It was measured on the deployed case's real weights and activations (`(32768,8192,2048)`, the qwen attention projection) with `~/tmp/torch-ggml-ops/r3_epilogue/r4_precision.py`, which reads the packed Q4_K blocks and the Q8_1 activation metadata exactly as the control's tiles carry them (`d = amax/127`, the block sum `s = d*sum(q)`), forms the exact term `T = minimum_w @ s_act`, and re-forms it with both factors quantized to int8 under a scale constant over a group of blocks. The main term of the same outputs is `w_scaled @ x`, so the output-level error of the fold is measured directly rather than estimated.
 
 | quantization group | term relative error | output NRMSE | gate |
 | --- | ---: | ---: | --- |
@@ -106,7 +106,7 @@ The representative Qwen Q4_K redesign moved narrow M32768 from `48.332 ms` to `1
 
 ### Packed extraction, padding, and local reads
 
-Q4_K pre-layout controls reported a repeated `79.2%` LDS-bank-conflict metric. Eight BF16 values of row padding changed the K32 LDS stride from 64 to 80 bytes and improved three of four M32768 controls:
+Q4_K pre-layout kernels reported a repeated `79.2%` LDS-bank-conflict metric. Eight BF16 values of row padding changed the K32 LDS stride from 64 to 80 bytes and improved three of four M32768 kernels:
 
 | Shape | Unpadded | Padded | Decision |
 | --- | ---: | ---: | --- |
@@ -121,7 +121,7 @@ The four-shape padding bracket was measured at M32768: query `54.895 -> 46.295 m
 
 ### Exact Qwen bodies
 
-The exact Q4_K wrappers cover K512, K2048, and K4096. Exact specialization improved its generic controls by `3.60-31.39%` across the measured matrix. Q4_K query/narrow and attention-output bodies use shape-specific local-load and LDS choices. Shared-down has a distinct 16-BF16 layout because its K512 cost model differs.
+The exact Q4_K wrappers cover K512, K2048, and K4096. Exact specialization improved its generic kernels by `3.60-31.39%` across the measured matrix. Q4_K query/narrow and attention-output bodies use shape-specific local-load and LDS choices. Shared-down has a distinct 16-BF16 layout because its K512 cost model differs.
 
 The Q4_K path remains representation- and decode-bound at the lower margin. A transient BF16 materialization floor was slower even when real decode work was excluded, so another global tile or buffer sweep is not justified without a changed representation premise.
 
@@ -131,7 +131,7 @@ The epilogue metadata of this quant was hoisted out of the column loop in the sa
 
 ### K2560 and K6144 exact specialization and the wide tile
 
-The Qwen4-Exp and GatedDeltaNet shapes added two contraction lengths, `K=2560` and `K=6144` (ten and twenty-four `K=256` blocks per packed row). Exact specialization over the generic control is worth `3.6-11.9%` on the new shapes, in the same range as the K2048, K512 and K4096 wrappers: `1.086-1.119x` on the narrow `(512,2560)`, `1.046-1.083x` on the two Qwen4 GatedDeltaNet families, `1.038-1.046x` on the QSA output, and `1.079-1.095x` on the APEX-I-Mini `(4096,2048)`. The APEX-I-Mini `in_proj_qkv` `(8192,2048)` reuses the already-tabulated query shape and reproduces its rows.
+The Qwen4-Exp and GatedDeltaNet shapes added two contraction lengths, `K=2560` and `K=6144` (ten and twenty-four `K=256` blocks per packed row). Exact specialization over the generic kernel is worth `3.6-11.9%` on the new shapes, in the same range as the K2048, K512 and K4096 wrappers: `1.086-1.119x` on the narrow `(512,2560)`, `1.046-1.083x` on the two Qwen4 GatedDeltaNet families, `1.038-1.046x` on the QSA output, and `1.079-1.095x` on the APEX-I-Mini `(4096,2048)`. The APEX-I-Mini `in_proj_qkv` `(8192,2048)` reuses the already-tabulated query shape and reproduces its rows.
 
 The wide `I=128` dense tile that was built for the Q3_K shapes was rendered for this type as well and measured on the same points. It does not pay here either: `1.214x` slower on `(512,2560)` at `M=2048` and `1.066-1.068x` slower at `M=32768` on the three shapes with the largest activation re-read (`(2560,6144)`, `(10240,2560)`, `(6144,2560)`), so it is not deployed.
 
@@ -139,7 +139,7 @@ The retained Q4_K bodies are faster than the Q3_K record on the shapes the two s
 
 ### Where the forward bodies stand against the backward ones
 
-The forward and backward records have never been compared on identical work. Pairing each forward row `(M, N, K)` - contraction `K`, result width `N` - with the backward row of the same contraction and result width, the forward body was `0.65-0.79x` of the backward body on eighteen projection shapes (`21-24` TFLOPS against `30-36`), and ahead only where the backward orientation is the narrow-result/long-contraction one (up to `1.8x` on the shared-down rows). The bodies are not comparable in design: the forward body stages the packed weight blocks and multiplies them against a Q8_1 activation tile with `v_wmma_i32_16x16x16_iu8` (confirmed by disassembling all four sampled controls, including this type's `_hoisted` twin), while the backward body dequantizes into an LDS tile and multiplies in bf16. Two structural differences stand out.
+The forward and backward records have never been compared on identical work. Pairing each forward row `(M, N, K)` - contraction `K`, result width `N` - with the backward row of the same contraction and result width, the forward body was `0.65-0.79x` of the backward body on eighteen projection shapes (`21-24` TFLOPS against `30-36`), and ahead only where the backward orientation is the narrow-result/long-contraction one (up to `1.8x` on the shared-down rows). The bodies are not comparable in design: the forward body stages the packed weight blocks and multiplies them against a Q8_1 activation tile with `v_wmma_i32_16x16x16_iu8` (confirmed by disassembling all four sampled kernels, including this type's `_hoisted` twin), while the backward body dequantizes into an LDS tile and multiplies in bf16. Two structural differences stand out.
 
 First, occupancy. A J128 forward body addresses `38,400 B` of dynamic LDS - the launcher's request, and the true minimum for the uint8 SRAM layout - which fits three workgroups per WGP, i.e. twelve waves. The backward pipelined bodies use `16-18 KB` and run `24-28` waves. The forward profile matches an issue-bound kernel: `7.5 %` WMMA (Q3_K) to `18 %` (Q2_0), with `19.7 %` conversions for Q4_0 and the remainder in arithmetic, shifts, the epilogue and barriers.
 
@@ -179,7 +179,7 @@ A weight-tile pipeline - the backward stage order - was analyzed and not built. 
 
 The non-hoisted dense forward bodies write their tile back through `mmq_write_back_bf16`: the gfx11 C fragment gives a thread every other column of one output row, so the store is two bytes wide, a warp scatters sixteen rows per instruction, and every value is rounded in software because the compiler must pre-round before the truncating half store. Disassembled, that write-back is 657 instructions per thread - 64 stores, and roughly nine instructions of rounding and addressing each - and it is the same code for every type and every contraction length.
 
-A staged variant replaces it: the tile goes through LDS first, so the read side takes eight contiguous columns per lane, the store becomes one `global_store_b128`, and the rounding becomes one packed `__float22bfloat162_rn`. The exact-tile controls have fixed shapes, so the staged path carries no boundary work at all. It reproduces the plain write-back bitwise. Measured on the same build of both bodies:
+A staged variant replaces it: the tile goes through LDS first, so the read side takes eight contiguous columns per lane, the store becomes one `global_store_b128`, and the rounding becomes one packed `__float22bfloat162_rn`. The exact-tile kernels have fixed shapes, so the staged path carries no boundary work at all. It reproduces the plain write-back bitwise. Measured on the same build of both bodies:
 
 | epilogue | instructions | stores |
 | --- | ---: | ---: |
@@ -195,7 +195,7 @@ The wall clock barely follows. Eight repeats per block in both measurement order
 | Q8_0 `(32768, 1024, 4096)` | 30.36 | 30.73 | `+1.24 %` |
 | Q6_K `(32768, 2560, 6144)` | 17.90 | 18.00 | `+0.59 %` |
 
-The control band there is `+/- 2.6 %`, so none of those rows could resolve a `1-3 %` effect. Re-measured at the pin with a log-time confidence interval instead of a percentage gate, the staged write-back wins on every shape. Candidate first, so a negative gap means the candidate is faster. Both measurement orders, sample count from a `200 ms` per-arm budget:
+The kernel band there is `+/- 2.6 %`, so none of those rows could resolve a `1-3 %` effect. Re-measured at the pin with a log-time confidence interval instead of a percentage gate, the staged write-back wins on every shape. Candidate first, so a negative gap means the candidate is faster. Both measurement orders, sample count from a `200 ms` per-arm budget:
 
 | body | M | gap | 95 % CI | verdict |
 | --- | ---: | ---: | --- | --- |
@@ -220,7 +220,7 @@ The control band there is `+/- 2.6 %`, so none of those rows could resolve a `1-
 
 So the earlier "neutral" answer was the measurement band, not the epilogue: the staged write-back is worth `0.9-6.0 %` on this type and it now ships on every dense forward body, the hyper-connection one included. The instruction-bound argument still holds - the epilogue is a small share of the work - but the share is large enough to see once the clock and the comparison are honest. What is left is latency and occupancy - the body addresses `38,400 B` of dynamic LDS and runs three workgroups per WGP - which the tile and layout sweeps above already failed to move.
 
-The staged body stays in `csrc/mmq_core.cuh` behind `MMQ_EPILOGUE_STAGED` with its `staged_epilogue` catalog flag, because it is exact, bitwise identical and free at build time. The K256 hyper-connection body is the one deployed control that sets it.
+The staged body stays in `csrc/mmq_core.cuh` behind `MMQ_EPILOGUE_STAGED` with its `staged_epilogue` catalog flag, because it is exact, bitwise identical and free at build time. The K256 hyper-connection body is the one deployed kernel that sets it.
 
 ### Qwen4-35B-A3B hyper-connection `up` at K=256
 
@@ -335,7 +335,7 @@ It reproduces the full-stage body bitwise, and it is slower:
 | Q8_0 `(2048, 1024, 4096)` | 30.76 TF | 26.78 TF (`-12.92 %`) | 28.86 TF (`-3.28 %`) | `-7.21 %` |
 | Q8_0 `(32768, 4096, 2048)` | 29.99 TF | 29.05 TF (`-3.11 %`) | 29.11 TF (`-2.83 %`) | `-0.21 %` |
 
-Halving the stage costs `2-3 %` on its own - the loader and the dot each run twice as often for the same bytes - and the fourth workgroup pays nothing back, and on the smallest row set it costs another `7 %`. Together with the workgroup-inflation curve this locates the curve's shape: going from three workgroups down to two is expensive (`9-24 %`), but at three the body is already past the steep part, and the only way found to reach four - a smaller tile or a shorter stage - costs more than the extra waves return. The half-stage body stays in the tree behind its macro because it is exact, verified bitwise and inert for every deployed control, and because it is the only working four-workgroup forward body a future shape can start from.
+Halving the stage costs `2-3 %` on its own - the loader and the dot each run twice as often for the same bytes - and the fourth workgroup pays nothing back, and on the smallest row set it costs another `7 %`. Together with the workgroup-inflation curve this locates the curve's shape: going from three workgroups down to two is expensive (`9-24 %`), but at three the body is already past the steep part, and the only way found to reach four - a smaller tile or a shorter stage - costs more than the extra waves return. The half-stage body stays in the tree behind its macro because it is exact, verified bitwise and inert for every deployed kernel, and because it is the only working four-workgroup forward body a future shape can start from.
 
 ## Resources
 
@@ -364,13 +364,13 @@ Retained Q4_K J128 bodies use `223 VGPR / 28-29 SGPR / 38,400 B LDS`. The K256 s
 ~/tmp/torch-ggml-ops/mmq_fwd_final_components.txt
 ```
 
-The Qwen4-Exp and GatedDeltaNet points come from outside the public case list, because those shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, the same paired timing as the official protocol, and the same pinned `2500 MHz` clock as the table above:
+The Qwen4-Exp and GatedDeltaNet points are HIP-selected public cases: those shapes have no GGTensile problem key, so the deployment table serves them with HIP kernels. The harness launches the selected HIP body directly rather than through the public operator, whose window would include the activation producer. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, the same paired timing as the official protocol, and the same pinned `2500 MHz` clock as the table above:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q4k_v1.txt
 ```
 
-The shared dense-forward controls used to qualify the exact Q4 body are also retained here:
+The shared dense-forward kernels used to qualify the exact Q4 body are also retained here:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_fwd_baseline_primary_sequential.json

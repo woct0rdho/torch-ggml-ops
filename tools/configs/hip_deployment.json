@@ -4,7 +4,7 @@
     {
       "operation": "FixedGroupedBackward",
       "quant_type": "Q8_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 1024,
@@ -28,7 +28,7 @@
     {
       "operation": "FixedGroupedForward",
       "quant_type": "Q8_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 1024,
@@ -52,7 +52,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q3_K",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 512,
@@ -238,7 +238,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q4_K",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 512,
@@ -442,7 +442,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q5_K",
-      "controls": [
+      "kernels": [
         {
           "m": 64,
           "n": 248320,
@@ -592,7 +592,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q6_K",
-      "controls": [
+      "kernels": [
         {
           "m": 64,
           "n": 248320,
@@ -724,7 +724,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q8_0",
-      "controls": [
+      "kernels": [
         {
           "m": 32,
           "n": 129280,
@@ -958,7 +958,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q3_K",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 512,
@@ -1144,7 +1144,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q4_K",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 512,
@@ -1348,7 +1348,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q5_K",
-      "controls": [
+      "kernels": [
         {
           "m": 64,
           "n": 248320,
@@ -1504,7 +1504,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q6_K",
-      "controls": [
+      "kernels": [
         {
           "m": 64,
           "n": 248320,
@@ -1636,7 +1636,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q8_0",
-      "controls": [
+      "kernels": [
         {
           "m": 32,
           "n": 129280,
@@ -1870,7 +1870,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q2_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 640,
@@ -1966,7 +1966,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q4_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -1990,7 +1990,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "Q5_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -2014,7 +2014,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "IQ4_NL",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -2038,7 +2038,7 @@
     {
       "operation": "OrdinaryForward",
       "quant_type": "IQ4_XS",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 512,
@@ -2170,7 +2170,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q2_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 12288,
@@ -2266,7 +2266,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q4_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -2290,7 +2290,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "Q5_0",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -2314,7 +2314,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "IQ4_NL",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 2560,
@@ -2338,7 +2338,7 @@
     {
       "operation": "OrdinaryBackward",
       "quant_type": "IQ4_XS",
-      "controls": [
+      "kernels": [
         {
           "m": 2048,
           "n": 12288,

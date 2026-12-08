@@ -31,9 +31,9 @@ Removing the entire Q5_K decode arithmetic buys nothing, and the same ablation o
 
 The generic grouped baseline used eight waves, narrow N16/K16 ownership, scalar decode, and serial row chunks. The Q5 path was rebuilt on the four-wave tiled decoder used for Q4_K, then specialized for Q5 low/high payload reconstruction. Exact shape specialization removed generic bounds and address state.
 
-### J and route-shape controls
+### J and route-shape kernels
 
-The coefficient-only full campaign screened J16, J32, J64, J80, J128, row-task ownership, and linked tail policies. Q5 retained current J64/J32 ownership. Missing geometries either failed resources or timing. A universal row-task swizzle8 policy improved large row-task controls but regressed small B1 routes by `5.6-22.5%`, so it was not applied globally.
+The coefficient-only full campaign screened J16, J32, J64, J80, J128, row-task ownership, and linked tail policies. Q5 retained current J64/J32 ownership. Missing geometries either failed resources or timing. A universal row-task swizzle8 policy improved large row-task kernels but regressed small B1 routes by `5.6-22.5%`, so it was not applied globally.
 
 Q5 high-bit reconstruction raises register pressure. The remaining loss is decoder work rather than an untested generic launch ordering. Width-8 decode, M256/N64, broad inactive-M suppression, N-major tasks, split task lists, two-LDS caches, split-K, Stream-K, and persistent workgroups are closed.
 

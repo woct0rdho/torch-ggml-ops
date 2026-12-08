@@ -53,7 +53,7 @@ class SignedInt8ForwardLowering:
     def _body_signed_int8_direct_global(
         self, physical: SignedInt8DirectPhysicalPlan
     ) -> str:
-        """Lower the isolated one-wave signed-int8 direct-global control."""
+        """Lower the isolated one-wave signed-int8 direct-global kernel."""
         asm = Assembly()
         registers = physical.registers
         name = self.context.kernel_name

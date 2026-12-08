@@ -26,15 +26,15 @@ The retained pair bodies use an N64 x M128 tile, a 32-wide contraction stage, tw
 
 The decoded tile is written down its rows: a thread decodes sixteen consecutive output columns of one packed row, so its sixteen stores advance by the contraction stride while every lane starts at the same column. The plain chunk XOR (`chunk = (column / 4) ^ (row & 7)`) therefore gives the writer only the row bits the fragment reader also uses, and the counter run on the deployed Q2_0 pair body of the same shape reports `LDSBankConflict 58.75 %`. Folding the row bits one sixteen-row step above the low ones (`row ^ (row >> 4)`) adds the writer's row step without moving the reader's. The change is layout-only and the body is bit-identical to the deployed one (`max|base-candidate| 0.0` against the BF16 product for both).
 
-Paired against the previous control in one process, both orders, rotating banks, and with both arms pinned by symbol:
+Paired against the previous kernel in one process, both orders, rotating banks, and with both arms pinned by symbol:
 
-| Route | against the previous control |
+| Route | against the previous kernel |
 | --- | ---: |
 | B1 | +1.6 % / +1.5 % |
 | B4 | +2.8 % / +3.0 % |
 | B16 | +3.6 % / +3.7 % |
 
-The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their controls are removed.
+The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their kernels are removed.
 
 ### Staged pair redesign
 
@@ -48,7 +48,7 @@ The staged body is `208` VGPR / `28` SGPR / `16` KB LDS against `219`/`54`/`8` K
 
 The tiled pair body switched to four-wave N64/K32 ownership, cooperative lookup/sign/scale decode, padded/format-specific LDS staging, and fused accumulation. It won all measured Qwen pair points against AITER.
 
-### Bounded extraction and layout controls
+### Bounded extraction and layout kernels
 
 Width-16 decode shares grid, sign, and scale work across natural packed groups. Width-8 duplicated scale work and loader groups and was rejected. Reducing N to N64 relieved pair register pressure and improved representative large-route points. A universal M256/N64 body added state and regressed B4/B16.
 
@@ -72,7 +72,7 @@ Paired in one process, both orders, rotating route banks, both arms pinned by sy
 | B4 | +0.9 % / +1.0 % |
 | B16 | +0.7 % / +0.7 % |
 
-### Shared backward arithmetic controls
+### Shared backward arithmetic kernels
 
 The grouped backward campaign tested reduced-precision accumulation as a separate kernel mechanism. Direct BF16-C reached `0.86089` NRMSE at 513 rows and was rejected for accuracy. Full-N FP32 K32/K64 slabs reached 256 VGPRs with 647/2,069 spills and 1,568/5,248 private bytes and were rejected before timing. Pair-serial slabs reached `0.01343/0.00959` NRMSE and were 35.0%/82.9% slower. Row-normalized FP16-C reached `0.00723-0.00727` NRMSE. Even without its scale scan it was 33.3% slower. The fused IQ2_S pair therefore retains one FP32 accumulation and one BF16 rounding per output.
 
@@ -138,7 +138,7 @@ The wide B16 body allocates 248 VGPR / 32768 B LDS.
 ~/tmp/torch-ggml-ops/grouped-bwd-production-final-correctness.json
 ```
 
-The pair-specific source artifacts include the exact N64 comparison and the rejected width/swizzle controls:
+The pair-specific source artifacts include the exact N64 comparison and the rejected width/swizzle kernels:
 
 ```text
 ~/tmp/torch-ggml-ops/grouped_mmq_bwd_step7_iq2_pair_n64.json

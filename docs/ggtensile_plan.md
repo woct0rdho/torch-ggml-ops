@@ -222,7 +222,7 @@ Structural moves should preserve source and executable identity. Canonical ident
 
 Timing selects winners. Static counts, disassembly, counters, occupancy, and resources explain a result but never promote a slower exact key. There is no fixed percentage threshold. A selected kernel must show repeatable improvement under its declared exact workload and controls.
 
-HIP kernels or other implementations may be used as offline correctness/performance controls. They are not generator dependencies and cannot act as a deployment fallback for a GGTensile key.
+HIP kernels or other implementations may be used as offline correctness/performance controls. They are not generator dependencies, and no GGTensile problem key is ever served by one at runtime. Where the deployment table selects a HIP kernel for a public key, that is a deployment decision recorded outside the generator: such a key has no GGTensile artifact, and the HIP kernel serving it is a deployed kernel rather than a control.
 
 ## Determinism and verification
 

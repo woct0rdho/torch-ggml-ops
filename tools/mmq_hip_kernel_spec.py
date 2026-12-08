@@ -1,9 +1,9 @@
-"""The HIP control catalog: which body serves which key, and how it is built.
+"""The HIP kernel catalog: which body serves which key, and how it is built.
 
 `tools/configs/hip_deployment.json` is the single source of truth for the
 deployed matrix: its families and routed tables name the body each exact key
 selects, and its `helpers` list names the bodies the direct launchers use
-outside a key. `tools/configs/hip_control_catalog.json` holds the build
+outside a key. `tools/configs/hip_kernel_catalog.json` holds the build
 parameters of those bodies and of the candidates a running screen needs, one
 record per symbol.
 
@@ -38,7 +38,7 @@ from tools.mmq_bundle_wrapper_source import (
 
 _CONFIG_DIR = Path(__file__).resolve().parent / "configs"
 DEPLOYMENT_PATH = _CONFIG_DIR / "hip_deployment.json"
-CATALOG_PATH = _CONFIG_DIR / "hip_control_catalog.json"
+CATALOG_PATH = _CONFIG_DIR / "hip_kernel_catalog.json"
 
 _CONFIG_TYPES: dict[str, Any] = {
     "dense_backward": DenseBackwardConfig,
@@ -49,7 +49,7 @@ _CONFIG_TYPES: dict[str, Any] = {
 
 
 @dataclass(frozen=True)
-class HIPControlSpec:
+class HIPKernelSpec:
     symbol: str
     config: (
         ForwardConfig | DenseBackwardConfig | GroupedBackwardConfig | SplitKReduceConfig
@@ -57,10 +57,10 @@ class HIPControlSpec:
 
     @property
     def filename(self) -> str:
-        return control_filename(self.symbol)
+        return kernel_filename(self.symbol)
 
 
-def control_filename(symbol: str) -> str:
+def kernel_filename(symbol: str) -> str:
     return f"{symbol}.hsaco"
 
 
@@ -87,8 +87,8 @@ def retained_symbols() -> frozenset[str]:
     payload = _payload(DEPLOYMENT_PATH)
     symbols = set(payload.get("helpers", ()))
     for family in payload.get("families", ()):
-        for control in family.get("controls", ()):
-            symbols.add(control["symbol"])
+        for kernel in family.get("kernels", ()):
+            symbols.add(kernel["symbol"])
     for family in payload.get("routed", ()):
         for rule in family.get("rules", ()):
             symbols.add(rule["symbol"])
@@ -123,16 +123,16 @@ def _config(record: dict[str, Any]) -> Any:
 
 
 @lru_cache(maxsize=1)
-def hip_control_specs() -> tuple[HIPControlSpec, ...]:
+def hip_kernel_specs() -> tuple[HIPKernelSpec, ...]:
     """Return the catalog entries the bundle compiles."""
 
     records = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     specs = tuple(
-        HIPControlSpec(record["symbol"], _config(record)) for record in records
+        HIPKernelSpec(record["symbol"], _config(record)) for record in records
     )
     symbols = [spec.symbol for spec in specs]
     if len(symbols) != len(set(symbols)):
-        raise ValueError("HIP control symbols must be unique")
+        raise ValueError("HIP kernel symbols must be unique")
     missing = sorted(retained_symbols() - set(symbols))
     if missing:
         raise ValueError(
@@ -142,5 +142,5 @@ def hip_control_specs() -> tuple[HIPControlSpec, ...]:
     return specs
 
 
-def render_control(spec: HIPControlSpec) -> str:
+def render_kernel(spec: HIPKernelSpec) -> str:
     return render_wrapper(spec.symbol, spec.config)

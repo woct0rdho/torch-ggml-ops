@@ -4,7 +4,7 @@ One module answers, per operation and implementation: which module to build,
 which auxiliary inputs a launch needs (a quantized activation workspace, a
 device row-task bank), how large the caller-owned outputs are, and how to
 launch. `bench.benchmark_kernels` and `tools.mmq_deployment_runner` both consume
-it, so a new control, workspace or task bank is wired once instead of once per
+it, so a new kernel, workspace or task bank is wired once instead of once per
 caller.
 
 A launcher is case-scoped: modules, workspaces and route-independent state are
@@ -42,13 +42,13 @@ from tools.ggtensile.model import ProblemSize
 from tools.mmq_bundle_wrapper_source import DenseBackwardConfig
 from tools.mmq_deployment_cases import DeploymentCase
 from tools.mmq_hip_deployment import (
-    control_inventory,
+    kernel_inventory,
     split_k_chunk,
 )
 from tools.mmq_hip_launchers import (
-    build_backward_control,
-    build_backward_pair_control,
-    build_forward_pair_control,
+    build_backward_kernel,
+    build_backward_pair_kernel,
+    build_forward_pair_kernel,
     quantizer_module,
 )
 from tools.mmq_hip_plan import (
@@ -250,7 +250,7 @@ class Launcher:
                     inputs[0], weights[0], outputs[0], tasks, stream=stream
                 )
 
-        # The standalone controls launch one projection each. The exact
+        # The standalone kernels launch one projection each. The exact
         # bundled module launches both projections in one call. Both derive the
         # routed row count themselves.
 
@@ -496,7 +496,7 @@ def build_launcher(
             assert plan is not None and geometry is not None
             split_slices = plan.split_slices
             if split_slices:
-                split_config = control_inventory()[plan.symbol].config
+                split_config = kernel_inventory()[plan.symbol].config
                 assert isinstance(split_config, DenseBackwardConfig)
                 split_module = stack.enter_context(
                     HipOrdinaryBackwardSplitKModule(
@@ -565,7 +565,7 @@ def build_launcher(
                 assert plan is not None
                 modules.append(
                     stack.enter_context(
-                        build_backward_pair_control(
+                        build_backward_pair_kernel(
                             plan.symbol,
                             case.quant_type,
                             plan.ownership is Ownership.DEVICE_ROW_TASKS,
@@ -591,7 +591,7 @@ def build_launcher(
                 assert plan is not None
                 modules.append(
                     stack.enter_context(
-                        build_backward_control(
+                        build_backward_kernel(
                             plan.symbol,
                             plan.ownership is Ownership.DEVICE_ROW_TASKS,
                             root,
@@ -619,7 +619,7 @@ def build_launcher(
             assert plan is not None
             modules.append(
                 stack.enter_context(
-                    build_forward_pair_control(
+                    build_forward_pair_kernel(
                         plan.symbol, case.out_features, case.in_features, root
                     )
                 )

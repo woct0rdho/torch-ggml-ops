@@ -72,7 +72,7 @@ Current-and-next packed-weight prefetch was rejected by the selected DepthU64 de
 
 A dedicated M64/N256 DepthU64 attempt first exposed a register-planner collision: decoder row pointers occupied `v200:v207`, overlapping the LDS and quantization state registers. The planner repair moved state to `v208` and `v209`. the repaired artifact inspected cleanly at 230 VGPRs, 17 SGPRs, 36,864 LDS bytes, 64 WMMAs, and two barriers.
 
-The repaired B1 kernel wrote every output element with finite values, but its normalized RMSE against the HIP control was approximately `1.4149`. The fragment ownership or N-tile addressing for sixteen N repeats was therefore incorrect. The repaired identity was rejected before timing.
+The repaired B1 kernel wrote every output element with finite values, but its normalized RMSE against the HIP kernel was approximately `1.4149`. The fragment ownership or N-tile addressing for sixteen N repeats was therefore incorrect. The repaired identity was rejected before timing.
 
 ### BF16 store and clause variants
 

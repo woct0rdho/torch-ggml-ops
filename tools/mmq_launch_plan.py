@@ -22,9 +22,9 @@ from tools.mmq_bundle_wrapper_source import (
     ForwardKind,
 )
 from tools.mmq_hip_deployment import (
-    GroupedForwardControl,
-    control_inventory,
-    select_hip_control,
+    GroupedForwardKernel,
+    kernel_inventory,
+    select_hip_kernel,
 )
 from tools.mmq_ownership import Ownership
 from tools.mmq_quant_formats import packed_blocks_per_row, packed_row_bytes
@@ -133,17 +133,17 @@ def hip_plan(
     if operation in {"OrdinaryForward", "OrdinaryBackward"} or operation.startswith(
         "Fixed"
     ):
-        control = select_hip_control(
+        kernel = select_hip_kernel(
             operation, quant_type, rows, out_features, in_features
         )
-        symbol = control.symbol
+        symbol = kernel.symbol
     elif operation in {"GroupedForward", "GroupedForwardPair"} or operation in {
         "GroupedBackward",
         "GroupedBackwardPair",
     }:
-        from tools.mmq_hip_deployment import select_routed_control
+        from tools.mmq_hip_deployment import select_routed_kernel
 
-        symbol = select_routed_control(
+        symbol = select_routed_kernel(
             operation, quant_type, out_features, in_features, rows, route_entries
         ).symbol
     else:
@@ -161,7 +161,7 @@ def launch_plan(
 ) -> LaunchPlan:
     """Return the HIP launch plan of one deployed problem.
 
-    Every branch reads the geometry from the control that serves the key - the
+    Every branch reads the geometry from the kernel that serves the key - the
     same accessor the deployment generator uses - so the plan and the generated
     record cannot drift apart. The arguments are the key's fields rather than a
     case object, because the deployment case is built from this module's caller
@@ -169,19 +169,19 @@ def launch_plan(
     """
 
     if operation in {"OrdinaryForward", "OrdinaryBackward"}:
-        control = select_hip_control(
+        kernel = select_hip_kernel(
             operation, quant_type, rows, out_features, in_features
         )
-        grid, block, shared = control.launch_configuration(
+        grid, block, shared = kernel.launch_configuration(
             rows, out_features, in_features
         )
-        config = control_inventory()[control.symbol].config
+        config = kernel_inventory()[kernel.symbol].config
         split_slices = (
             int(config.split_k) if isinstance(config, DenseBackwardConfig) else 0
         )
         return LaunchPlan(
             operation=operation,
-            symbol=control.symbol,
+            symbol=kernel.symbol,
             ownership=Ownership.SERIAL,
             grid_x=grid[0],
             grid_y=grid[1],
@@ -192,15 +192,15 @@ def launch_plan(
             split_slices=split_slices,
         )
     if operation in {"FixedGroupedForward", "FixedGroupedBackward"}:
-        control = select_hip_control(
+        kernel = select_hip_kernel(
             operation, quant_type, rows, out_features, in_features
         )
-        grid, block, shared = control.launch_configuration(
+        grid, block, shared = kernel.launch_configuration(
             rows, out_features, in_features
         )
         return LaunchPlan(
             operation=operation,
-            symbol=control.symbol,
+            symbol=kernel.symbol,
             ownership=Ownership.SERIAL,
             grid_x=grid[0],
             grid_y=grid[1],
@@ -210,13 +210,13 @@ def launch_plan(
             dynamic_shared_bytes=shared,
         )
     if operation in {"GroupedForward", "GroupedForwardPair"}:
-        config = control_inventory()[symbol].config
+        config = kernel_inventory()[symbol].config
         if not isinstance(config, ForwardConfig) or config.kind not in {
             ForwardKind.GROUPED_SERIAL,
             ForwardKind.GROUPED_ROW_TASK,
         }:
             raise ValueError(f"{symbol} is not a routed grouped-forward body")
-        grouped = GroupedForwardControl(symbol, control_inventory()[symbol])
+        grouped = GroupedForwardKernel(symbol, kernel_inventory()[symbol])
         grid, block, shared = grouped.launch_configuration(out_features, 1)
         device_row_tasks = config.kind is ForwardKind.GROUPED_ROW_TASK
         return LaunchPlan(
@@ -236,17 +236,17 @@ def launch_plan(
             row_task_rows=config.j if device_row_tasks else 0,
         )
     if operation in {"GroupedBackward", "GroupedBackwardPair"}:
-        from tools.mmq_hip_grouped_bwd import InstalledGroupedBackwardRowTaskControl
+        from tools.mmq_hip_grouped_bwd import InstalledGroupedBackwardRowTaskKernel
         from tools.mmq_hip_grouped_pair_bwd import (
-            InstalledGroupedBackwardPairRowTaskControl,
+            InstalledGroupedBackwardPairRowTaskKernel,
         )
 
-        control_type = (
-            InstalledGroupedBackwardPairRowTaskControl
+        kernel_type = (
+            InstalledGroupedBackwardPairRowTaskKernel
             if operation == "GroupedBackwardPair"
-            else InstalledGroupedBackwardRowTaskControl
+            else InstalledGroupedBackwardRowTaskKernel
         )
-        grid, block, shared, row_task_rows = control_type.record_geometry(
+        grid, block, shared, row_task_rows = kernel_type.record_geometry(
             symbol, out_features, in_features
         )
         return LaunchPlan(

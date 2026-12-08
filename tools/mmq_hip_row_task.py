@@ -1,4 +1,4 @@
-"""Device-only row-task descriptors shared by the grouped controls.
+"""Device-only row-task descriptors shared by the grouped kernels.
 
 The setup kernel turns cumulative route offsets into explicit
 `(expert, row_start, row_end)` tasks, one task per `row_task_rows` rows of each

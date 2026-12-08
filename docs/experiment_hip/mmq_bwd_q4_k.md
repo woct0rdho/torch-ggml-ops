@@ -76,7 +76,7 @@ Contraction 256 is new for this type and needed no new body: the existing pipeli
 
 ### Split-K on the 256-wide key
 
-The 256-wide result leaves only four result blocks per row block, so the key looked like the textbook case for a split contraction: `M=2048` runs 64 workgroups on hardware that holds about 120. Nine split-K controls were built from the deployed pipelined body (`mw2`, `ki=64`, padding and swizzle forms, `s = 2/4/8/16/32`), each with the exact `8192` contraction bound the pipelined split template needs, and screened against the non-split body at all three row counts. Every one of them lost, and by a wide margin:
+The 256-wide result leaves only four result blocks per row block, so the key looked like the textbook case for a split contraction: `M=2048` runs 64 workgroups on hardware that holds about 120. Nine split-K kernels were built from the deployed pipelined body (`mw2`, `ki=64`, padding and swizzle forms, `s = 2/4/8/16/32`), each with the exact `8192` contraction bound the pipelined split template needs, and screened against the non-split body at all three row counts. Every one of them lost, and by a wide margin:
 
 | slices | `M=2048` gap | `M=8192` gap | `M=32768` gap |
 | ---: | ---: | ---: | ---: |
@@ -172,11 +172,11 @@ The swizzle twin also beats the `_k2048` body that those two wide shapes deploy 
 
 The first redesign replaced scalar 16x16 ownership with four wave32 waves, multiple accumulators, cooperative packed decode, and LDS-staged weights. The common retained geometry is 128x128/K32. Early global J64 and larger ownership alternatives lost reuse, parallelism, or residency.
 
-Q4_K shape-specific controls retain padded vector local loads for query/narrow and a 16-BF16 XOR layout for shared down. Shared-down K512 is a distinct cost model and does not inherit the query layout.
+Q4_K shape-specific kernels retain padded vector local loads for query/narrow and a 16-BF16 XOR layout for shared down. Shared-down K512 is a distinct cost model and does not inherit the query layout.
 
 ### Padding and local-load experiments
 
-Pre-layout Q4_K controls reported a repeated `79.2%` LDS-bank-conflict metric. Eight BF16 values of row padding changed the K32 stride from 64 to 80 bytes and improved query, narrow, and attention-output representative points, while shared down regressed:
+Pre-layout Q4_K kernels reported a repeated `79.2%` LDS-bank-conflict metric. Eight BF16 values of row padding changed the K32 stride from 64 to 80 bytes and improved query, narrow, and attention-output representative points, while shared down regressed:
 
 | Shape | Unpadded | Padded | Decision |
 | --- | ---: | ---: | --- |
@@ -185,11 +185,11 @@ Pre-layout Q4_K controls reported a repeated `79.2%` LDS-bank-conflict metric. E
 | Attention output | 26.875 ms | 23.177 ms | retain typed padding |
 | Shared down | 5.261 ms | 5.389 ms | reject padding for this body |
 
-Explicit aligned fragment loads helped narrow Q3_K and attention-output Q4_K but regressed query Q4_K, Q5_K, and shared-down controls. Lower instruction count did not predict lower event time or LDS stalls.
+Explicit aligned fragment loads helped narrow Q3_K and attention-output Q4_K but regressed query Q4_K, Q5_K, and shared-down kernels. Lower instruction count did not predict lower event time or LDS stalls.
 
 ### Pipeline and exact-shape work
 
-The true two-buffer decoded-weight pipeline reduced aggregate wave cycles and wait/barrier stalls in the selected controls. It required a live-range repair after K64 reused addresses still needed by later WMMA pairs. The corrected handoff is exact at K32, K64, K96, and K512.
+The true two-buffer decoded-weight pipeline reduced aggregate wave cycles and wait/barrier stalls in the selected kernels. It required a live-range repair after K64 reused addresses still needed by later WMMA pairs. The corrected handoff is exact at K32, K64, K96, and K512.
 
 Exact-shape simplifications removed dead dimension loads, shortened address state, strength-reduced power-of-two strides, removed a fixed final `s_nop 7`, and normalized packed Q4 nibbles once per dword. These changes are resource-neutral or reducing and preserve the 40-byte ABI and output order.
 
@@ -284,7 +284,7 @@ The original campaign evidence is:
 ~/tmp/torch-ggml-ops/mmq_bwd_qwen_qb0_folded_25.json
 ```
 
-Additional retained Q4 controls include the generic/exact DeepSeek build bracket and the Qwen baseline matrix:
+Additional retained Q4 kernels include the generic/exact DeepSeek build bracket and the Qwen baseline matrix:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_bwd_baseline_primary_sequential.json

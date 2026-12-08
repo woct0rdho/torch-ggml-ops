@@ -1,8 +1,8 @@
 """Launch machinery for compiled MMQ kernels.
 
-Covers the GGTensile bundle artifacts and the installed HIP controls alike: the
+Covers the GGTensile bundle artifacts and the installed HIP kernels alike: the
 shared HIP module lifetime, the family launchers the benchmark and the
-deployment runner use, and the installed-control wrappers that the HIP
+deployment runner use, and the installed-kernel wrappers that the HIP
 deployment catalog selects. Artifact lookup goes through `tools.mmq_hip_paths`.
 """
 
@@ -59,7 +59,7 @@ from tools.mmq_abi import (
     ORDINARY_FORWARD_ABI,
     Q8_1_QUANTIZER_ABI,
 )
-from tools.mmq_hip_paths import locate_control
+from tools.mmq_hip_paths import locate_kernel
 from tools.mmq_quant_formats import (
     BACKWARD_QUANT_FORMATS,
     Q8_1_F16_D2S6_BLOCK_BYTES,
@@ -76,12 +76,12 @@ class HIPRuntimeError(RuntimeError):
 
 # The widest row tile a forward body can ask for is 128 rows, and a fragment
 # body addresses its whole row tile at once, so one padded tile covers every
-# fragment control's last partial tile.
+# fragment kernel's last partial tile.
 Q8_1_FRAGMENT_ROW_PAD = 128
 
 
 def _resolve_code_object(code_object: Path, kernel_name: str) -> Path:
-    located = locate_control(kernel_name, code_object)
+    located = locate_kernel(kernel_name, code_object)
     if located is not None:
         return located
     if code_object.is_dir():
@@ -91,20 +91,20 @@ def _resolve_code_object(code_object: Path, kernel_name: str) -> Path:
     raise HIPRuntimeError(f"code object does not exist: {code_object}")
 
 
-def find_control(symbol: str, code_object: Path | None = None) -> Path:
-    """Return the artifact path of one installed HIP control, failing closed.
+def find_kernel(symbol: str, code_object: Path | None = None) -> Path:
+    """Return the artifact path of one installed HIP kernel, failing closed.
 
-    An explicit `code_object` may be the artifact itself or a control
-    directory. Otherwise the shared control roots are searched.
+    An explicit `code_object` may be the artifact itself or a kernel
+    directory. Otherwise the shared kernel roots are searched.
     """
 
     if code_object is not None:
         return _resolve_code_object(code_object, symbol)
-    located = locate_control(symbol)
+    located = locate_kernel(symbol)
     if located is None:
         raise HIPRuntimeError(
-            f"cannot find HIP control {symbol}. Pass --hip-code-object or set "
-            "GGTENSILE_HIP_CONTROL_ROOT"
+            f"cannot find HIP kernel {symbol}. Pass --hip-code-object or set "
+            "GGTENSILE_HIP_KERNEL_ROOT"
         )
     return located
 
@@ -177,7 +177,7 @@ class _HIPModule:
     def _set_dynamic_shared_bytes(self, shared_bytes: int) -> None:
         """Raise the per-function dynamic LDS limit above the 48 KiB default.
 
-        A control whose tile needs more than the default must opt in before it
+        A kernel whose tile needs more than the default must opt in before it
         can be launched, and a tile of that size also fixes the occupancy at one
         workgroup per compute unit.
         """
@@ -1104,7 +1104,7 @@ def _find_installed_kernel(symbol: str) -> Path:
     override = os.environ.get(override_name)
     if override:
         return _resolve_code_object(Path(override), symbol)
-    located = locate_control(symbol)
+    located = locate_kernel(symbol)
     if located is None:
         raise HIPRuntimeError(
             f"cannot find installed kernel {symbol}. Set {override_name}"

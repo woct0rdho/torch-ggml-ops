@@ -48,7 +48,7 @@ The common exact geometry is `I=64`, with 128 threads and K256 reduction steps, 
 
 ### Small-row geometry
 
-The forward-specific source matrix is the final table above. A historical Q6 forward control improved M64 from `7.413 ms` to `4.202 ms` after J64 removed padded-row arithmetic. M128 and M256 did not benefit from a global J64 rule. The `5.357/9.863`, `9.084/14.480`, and `11.726/19.010 ms` rows belong to the separate backward Q6 experiment and are intentionally not copied into this forward record.
+The forward-specific source matrix is the final table above. A historical Q6 forward kernel improved M64 from `7.413 ms` to `4.202 ms` after J64 removed padded-row arithmetic. M128 and M256 did not benefit from a global J64 rule. The `5.357/9.863`, `9.084/14.480`, and `11.726/19.010 ms` rows belong to the separate backward Q6 experiment and are intentionally not copied into this forward record.
 
 The M64 128-byte decoded-weight stride mapped row starts to the same LDS bank phase. The 16-BF16 XOR layout roughly halved latency without increasing LDS. M128 benefited from exact loader ownership. M256 was faster as two smaller workgroups because added workgroup parallelism and lower accumulator pressure outweighed repeated packed decode.
 
@@ -68,7 +68,7 @@ A dense-forward A/B over all 50 ordinary shapes with the official protocol repor
 
 ### K2560, K6144, and the hoisted epilogue on the new shapes
 
-The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, to the head's `K=2048`. The hoisted epilogue is not a head-only effect: on the nine new projection points it beats the vendored target by `1.247-1.354x`, and it beats the generic control by `1.336-1.404x`, so the new keys deploy the hoisted K2560 and K6144 bodies. On the head it reproduces the recorded movement (`1.286-1.317x` over the vendored target, `2.404x` at `M=64` where the generic control is also stuck on a J128 tile), so the head rows are unchanged. Hoisted and vendored outputs are bitwise identical on all new shapes and both head chunks, which is the expected result of moving loads without touching the arithmetic.
+The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, to the head's `K=2048`. The hoisted epilogue is not a head-only effect: on the nine new projection points it beats the vendored target by `1.247-1.354x`, and it beats the generic kernel by `1.336-1.404x`, so the new keys deploy the hoisted K2560 and K6144 bodies. On the head it reproduces the recorded movement (`1.286-1.317x` over the vendored target, `2.404x` at `M=64` where the generic kernel is also stuck on a J128 tile), so the head rows are unchanged. Hoisted and vendored outputs are bitwise identical on all new shapes and both head chunks, which is the expected result of moving loads without touching the arithmetic.
 
 ### Staged epilogue on Q6_K, and the Qwen4-35B-A3B projections
 
@@ -91,7 +91,7 @@ Q6_K already deploys the hoisted metadata body. The staged write-back was tested
 
 The `K2048` keys are where the epilogue keeps a visible share of a short contraction, so those deploy the staged write-back: the head at `M=64` uses the J64 staged body and the 128/256 chunks and both Qwen4-35B-A3B `K2048` keys use the J128 one. `K2560`, `K4096` and `K6144` keep the hoisted body, where staging is neutral at best and `0.6-0.7 %` slower at worst. Hoisting itself remains the large effect: a staged-but-not-hoisted twin runs `33 %` slower on `K2048` and `37-39 %` slower on `K4096`.
 
-The same A/B qualified the new keys. `(2048,4096)` is a new wrapper, and the vendored target is `37.9-39.0 %` slower than the hoisted one there, which is the same relationship the head and the `K2560`/`K6144` shapes recorded. The three Qwen4-35B-A3B keys deploy as HIP controls. The public launch still prefers GGTensile where its catalog carries the key, and a HIP-versus-GGTensile speed comparison is deliberately out of scope here.
+The same A/B qualified the new keys. `(2048,4096)` is a new wrapper, and the vendored target is `37.9-39.0 %` slower than the hoisted one there, which is the same relationship the head and the `K2560`/`K6144` shapes recorded. The three Qwen4-35B-A3B keys deploy as HIP kernels. The public launch still prefers GGTensile where its catalog carries the key, and a HIP-versus-GGTensile speed comparison is deliberately out of scope here.
 
 ### Where the remaining gap sits
 

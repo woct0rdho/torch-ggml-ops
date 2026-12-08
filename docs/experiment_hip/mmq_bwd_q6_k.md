@@ -200,7 +200,7 @@ The rows below the split bodies are the rejected geometry variants, and the spli
 
 ## Evidence
 
-Every row in the table above is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py` (generated for the Q4_K record and generalized since), which resolves each key's deployed body through `select_hip_control`, synthesizes the case for a key that has no deployment entry yet, screens every candidate body, and then runs the paired protocol in both orders against the deployed body:
+Every row in the table above is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py` (generated for the Q4_K record and generalized since), which resolves each key's deployed body through `select_hip_kernel`, synthesizes the case for a key that has no deployment entry yet, screens every candidate body, and then runs the paired protocol in both orders against the deployed body:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q6k_clock_v1.txt        (twelve Qwen4-Exp keys)
@@ -232,7 +232,7 @@ The original campaign evidence is:
 ~/tmp/torch-ggml-ops/mmq_bwd_qwen_qb1_final_narrow_q5_25.json
 ```
 
-The Q6-specific shape and arithmetic controls are:
+The Q6-specific shape and arithmetic kernels are:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_bwd_qwen_qb1_q6_m256_packed_before_25.json

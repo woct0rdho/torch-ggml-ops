@@ -55,7 +55,7 @@ The `Kernel` column names the deployed body for each exact key. The language-mod
 
 All five language-model-head chunks run the split-contraction body, with the slice count fitted per chunk. Every row comes from one official run against the same BF16 `torch.mm` baseline.
 
-The table is the HIP kernel record, and the `Kernel` column names the HIP body each key deploys. In the public API twenty-three of these thirty-eight keys resolve to a GGTensile instance, because GGTensile is preferred wherever its catalog carries the key. The HIP bodies remain the baseline for those keys and the fallback everywhere else, and the deployed comparison between the two is deferred to a separate campaign.
+The table is the HIP kernel record, and the `Kernel` column names the HIP body each key deploys. In the public API twenty-three of these thirty-eight keys resolve to a GGTensile instance, because GGTensile is preferred wherever its catalog carries the key. The other fifteen are served by the HIP bodies in the table, which is what those bodies are deployed for. For the twenty-three, the HIP body stays the measured comparison point, and the deployed comparison between the two is deferred to a separate campaign.
 
 ### Split-contraction deployment
 
@@ -196,13 +196,13 @@ Padding was retained only where exact row cost justified it. Q-B and output-B re
 
 ### LM chunk geometries
 
-The isolated backward medians for Q8_0 LM chunks were `8.297/7.459/7.569/10.386/23.206 ms` at M32/M64/M128/M256/M512. M32 keeps all waves for decode and barriers but limits cotangent loads, WMMA, and stores to two waves. M128 improved `19.48%`. M256/M512 improved `51.85%/60.64%` over the preceding controls.
+The isolated backward medians for Q8_0 LM chunks were `8.297/7.459/7.569/10.386/23.206 ms` at M32/M64/M128/M256/M512. M32 keeps all waves for decode and barriers but limits cotangent loads, WMMA, and stores to two waves. M128 improved `19.48%`. M256/M512 improved `51.85%/60.64%` over the preceding kernels.
 
 ### Traversal on the pipelined tile
 
 The grouped-M screen was re-run on the pipelined projection bodies of the Q4_0, IQ4_XS, Q6_K, Q2_0 and Q3_K records. For every result wider than 640 columns the result repeats the pre-pipeline finding: the M-fastest order is `2.1-9.7x` behind the deployed order at `M=32768` and `1.4-2.5x` behind at `M=2048`, while a two-block M group stays within `1.24x` and usually within `3%`. The one exception is the 640-column shared-expert down family at `M=2048`, whose grid is 160 workgroups: there the M-fastest order is `1.19-1.35x` ahead under repeated launches, which is also why a slice body, which forces that order, looked competitive on the same row. Those keys are handled per type in the Q4_0, Q5_0 and IQ4_NL records.
 
-### Traversal and closed controls
+### Traversal and closed kernels
 
 Changing only grouped-M traversal reduced Q-B B4/B16 by `38.77%/40.16%` and output-B B4/B16 by `42.03%/42.21%`. The later complete traversal correction reduced weighted packed latency by `4.51%/18.85%/26.41%` at B1/B4/B16. Normalized disassembly was `98.16-98.83%` opcode-identical, so locality and mapping, not a new decoder, supplied the improvement.
 
@@ -210,7 +210,7 @@ The DB8 screen retained M2 for Q-A, KV, shared gate/up, and shared down at the l
 
 K-loop unrolling, width32 decode, stride77 padding, GSU, persistent workgroups, and direct-to-LDS/direct-to-VGPR rewrites are closed for the current packed representation. Activation-half double buffering and decoded-weight caching were closed for the single-tile body and are what the pipelined tile below deploys instead. Split-K and Stream-K are closed on the ordinary keys and deployed on the head chunks. The current split-contraction slice body is exact-dimension by construction, so the `_full` twist on the ordinary keys is closed only in its runtime-dimension form.
 
-Width32 decode is closed structurally rather than by measurement: the staged decode reads one sixteen-value group per pass, so a width-32 control leaves the upper half of every group uninitialized in the shared tile, and the body now rejects the width at compile time. The `__launch_bounds__` minimum-wave hint is closed by measurement: on six dense bodies it leaves every VGPR, SGPR and spill count unchanged, compiles three of them to identical code, and ties or loses on every measured point (the Q2_0 record carries the sweep).
+Width32 decode is closed structurally rather than by measurement: the staged decode reads one sixteen-value group per pass, so a width-32 kernel leaves the upper half of every group uninitialized in the shared tile, and the body now rejects the width at compile time. The `__launch_bounds__` minimum-wave hint is closed by measurement: on six dense bodies it leaves every VGPR, SGPR and spill count unchanged, compiles three of them to identical code, and ties or loses on every measured point (the Q2_0 record carries the sweep).
 
 ### Qwen4-Exp shared-expert down
 
@@ -260,7 +260,7 @@ The hyper-connection `up` row at `M=8192` was the only row under parity when the
 
 ## Evidence
 
-Every row in both tables is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py`, the harness shared with the Q4_K, Q5_K and Q6_K records: it resolves each key's deployed body through `select_hip_control`, synthesizes the case for a key that has no deployment entry yet, ranks the screened survivors on a warmed median, and then runs the paired protocol in both orders against the deployed body with the same `torch.mm` BF16 reference.
+Every row in both tables is measured at the pinned clock by `~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q4k.py`, the harness shared with the Q4_K, Q5_K and Q6_K records: it resolves each key's deployed body through `select_hip_kernel`, synthesizes the case for a key that has no deployment entry yet, ranks the screened survivors on a warmed median, and then runs the paired protocol in both orders against the deployed body with the same `torch.mm` BF16 reference.
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_q8k_prev1_v1.txt   (Q-A, KV, shared gate/up)
@@ -301,7 +301,7 @@ The original campaign evidence is:
 ~/tmp/torch-ggml-ops/mmq_bwd_ds4_group_m_final_25.json
 ```
 
-The source log's retained DB7/DB8 controls include the shape-specific traversal brackets:
+The source log's retained DB7/DB8 kernels include the shape-specific traversal brackets:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_bwd_ds4_db6_final_25.json

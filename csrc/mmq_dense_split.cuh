@@ -26,7 +26,7 @@ void mmq_grad_input_split_launch_cuda(
         shape.in_features);
     STD_TORCH_CHECK(
         slices > 0,
-        "the deployed dense backward for this key is not a split-contraction control");
+        "the deployed dense backward for this key is not a split-contraction kernel");
     validate_explicit_buffer(
         partials,
         grad_output,

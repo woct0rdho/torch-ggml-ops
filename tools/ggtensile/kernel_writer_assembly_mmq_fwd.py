@@ -23,7 +23,7 @@ from .validation import validate_forward_solution
 
 
 class ForwardKernelWriterAssembly(AssemblyKernelWriter):
-    """Emit strict packed K-quant/Q8_1 forward controls."""
+    """Emit strict packed K-quant/Q8_1 forward kernels."""
 
     def __init__(
         self,

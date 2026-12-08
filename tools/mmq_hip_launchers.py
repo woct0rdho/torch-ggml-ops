@@ -1,4 +1,4 @@
-"""Construct deployed HIP controls from catalog choices.
+"""Construct deployed HIP kernels from catalog choices.
 
 `tools.mmq_hip_deployment` owns which body serves a problem. This module owns
 how one named body is constructed, so the benchmark, the deployment runner,
@@ -8,25 +8,25 @@ and the tests share one construction path for every problem type.
 from pathlib import Path
 
 from tools.mmq_hip_grouped_bwd import (
-    InstalledGroupedBackwardControl,
-    InstalledGroupedBackwardRowTaskControl,
+    InstalledGroupedBackwardKernel,
+    InstalledGroupedBackwardRowTaskKernel,
 )
 from tools.mmq_hip_grouped_pair_bwd import (
-    InstalledGroupedBackwardPairIQ2SControl,
-    InstalledGroupedBackwardPairIQ2XXSControl,
-    InstalledGroupedBackwardPairQ3KControl,
+    InstalledGroupedBackwardPairIQ2SKernel,
+    InstalledGroupedBackwardPairIQ2XXSKernel,
+    InstalledGroupedBackwardPairQ3KKernel,
 )
-from tools.mmq_hip_grouped_pair_fwd import InstalledGroupedForwardPairBankControl
+from tools.mmq_hip_grouped_pair_fwd import InstalledGroupedForwardPairBankKernel
 from tools.mmq_runtime import (
     FixedQ81F16D2S6QuantizerModule,
     FixedQ81F16D4S4QuantizerModule,
     FixedQ81F32D4QuantizerModule,
 )
 
-_PAIR_BACKWARD_CONTROLS = {
-    "Q3_K": InstalledGroupedBackwardPairQ3KControl,
-    "IQ2_S": InstalledGroupedBackwardPairIQ2SControl,
-    "IQ2_XXS": InstalledGroupedBackwardPairIQ2XXSControl,
+_PAIR_BACKWARD_KERNELS = {
+    "Q3_K": InstalledGroupedBackwardPairQ3KKernel,
+    "IQ2_S": InstalledGroupedBackwardPairIQ2SKernel,
+    "IQ2_XXS": InstalledGroupedBackwardPairIQ2XXSKernel,
 }
 
 
@@ -43,36 +43,36 @@ def quantizer_module(operation: str, quant_type: str):
     return FixedQ81F32D4QuantizerModule
 
 
-def build_forward_pair_control(
+def build_forward_pair_kernel(
     symbol: str, out_features: int, in_features: int, root: Path | None
 ):
-    """Build the fused paired grouped-forward control of one deployed symbol."""
+    """Build the fused paired grouped-forward kernel of one deployed symbol."""
 
-    return InstalledGroupedForwardPairBankControl(
+    return InstalledGroupedForwardPairBankKernel(
         symbol, out_features, in_features, code_object=root
     )
 
 
-def build_backward_control(symbol: str, device_row_tasks: bool, root: Path | None):
-    """Build the routed single-projection grouped-backward control."""
+def build_backward_kernel(symbol: str, device_row_tasks: bool, root: Path | None):
+    """Build the routed single-projection grouped-backward kernel."""
 
     if device_row_tasks:
-        return InstalledGroupedBackwardRowTaskControl(symbol, root)
-    return InstalledGroupedBackwardControl(symbol, root)
+        return InstalledGroupedBackwardRowTaskKernel(symbol, root)
+    return InstalledGroupedBackwardKernel(symbol, root)
 
 
-def build_backward_pair_control(
+def build_backward_pair_kernel(
     symbol: str, quant_type: str, device_row_tasks: bool, root: Path | None
 ):
-    """Build the paired grouped-backward control of one deployed symbol."""
+    """Build the paired grouped-backward kernel of one deployed symbol."""
 
     if device_row_tasks:
         from tools.mmq_hip_grouped_pair_bwd import (
-            InstalledGroupedBackwardPairRowTaskControl,
+            InstalledGroupedBackwardPairRowTaskKernel,
         )
 
-        return InstalledGroupedBackwardPairRowTaskControl(symbol, root)
-    control = _PAIR_BACKWARD_CONTROLS.get(quant_type)
-    if control is None:
-        raise ValueError(f"no paired grouped-backward HIP control for {quant_type}")
-    return control(symbol, root)
+        return InstalledGroupedBackwardPairRowTaskKernel(symbol, root)
+    kernel = _PAIR_BACKWARD_KERNELS.get(quant_type)
+    if kernel is None:
+        raise ValueError(f"no paired grouped-backward HIP kernel for {quant_type}")
+    return kernel(symbol, root)

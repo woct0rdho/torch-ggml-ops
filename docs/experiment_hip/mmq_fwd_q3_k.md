@@ -57,19 +57,19 @@ The initial Q8_1 launch used one 64-thread workgroup per `(padded row, K/256 blo
 
 The first four-wave tiled body replaced scalar 16x16 decode ownership with cooperative packed decode, LDS-staged weights, multiple WMMA accumulators, and exact row/type geometry. The final general geometry remained 128x128/K32. Global J64, I128, smaller workgroups, and broad grouped-M rules did not improve the production mix.
 
-The narrow source timings are `0.223/0.919/3.869 ms` at M2048/M8192/M32768. Their dense-equivalent rates are the three narrow rows in the final table. The initial Qwen query improvement came from the same four-wave foundation and the 512-thread Q8_1 producer, while the exact wrapper is measured against the source-built control.
+The narrow source timings are `0.223/0.919/3.869 ms` at M2048/M8192/M32768. Their dense-equivalent rates are the three narrow rows in the final table. The initial Qwen query improvement came from the same four-wave foundation and the 512-thread Q8_1 producer, while the exact wrapper is measured against the source-built kernel.
 
 ### Packed extraction and LDS layout
 
-Wide Q3_K packed extraction, two-row prefetch, and the eight-BF16 XOR LDS layout were retained for the query body. Removing the extraction/prefetch/layout combination regressed the measured controls by `1.06-11.78%` depending on the point. Narrow Q3_K uses explicit packed state but does not prefetch because its 110-byte block layout made that path slower.
+Wide Q3_K packed extraction, two-row prefetch, and the eight-BF16 XOR LDS layout were retained for the query body. Removing the extraction/prefetch/layout combination regressed the measured kernels by `1.06-11.78%` depending on the point. Narrow Q3_K uses explicit packed state but does not prefetch because its 110-byte block layout made that path slower.
 
-The direct wide-Q3 extraction control reduced query latency from `48.694 ms` to `46.980 ms`. Keeping the next reduction iteration's packed fragments live across WMMA instead reached `48.606 ms`, so the retained prefetch is bounded to the active decode phase.
+The direct wide-Q3 extraction kernel reduced query latency from `48.694 ms` to `46.980 ms`. Keeping the next reduction iteration's packed fragments live across WMMA instead reached `48.606 ms`, so the retained prefetch is bounded to the active decode phase.
 
 Aligned local fragment loads improved narrow Q3_K but were not a universal rule: the same change regressed query Q4_K, Q5_K, and shared-down bodies. The final choice is therefore type- and shape-specific rather than a global vector-load policy.
 
 ### Exact specialization
 
-The Q3_K K2048 exact wrapper was retained with a full J128 body. Across its measured matrix, exact specialization improved the generic control by `0.90-5.26%`. The detached build confirmed that the Q3_K artifact was unchanged while the separate DeepSeek Q8_0 phase was optimized.
+The Q3_K K2048 exact wrapper was retained with a full J128 body. Across its measured matrix, exact specialization improved the generic kernel by `0.90-5.26%`. The detached build confirmed that the Q3_K artifact was unchanged while the separate DeepSeek Q8_0 phase was optimized.
 
 ### Hoisted epilogue metadata
 
@@ -77,7 +77,7 @@ The epilogue metadata of this quant was hoisted out of the column loop in the sa
 
 ### Out-projection contraction lengths (K4096 and K6144)
 
-The two `out_proj` keys needed contraction lengths the type did not have yet, and both are exact in the sense of the other K wrappers: the stage count is folded and the row is a whole number of 256-value blocks. Over the six new points the exact body is `1.010-1.028x` of the generic control, the same small margin the K2560 work found at these result widths, and its output is bitwise identical to it. The three points at `(2560,6144)` run `23.9-24.2 TFLOPS` and the three at `(2048,4096)` run `23.2-24.3`.
+The two `out_proj` keys needed contraction lengths the type did not have yet, and both are exact in the sense of the other K wrappers: the stage count is folded and the row is a whole number of 256-value blocks. Over the six new points the exact body is `1.010-1.028x` of the generic kernel, the same small margin the K2560 work found at these result widths, and its output is bitwise identical to it. The three points at `(2560,6144)` run `23.9-24.2 TFLOPS` and the three at `(2048,4096)` run `23.2-24.3`.
 
 The other four levers this record already closed were re-measured on these shapes rather than inherited, because the result width is narrower here (`N=2560` or `2048`) while the contraction is the longest of any deployed Q3_K key, which is the one combination the earlier campaigns did not cover:
 
@@ -92,7 +92,7 @@ All four lose or are neutral, so the deployed body is the plain exact one. The w
 
 ### K2560 exact specialization and the wide tile
 
-The Qwen4-Exp and GatedDeltaNet shapes needed a second contraction length, `K=2560` (ten `K=256` blocks per packed row). Exact specialization of that length over the generic control is worth `1.8-5.8%` on every new shape, the same direction and size as the K2048 result, and its output is bitwise identical to the generic body. The epilogue hoist is again neutral at this length (`0.996-1.002x` over the same eighteen points), so the shipped body keeps the vendored target.
+The Qwen4-Exp and GatedDeltaNet shapes needed a second contraction length, `K=2560` (ten `K=256` blocks per packed row). Exact specialization of that length over the generic kernel is worth `1.8-5.8%` on every new shape, the same direction and size as the K2048 result, and its output is bitwise identical to the generic body. The epilogue hoist is again neutral at this length (`0.996-1.002x` over the same eighteen points), so the shipped body keeps the vendored target.
 
 The new geometries change the weight-to-activation byte ratio: at `K=2560` and `N=8192` or more, a workgroup reads `368 KB` of activation for `70 KB` of weight, and the activation tile is re-read once per 64-row column tile. A wide tile (`I=128`, 256 threads, eight waves, `61,952 B` of LDS, half the column tiles and therefore half the activation traffic) was built as `dense_fwd_q3_k_k{2048,2560}_j128_wide` and measured against the retained body on all eight shape families. It does not pay: `1.009-1.042x` slower than the retained body over the twenty-four points, worst on the narrow families, and it is not deployed.
 
@@ -116,7 +116,7 @@ The current source-of-record measurements are:
 ~/tmp/torch-ggml-ops/mmq_fwd_final_components.txt
 ```
 
-The Qwen4-Exp and GatedDeltaNet points come from outside the public case list, because those shapes have HIP controls but no GGTensile problem key yet, so they cannot be selected as deployment cases. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
+The Qwen4-Exp and GatedDeltaNet points are HIP-selected public cases: those shapes have no GGTensile problem key, so the deployment table serves them with HIP kernels. The harness launches the selected HIP body directly rather than through the public operator, whose window would include the activation producer. Their runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol:
 
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_v1.txt
@@ -126,7 +126,7 @@ The Qwen4-Exp and GatedDeltaNet points come from outside the public case list, b
 
 The `out_proj` round is staged from `~/tmp/torch-ggml-ops/outproj/`: the screen (`fwd_v1.txt`, `fwd_v1.json`), the higher-sample confirmations (`confirm_fwd.txt`, `confirm_frag.txt`, `confirm_frag_m2048.txt`, `confirm_frag_large.txt`), the bitwise check against the generic body (`verify_v1.txt`), and the deployed-key audit through the public route (`deployed_v1.txt`).
 
-The standalone artifact controls also include the retained generic sequential baseline and the detached Qwen control used to check that DeepSeek exact-body work did not alter Q3_K bytes:
+The standalone artifact kernels also include the retained generic sequential baseline and the detached Qwen kernel used to check that DeepSeek exact-body work did not alter Q3_K bytes:
 
 ```text
 ~/tmp/torch-ggml-ops/mmq_fwd_baseline_primary_sequential.json

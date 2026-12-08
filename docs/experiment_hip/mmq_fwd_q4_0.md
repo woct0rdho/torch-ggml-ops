@@ -24,13 +24,13 @@ All three points are above the BF16 `torch.mm` baseline on the multiply-only sur
 
 The body is the four-wave `I=64`, `J=128` skeleton of the other dense types and reuses their two mechanisms for this contraction. A stage holds eight 18-byte blocks, whose expanded int8 values fill the same LDS slots the Q8_0 loader produces: the low nibbles of four payload bytes go to the lower four ints of the 32-value group and the high nibbles to the upper four, each with the level offset of eight subtracted per byte. The 32-wide block is exactly one 32-value step, so the tile holds one scale per group with no replication, and the vendored Q8_0 vector dot consumes the tile unchanged.
 
-The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0 and Q2_0 records describe. The generic stage-indexed control cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
+The contraction is two and a half stages, so the body loads a tail window that ends at the row end and consumes only its upper half, the same tail stage the Q8_0 and Q2_0 records describe. The generic stage-indexed kernel cannot express that length at all: it silently computes a 512-value product, so a K=640 key must always select the tail body.
 
 ## Optimization log
 
 ### Exact specialization and the tail stage
 
-The tail body is worth `1.13-1.19x` against the generic control, which is the sum of the exact contraction length, the full-tile bounds and the tail stage that the generic control does not have. Because the generic control would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
+The tail body is worth `1.13-1.19x` against the generic kernel, which is the sum of the exact contraction length, the full-tile bounds and the tail stage that the generic kernel does not have. Because the generic kernel would be wrong rather than slow on this key, the deployment keys exist only for the tail body.
 
 ### Instruction mix
 
@@ -52,4 +52,4 @@ The tail body uses `213 VGPR / 30 SGPR / 38,400 B LDS` and is spill-free.
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q40_v1.txt
 ```
 
-The Qwen4-Exp shape has a HIP control but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.
+The Qwen4-Exp shape has a HIP kernel but no GGTensile problem key yet, so it cannot be selected as a deployment case. Its runs use the deployed Q8_1 producer and the same prepared inputs, the same `torch.mm` BF16 baseline on the same activation tensor, and the same paired timing as the official protocol.

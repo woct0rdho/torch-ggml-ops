@@ -21,7 +21,7 @@ from bench.benchmark_common import (
 )
 from bench.benchmark_data import RouteSelection, input_mapping, prepare_input
 from bench.benchmark_kernels import prepare_direct_implementations
-from tools.mmq_hip_paths import control_root
+from tools.mmq_hip_paths import kernel_root
 
 
 def run() -> None:
@@ -33,9 +33,9 @@ def run() -> None:
     names = tuple(args.implementations)
     hip_root = args.hip_root
     if "hip" in names:
-        hip_root = hip_root or control_root()
+        hip_root = hip_root or kernel_root()
         if hip_root is None or not hip_root.exists():
-            raise FileNotFoundError("HIP controls are unavailable")
+            raise FileNotFoundError("HIP kernels are unavailable")
     report = {
         "comparison": {"first": names[0], "second": names[1]},
         "operation": args.operation,

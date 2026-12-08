@@ -12,12 +12,12 @@ static constexpr int MMQ_ITER_K = 256;
 static constexpr int MMQ_TILE_NE_K = 32;
 static constexpr int MMQ_TILE_Y_K = MMQ_TILE_NE_K + MMQ_TILE_NE_K / QI8_1;
 
-// A control can stage half of MMQ_ITER_K at a time. The weight tile then holds
+// A kernel can stage half of MMQ_ITER_K at a time. The weight tile then holds
 // one 128-value half, which halves its LDS footprint and lifts the body to four
 // workgroups per WGP, while the bytes loaded and the barriers per 256 values are
 // unchanged because a stage's weight and activation loads already share one
 // barrier. Only the level layouts that store one byte per value are covered.
-// A control that reads activation fragments from global memory keeps only the
+// A kernel that reads activation fragments from global memory keeps only the
 // four per-group scales of each token in LDS, one sixteen-byte row per token.
 #if defined(MMQ_FRAGMENT_ACT)
 static constexpr int MMQ_META_STRIDE = 4;
@@ -25,7 +25,7 @@ static constexpr int MMQ_META_STRIDE = 4;
 static constexpr int MMQ_META_STRIDE = MMQ_TILE_Y_K;
 #endif
 
-// Planar activation layout, used by controls that read their fragments straight
+// Planar activation layout, used by kernels that read their fragments straight
 // from the workspace. Inside every (128-value block, 16-token chunk) the sixteen
 // metadata headers gather into one 256-byte plane and each of the four 32-value
 // groups forms its own 512-byte plane of sixteen 32-byte chunks, so a warp's
@@ -41,11 +41,11 @@ static constexpr int MMQ_STAGE_K = MMQ_ITER_K;
 static constexpr int MMQ_QUANT_INTS = 2 * MMQ_TILE_NE_K;
 #endif
 
-// The row tile and the workgroup width are overridable by a control that stages
+// The row tile and the workgroup width are overridable by a kernel that stages
 // a wider weight tile: `I` must equal the warp count times the sixteen rows the
 // vector dot gives each warp, so a wider `I` also wants a wider workgroup. A
-// control that defines `MMQ_I` or `MMQ_NTHREADS` before including this header
-// gets that configuration, and every other control keeps the inherited one.
+// kernel that defines `MMQ_I` or `MMQ_NTHREADS` before including this header
+// gets that configuration, and every other kernel keeps the inherited one.
 #if !defined(MMQ_I)
 static constexpr int MMQ_I = 64;
 #endif
@@ -60,7 +60,7 @@ static constexpr int MMQ_NTHREADS = 128;
 static constexpr int MMQ_NWARPS = MMQ_NTHREADS / WARP_SIZE;
 // Compact single-stage weight tile: 32 quant ints for 128 values plus that
 // stage's scale/min pairs, so the two stages of a k block share one footprint.
-// Only the controls that measured a gain enable it.
+// Only the kernels that measured a gain enable it.
 #ifndef MMQ_COMPACT_QUANT_INTS
 #define MMQ_COMPACT_QUANT_INTS 32
 #endif
@@ -107,7 +107,7 @@ static constexpr __host__ __device__ ggml_cuda_mmq_sram_layout mmq_sram_layout(g
                     : GGML_CUDA_MMQ_SRAM_LAYOUT_Q8_1;
 }
 
-// A control can pad the decoded-weight SRAM stride. The tile's bank phase is
+// A kernel can pad the decoded-weight SRAM stride. The tile's bank phase is
 // set by the row stride modulo the 32 banks, so a pad of one to sixteen ints
 // moves the phase without changing the tile's shape or the arithmetic.
 #if defined(MMQ_SRAM_PAD)
@@ -233,7 +233,7 @@ static __device__ __forceinline__ void load_fragment_global(
 #include "vendor/llama_cpp/mmq-vec-dot-q2-k-rolled.cuh"
 
 // Repository-local vec-dot targets that hoist the activation metadata out
-// of the column loop. Selected per control through the MMQ_EPILOGUE_HOISTED
+// of the column loop. Selected per kernel through the MMQ_EPILOGUE_HOISTED
 // macro so both forms can be measured against each other. They mirror the
 // vendored targets of the same shape and only move the metadata loads.
 template <ggml_type type, int J, bool fallback, mmq_q8_1_metadata_layout metadata_layout>
@@ -1036,7 +1036,7 @@ static __device__ __forceinline__ void mmq_write_back_bf16(
 // the read side take eight contiguous columns per lane, so the store becomes one
 // 16-byte vector and the rounding a packed instruction.
 //
-// Every exact-tile control has a fixed shape, so this path has no boundary work
+// Every exact-tile kernel has a fixed shape, so this path has no boundary work
 // at all: `full_i` and `full_j` must both hold and the row stride must be a
 // whole number of 16-byte vectors, which the dense forward launcher already
 // requires by tiling the weight rows in 64-row groups.
@@ -1744,7 +1744,7 @@ load_grouped_nonaligned_full_activation_tile(
     tile_y[l] = l < tile_ints ? activation[l] : 0;
 }
 
-// One activation plane of a grouped stage. A control with `MMQ_FRAGMENT_ACT`
+// One activation plane of a grouped stage. A kernel with `MMQ_FRAGMENT_ACT`
 // keeps only the sixteen-byte metadata header of each token in LDS and lets the
 // vector dot read its B fragments straight from the workspace: the header is the
 // first sixteen bytes of the token's row record and the 128 payload bytes the

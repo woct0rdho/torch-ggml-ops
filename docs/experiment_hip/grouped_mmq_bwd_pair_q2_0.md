@@ -18,7 +18,7 @@ The B16 row uses the wide task tile. B1 and B4 keep the four-wave body, whose me
 
 ## Kernel implementation
 
-The body is the paired staged row-task body the family deploys, with two layout decisions of its own. The decoded tile is swizzled with a folded chunk XOR (`chunk = (column / 4) ^ ((row ^ (row >> 4)) & 7)`) so that the decoded row writes spread across banks as well as the fragment reads, and the control reserves registers for three workgroups per compute unit, which keeps residency off the six-wave register ceiling. It consumes a device row-task bank, uses an N64 x M128 tile, a 32-wide contraction stage, two projection weight tiles per stage, two LDS stages and one plain barrier per stage, and clamps activation rows so no load is predicated.
+The body is the paired staged row-task body the family deploys, with two layout decisions of its own. The decoded tile is swizzled with a folded chunk XOR (`chunk = (column / 4) ^ ((row ^ (row >> 4)) & 7)`) so that the decoded row writes spread across banks as well as the fragment reads, and the kernel reserves registers for three workgroups per compute unit, which keeps residency off the six-wave register ceiling. It consumes a device row-task bank, uses an N64 x M128 tile, a 32-wide contraction stage, two projection weight tiles per stage, two LDS stages and one plain barrier per stage, and clamps activation rows so no load is predicated.
 
 The deployed hoisted body allocates 256 VGPR / 16384 B LDS.
 
@@ -26,7 +26,7 @@ The deployed hoisted body allocates 256 VGPR / 16384 B LDS.
 
 ### The zero-grain defect this screen exposed
 
-The knob was first written as `row ^ (row >> SWIZZLE_GRAIN)`, which is zero when the grain is zero: every deployed body silently lost its swizzle and became plain row-major, and screens run in that window measured candidates against a control that was itself regressed. The profiler sees it on the deployed body, same symbol and same batch:
+The knob was first written as `row ^ (row >> SWIZZLE_GRAIN)`, which is zero when the grain is zero: every deployed body silently lost its swizzle and became plain row-major, and screens run in that window measured candidates against a kernel that was itself regressed. The profiler sees it on the deployed body, same symbol and same batch:
 
 | paired-backward Q2_0 body, B16 | duration | VGPR | LDS bank conflicts | VALU instructions per wave |
 | --- | ---: | ---: | ---: | ---: |
@@ -34,7 +34,7 @@ The knob was first written as `row ^ (row >> SWIZZLE_GRAIN)`, which is zero when
 | with the zero-grain defect | 86.88 ms | 216 | 75.0 % | 6641 |
 | after the `grain == 0` repair | 72.89 ms | 248 | 58.8 % | 7807 |
 
-The repair restores the recorded build within a couple of percent, so the defect, not the machine or the protocol, was the whole difference. Two harness mistakes grew out of it: a candidate body with a different column tile needs the launcher's grid width to follow that tile, and the launcher now derives it from the control (`COLUMN_TILES`) and rejects a width that does not divide the output, because a body owning half the columns while the grid still steps by the full tile writes only half the output and looks fast while being wrong, and a screen whose base arm is resolved from the deployment table silently compares a kernel with itself once that table has been repointed, so both arms are now pinned by symbol. The rule that follows: a table row moves only when its symbol moves, and a re-measurement of an unchanged kernel belongs in the log.
+The repair restores the recorded build within a couple of percent, so the defect, not the machine or the protocol, was the whole difference. Two harness mistakes grew out of it: a candidate body with a different column tile needs the launcher's grid width to follow that tile, and the launcher now derives it from the kernel (`COLUMN_TILES`) and rejects a width that does not divide the output, because a body owning half the columns while the grid still steps by the full tile writes only half the output and looks fast while being wrong, and a screen whose base arm is resolved from the deployment table silently compares a kernel with itself once that table has been repointed, so both arms are now pinned by symbol. The rule that follows: a table row moves only when its symbol moves, and a re-measurement of an unchanged kernel belongs in the log.
 
 ### Small-route fill probe
 
@@ -52,7 +52,7 @@ Two conclusions. Pairing two small experts into one workgroup is not the fix it 
 
 ### Launch bounds
 
-The body owns 248 registers with four LDS stages of two projection tiles, which caps residency at six waves per SIMD while the shared footprint would allow eight. Reserving the registers for three workgroups per compute unit (the second `__launch_bounds__` argument) is free at the source level and worth, paired against the unfolded control in one process:
+The body owns 248 registers with four LDS stages of two projection tiles, which caps residency at six waves per SIMD while the shared footprint would allow eight. Reserving the registers for three workgroups per compute unit (the second `__launch_bounds__` argument) is free at the source level and worth, paired against the unfolded kernel in one process:
 
 | Route | three-block launch bounds |
 | --- | ---: |
@@ -60,21 +60,21 @@ The body owns 248 registers with four LDS stages of two projection tiles, which 
 | B4 | -4.93 % |
 | B16 | -6.42 % |
 
-All three measured routes are bit-identical to the control (`max|base-candidate| 0.0`), and four workgroups per unit is level with three (`-6.23 %` at B16), so three is deployed. The knob is not general: on the IQ2_S pair it is exactly neutral (`+0.15 % / +0.02 % / +0.14 %` over the same protocol) and on the Q2_0 single it changes nothing (`+0.03 % / +0.02 %`), because those bodies already sit inside the three-block register budget. Those candidates are not deployed and their controls are removed.
+All three measured routes are bit-identical to the kernel (`max|base-candidate| 0.0`), and four workgroups per unit is level with three (`-6.23 %` at B16), so three is deployed. The knob is not general: on the IQ2_S pair it is exactly neutral (`+0.15 % / +0.02 % / +0.14 %` over the same protocol) and on the Q2_0 single it changes nothing (`+0.03 % / +0.02 %`), because those bodies already sit inside the three-block register budget. Those candidates are not deployed and their kernels are removed.
 
 ### Swizzle fold
 
 The decoded tile is written down its rows: a thread decodes sixteen consecutive output columns of one packed row, so its sixteen stores advance by the contraction stride while every lane starts at the same column. The plain chunk XOR (`chunk = (column / 4) ^ (row & 7)`) therefore gives the writer only the row bits the fragment reader also uses, and the counter run on the deployed Q2_0 pair body of the same shape reports `LDSBankConflict 58.75 %`. Folding the row bits one sixteen-row step above the low ones (`row ^ (row >> 4)`) adds the writer's row step without moving the reader's. The change is layout-only and the body is bit-identical to the deployed one (`max|base-candidate| 0.0` against the BF16 product for both).
 
-Paired against the previous control in one process, both orders, rotating banks, and with both arms pinned by symbol:
+Paired against the previous kernel in one process, both orders, rotating banks, and with both arms pinned by symbol:
 
-| Route | against the previous control |
+| Route | against the previous kernel |
 | --- | ---: |
 | B1 | +3.4 % / +3.6 % |
 | B4 | +4.8 % / +5.2 % |
 | B16 | +6.0 % / +6.4 % |
 
-The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their controls are removed.
+The fold is not universal: it wins on the chunk-4 pair layouts and on the deep-contraction Q2_K single, and it loses on the Q4_K and Q5_K singles (`+0.1 % / +2.5 % / +2.9 %` and `+6.7 % / +6.2 % / +4.1 %` over the same protocol), whose decoders are expensive enough that the tile's bank pattern is not what limits them. Those two candidates are not deployed and their kernels are removed.
 
 The Q3_K pair keeps its padded tile: a swizzled twin of that body measured `+1.9 %` at every route against its (unaffected) parent, and the grain twin of that twin raised an illegal memory access, so the padded layout is what that decoder deploys and the fault is still unexplained.
 
@@ -117,7 +117,7 @@ The neighbouring latency variants are closed with numbers. Hoisting the second p
 - Two LDS stages are what the paired family deploys and what this shape wants. The single-projection sibling's three-stage body was not carried over.
 - The packed row width is the type's own geometry: a Q2_0 weight row of 2560 values is forty 64-value blocks, not the ten 256-value blocks the forward ABI's `blocks_per_weight_row` counts. The first build used the forward count and produced an oracle error of `1.45` relative. The bytes per expert follow the same arithmetic (`640 x 40 x 18`).
 - Wider N ownership, the non-staged pair bodies, and the sibling decode items are closed by the sibling pair records and do not apply here.
-- Deployment wiring. The body is catalogued as `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` and builds into the HIP control bundle, but it carries no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public pair-backward routes stop at Q3_K, IQ2_S and IQ2_XXS.
+- Deployment wiring. The body is catalogued as `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` and builds into the HIP kernel bundle, but it carries no routed rule yet: the routed table is asserted to mirror the public route set exactly, and the public pair-backward routes stop at Q3_K, IQ2_S and IQ2_XXS.
 
 ### Wide task tile
 
@@ -131,4 +131,4 @@ At the smaller routes the same body loses to the four-wave one (`-19 % / -6 %` f
 
 ## Evidence
 
-The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_pair_q2_0/`: `model.py` slices one expert out of the checkpoint for either projection and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_pair_bwd.py` launches the deployed control through the production task bank and launcher, checks it against the BF16 grouped product of both projections and times it against that baseline.
+The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_pair_q2_0/`: `model.py` slices one expert out of the checkpoint for either projection and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_pair_bwd.py` launches the deployed kernel through the production task bank and launcher, checks it against the BF16 grouped product of both projections and times it against that baseline.

@@ -18,7 +18,7 @@ The B1/B4 bodies are the mixed J32/J16 and J32 variants. They trail their unifor
 
 ### Dynamic LDS request
 
-The compact weight tile halves the stride of the shared layout, and the deployment helper priced the request from the full stride: the control asked for `30,336 B` while its body addresses `14,976 B`, which left it four workgroups per WGP where its register budget allows six. Requesting the footprint instead is a pure occupancy change with the identical code object:
+The compact weight tile halves the stride of the shared layout, and the deployment helper priced the request from the full stride: the kernel asked for `30,336 B` while its body addresses `14,976 B`, which left it four workgroups per WGP where its register budget allows six. Requesting the footprint instead is a pure occupancy change with the identical code object:
 
 | Route | request `30,336 B` | request `14,976 B` | delta |
 | --- | ---: | ---: | ---: |
@@ -26,7 +26,7 @@ The compact weight tile halves the stride of the shared layout, and the deployme
 | B4 (`49152`) | 61.973 ms | 59.924 ms | `+3.3 %` |
 | B16 (`196608`) | 251.355 ms | 244.662 ms | `+2.7 %` |
 
-The deployment helper now takes the compact stride from the control's own tile shape, and the same fix is what any future compact control needs.
+The deployment helper now takes the compact stride from the kernel's own tile shape, and the same fix is what any future compact kernel needs.
 
 The fragment-order activation reads that pay on Q2_0 and IQ2_S do not transfer to this type: its workspace uses the `F16_D2S6` metadata layout, whose per-token header covers twice the values per entry, and the fragment body reproduces neither the values nor the plane geometry. The staged form stays.
 
@@ -65,13 +65,13 @@ The residual this body carries is representation cost: repeated packed scale and
 
 The generic grouped baseline used narrow N16/K16 ownership. Exact Q2_K M64/M128 and J32 geometry increased N reuse and removed much of the serial overhead. Width-16 decode shares each scale/min group and packed shift across natural value groups.
 
-Reduction unroll U2 improved all B4 routes but regressed B1 and one B16 boundary point, so it remained a bounded kernel variant. U4 lost to U2 by `1.2-4.3%`. A valid N128/U1 control compiled at 255 VGPRs but lost every B16 route by `1.18-4.18%`. N128 was rejected.
+Reduction unroll U2 improved all B4 routes but regressed B1 and one B16 boundary point, so it remained a bounded kernel variant. U4 lost to U2 by `1.2-4.3%`. A valid N128/U1 kernel compiled at 255 VGPRs but lost every B16 route by `1.18-4.18%`. N128 was rejected.
 
-The retained Q2_K bodies use `208 VGPR / 38 SGPR / 4096 B LDS` for the regular J32 body and `213 VGPR / 43 SGPR / 4096 B LDS` for the J32/J16 mixed body. The exact B4 mixed control reached `1.0227x` in search and `1.0247x` in disjoint confirmation, with minimum learned/hash gains `1.0169x/1.0173x` and minimum controls `0.9998x/0.9996x`.
+The retained Q2_K bodies use `208 VGPR / 38 SGPR / 4096 B LDS` for the regular J32 body and `213 VGPR / 43 SGPR / 4096 B LDS` for the J32/J16 mixed body. The exact B4 mixed kernel reached `1.0227x` in search and `1.0247x` in disjoint confirmation, with minimum learned/hash gains `1.0169x/1.0173x` and minimum kernels `0.9998x/0.9996x`.
 
 ### B4 mixed tail
 
-The existing J32/J16 body was measured at exact B4 aggregate rows `R=49152`. The longer confirmation improved the selected body by `1.0247x`. Minimum learned/hash prior gains were `1.0169x/1.0173x`, and minimum mandatory controls were `0.9998x/0.9996x`.
+The existing J32/J16 body was measured at exact B4 aggregate rows `R=49152`. The longer confirmation improved the selected body by `1.0247x`. Minimum learned/hash prior gains were `1.0169x/1.0173x`, and minimum mandatory kernels were `0.9998x/0.9996x`.
 
 The coefficient-only campaign found no benefit from row tasks: Q2_K already exposes 32 N workgroups per expert and thousands of total workgroups, while row tasks would not remove rounded tail arithmetic.
 
@@ -108,7 +108,7 @@ Still open after this round: keeping all eight sub-block activation sums in the 
 
 ### Activation prefetch
 
-The activation stream was the next target: staging the second activation plane in registers before the first dot and storing it afterwards costs `1-2%` on this family, so the Q2_K controls keep the `prefetch_activation` knob off. Their decode-bound instruction stream leaves no slack for the staging registers to fill, unlike the three Qwen families where the same change is worth `1.6-3.2%` at B1/B4. Row-task ownership of the `n4096k2048` shapes was not pursued further because the single-projection row-task bodies already lose on the Qwen shapes that share the tiling.
+The activation stream was the next target: staging the second activation plane in registers before the first dot and storing it afterwards costs `1-2%` on this family, so the Q2_K kernels keep the `prefetch_activation` knob off. Their decode-bound instruction stream leaves no slack for the staging registers to fill, unlike the three Qwen families where the same change is worth `1.6-3.2%` at B1/B4. Row-task ownership of the `n4096k2048` shapes was not pursued further because the single-projection row-task bodies already lose on the Qwen shapes that share the tiling.
 
 Measured instructions are `34%` of issue slots and WMMA is about `8%` of sampled stalls (VALU `52%`, barriers `14%`, LDS `10%`), so the remaining limit is the tile load, decode and LDS-store stream rather than the matrix unit.
 

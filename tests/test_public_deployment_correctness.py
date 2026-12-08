@@ -18,7 +18,7 @@ from tools.mmq_deployment_cases import (
     public_deployment_cases,
 )
 from tools.mmq_deployment_runner import run_implementation
-from tools.mmq_hip_paths import control_root
+from tools.mmq_hip_paths import kernel_root
 from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 CASES = public_deployment_cases()
@@ -26,7 +26,7 @@ CASE_IDS = tuple(
     f"{case.operation}-{case.identity}-{case.quant_type}-M{case.rows}" for case in CASES
 )
 # This module checks kernel correctness only: the registered operator resolves
-# the deployment table to the selected artifact or control, and its result is
+# the deployment table to the selected artifact or kernel, and its result is
 # compared with the external oracle. Determinism, operand dependence, autograd
 # and validation are public-API contracts and live in `test_public_api.py`.
 _REFERENCE = torch.Tensor | tuple[torch.Tensor, ...]
@@ -79,7 +79,7 @@ def _run(case: DeploymentCase, implementation: str, prepared: PreparedCase):
         case,
         prepared,
         implementation,
-        hip_root=control_root(),
+        hip_root=kernel_root(),
     )
 
 
