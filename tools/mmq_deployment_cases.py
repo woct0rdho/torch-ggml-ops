@@ -150,6 +150,7 @@ _GROUPED_WORKLOADS: dict[tuple[str, str, int, int], str] = {
     ("single", "Q2_0", 640, 2560): "qwen3.8",
     ("pair", "Q3_K", 512, 2048): "qwen",
     ("pair", "IQ2_S", 512, 2048): "qwen",
+    ("pair", "IQ2_XXS", 512, 2048): "qwen",
     ("pair", "IQ2_XXS", 2048, 4096): "deepseek",
     ("pair", "Q2_0", 640, 2560): "qwen3.8",
     ("fixed", "Q8_0", 1024, 4096): "deepseek",

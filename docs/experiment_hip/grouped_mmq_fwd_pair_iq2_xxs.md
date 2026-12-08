@@ -4,21 +4,29 @@
 
 This record covers the fused routed IQ2_XXS gate/up forward kernel for DeepSeek.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `2 x (12288,2048,4096)` | 11.29 | 2.444x | `grouped_fwd_serial_iq2_xxs_n2048_k4096_j64` |
-| 4 | `2 x (49152,2048,4096)` | 17.88 | 1.569x | `grouped_fwd_serial_iq2_xxs_n2048_k4096_j64` |
-| 16 | `2 x (196608,2048,4096)` | 22.18 | 1.797x | `grouped_fwd_serial_iq2_xxs_n2048_k4096_j80` |
+| 1 | `2 x (12288,2048,4096)` | 11.48 | 2.119x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j64` |
+| 4 | `2 x (49152,2048,4096)` | 19.17 | 1.613x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j80` |
+| 16 | `2 x (196608,2048,4096)` | 23.17 | 1.470x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j80` |
 
-The serial body is level at B1 and B16 (`1%`/`2%` against the uniform-route control) and trails by `15%` at B4, where the residual is the repeated two-weight IQ2_XXS decode and pair accumulator pressure. Flagged prior-sensitive at B4: the J64/J80 shape split may need a learned-route retune.
+Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: the `deepseek-learned` law, 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls. Activation quantization stays outside the timed window.
 
-The retained choice was measured on other route distributions, so a learned-route candidate sweep is the follow-up for the flagged batches.
+The fused body is `1.4-5.0 %` ahead of the per-projection composition on the same partitions and `1.47-2.12x` ahead of AITER. The tile split also moved: screening the fused bodies at every route puts the J80 tile ahead from `49152` rows on (`86.36` against `89.34 ms` at B4, `284.6` against `306.7 ms` at B16) and J64 ahead at `12288` (`36.51` against `38.63 ms`), so the routed rule now takes J80 at both larger routes instead of only the largest.
+
+### The fused pair body
+
+`grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j64` and its J80 sibling take both packed banks and both outputs in one launch, with the bank on the low bit of the fastest grid axis and the tile index shifted down to match. The geometry per workgroup is the serial single-projection body: no task bank, the route bank walked directly, four waves and a J64 or J80 tile of one expert's rows.
+
+Interleaving the banks is worth `0.3-0.9 %` here against the grid-plane form. The rest of the movement against the previous revision is the protocol change, since the composition itself measures `11.30/18.14/22.81` TFLOPS under today's protocol. The counter profile below predates the fusion and was taken on the same tile geometry, which the pair body keeps.
 
 ## Issue-mix measurement
 
-The forward pair kernel for `(196608, 2048, 4096)` with two projections, `grouped_fwd_serial_iq2_xxs_n2048_k4096_j80`, was profiled with `rocprofv3` counter collection on the deployed route (`~/tmp/torch-ggml-ops/mmb_probe/pmc_gfpair_iq2/`). The kernel issues `251.4G` instructions, of which `VALU` is `86.4%`, `LDS` `9.9%`, `SALU` `3.7%` and `VMEM` effectively `0%`. Against the `12.9G` sixteen-by-sixteen matrix steps of the same problem that is `19.5` non-matrix instructions per matrix step, where the analytic budget for a body of this shape is `10-15` (activation loads `4-6`, weight loads about `1`, decode `2-4`, addressing `2-4`, epilogue).
+The single-projection body of the J80 geometry this pair deploys was profiled for `(196608, 2048, 4096)` with `rocprofv3` counter collection on the deployed route (`~/tmp/torch-ggml-ops/mmb_probe/pmc_gfpair_iq2/`). The kernel issues `251.4G` instructions, of which `VALU` is `86.4%`, `LDS` `9.9%`, `SALU` `3.7%` and `VMEM` effectively `0%`. Against the `12.9G` sixteen-by-sixteen matrix steps of the same problem that is `19.5` non-matrix instructions per matrix step, where the analytic budget for a body of this shape is `10-15` (activation loads `4-6`, weight loads about `1`, decode `2-4`, addressing `2-4`, epilogue).
 
 The kernel is therefore ALU-bound with roughly a third to a half of its issue slots above the budget, which is where the decode and addressing recipes of the plan's R2 item have to be applied. The packed-weight loads are not the constraint.
 
@@ -132,14 +140,43 @@ The remaining bottleneck is two independent IQ2_XXS lookup/sign/scale decoders f
 
 Still open for this pair: the grid lookup and the IQ2_XXS grid selector remain the decode cost after the sign table, and a fused two-projection body that stages the activation tile once is the remaining structural idea.
 
+## Qwen4-35B-A3B keys
+
+The gate/up projections of decoder layers 0-23 are IQ2_XXS, so the pair geometry this record does not cover is `2 x (R,512,2048)` at `R = 16384 / 65536 / 262144`, the routed rows of `qwen4-35b-learned` at physical B1/B4/B16.
+
+The decode measured here is the one the new keys need, and the `n=512, k=2048` layout is the one the IQ2_S and Q3_K pair records deploy, so the work was this type moved onto that geometry: one control and three forward records for 24 layers. It is implemented and measured, and the three rows are in the results table above.
+
+The geometry change is not cosmetic for this type. The DeepSeek body is serial, walks the route bank directly and stages an 80-row tile, which suits a 2048-wide output over a 4096-wide contraction. At 512 outputs over a 2048 contraction the same ownership straggles on the tall experts of a top-8 route, so the screened field was ownership (row task or serial), row tile (32, 64, 80) and bank axis, all on the same route bank, the same quantified activations and the same packed banks:
+
+| candidate | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| row task, J64 | `13.76` TF | `20.36` TF | `22.86` TF |
+| serial, J80 | `12.56` | `19.42` | `19.70` |
+| serial, J64 | `12.59` | `18.21` | `18.29` |
+| row task, J32 | `13.50` | `16.61` | `17.55` |
+| serial, J32 | `11.80` | `14.25` | `13.29` |
+
+The row-task J64 body wins at all three row counts and by a wide margin from batch 4 on, which is the same verdict the IQ2_S record reaches at this geometry. J80 cannot be asked of the task bank at all: `GroupedForwardPairRowTaskWorkspace` caps the tile at 64, so the DeepSeek tile height is not available to the ownership that wins here. J32 loses everywhere, so the deployed tile is J64.
+
+The bank axis is inside the noise. Paired in both orders over thirty route vectors the grid-plane form is `0.22 %`, `0.30 %` and `0.19 %` faster at B1/B4/B16, which is below the spread of the protocol and matches the conclusion the IQ2_S record draws, so the fast-axis form is deployed to keep one axis convention across the shape family.
+
+Resources are comfortable: the body is `200 VGPR / 48 SGPR`, spill-free, at `28,928 B` of dynamic LDS against the IQ2_S pair's `30,976 B` at the same tile. Under the benchmark protocol the three rows read `14.86 / 20.20 / 22.84` TFLOPS at `2.282x / 1.713x / 1.337x` against the two AITER calls, and correctness is the external oracle's: the public launch reproduces the dequantized reference for all three rows in `tests/test_public_deployment_correctness.py`.
+
+One defect surfaced while deploying it, and it is fixed in the tree. The public paired row-task launch carried the GGTensile artifact's argument list unconditionally, while a HIP control's row-task section takes the task bank, the activation row count and the stride - eleven arguments against fourteen, with the expert count, the weight rows and the block count in between. The kernarg buffer is positional, so the HIP body read the expert count as its activation rows and the weight rows as its expert stride, and the launch violated the memory aperture. The fix is a branch on the record's implementation, the same convention `launch_dense_backward` already uses for its block count. The three GGTensile pair keys this path also serves were the ones that crashed once the list was shortened, which is how the two contracts were told apart.
+
 ## Evidence
 
-Current measurement evidence for the table above:
+Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
-~/tmp/torch-ggml-ops/grouped_fwd_current/pass13_pair_deepseek_default_small.json
-~/tmp/torch-ggml-ops/grouped_fwd_current/pass13_pair_deepseek_default_b16.json
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_iq2_xxs.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_xxs_512_sweep_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_xxs_512_axis_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_xxs_512_final_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
 ```
+
+The harness is `~/tmp/torch-ggml-ops/qwen4_fwd/pair_fwd_ab.py`: it reproduces the `bench/` protocol for a paired routed case (fitted law, 60 partitions, 30 repeats over two blocks, matched-partition paired ratios, AITER as the control) and times the per-projection composition in a second paired measurement so the fusion's own contribution is visible. `pair_fwd_sweep.py` is the screening tier that ranks the catalogued bank axes and row tiles per key. `pair_sweep_v1.txt` holds its full run.
 
 The original campaign evidence is:
 

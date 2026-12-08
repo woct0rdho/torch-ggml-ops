@@ -2858,6 +2858,26 @@
           "tile": 128
         }
       ]
+    },
+    {
+      "operation": "GroupedForwardPair",
+      "quant_type": "IQ2_XXS",
+      "n": 512,
+      "k": 2048,
+      "rules": [
+        {
+          "when": "always",
+          "value": null,
+          "symbol": "grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64",
+          "tile": 64
+        }
+      ],
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "experts": 256
     }
   ],
   "helpers": [

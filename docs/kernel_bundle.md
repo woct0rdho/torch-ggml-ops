@@ -191,6 +191,14 @@ build/mmq_hip_controls/gfx1151/
 
 Artifact read, module load, symbol lookup, or launch failure is fatal and names the failing path or symbol. The loader never probes another artifact or invokes embedded arithmetic.
 
+### Two argument contracts, one launcher
+
+Most families share one positional contract between the two implementations, and `tools/mmq_abi.py` states it once: `FixedGroupedForward`, `FixedGroupedBackward`, `GroupedForward`, `GroupedBackward`, `GroupedBackwardPair`, the serial `GroupedForwardPair` and `Ordinary{Forward,Backward}` declare the same names, kinds and order as the GGTensile artifacts they may be swapped with.
+
+One family does not. A `GroupedForwardPair` row-task kernel takes fourteen arguments from a GGTensile artifact - the task bank, then the expert count, the weight rows, the block count and the stride - and eleven from a HIP control, which takes the task bank, the activation rows and the stride. The difference is specialization, not capability: the HIP body is instantiated with its weight rows and block count as template constants, so those two runtime scalars, and the expert count they belong with, have nothing left to say. The same substitution appears elsewhere without a contract change, because the runtime argument stays in the ABI and is simply dead: `grouped_mmq_bf16_body` selects `fixed_shape ? fixed_* : runtime`, and every one of the eighteen deployed grouped-forward controls pins both.
+
+The kernarg buffer is positional and the driver does not compare it with the artifact, so a launcher that carries one list for both implementations writes the expert count into the activation-row slot and the weight rows into the qword that holds the expert stride. The launch then fails on the device with a memory-aperture violation rather than at packing time. The paired row-task launcher branches on the record's implementation for that reason, and a new control for an operation that until then only a GGTensile artifact served has to be checked against `tools/mmq_abi.py` the same way.
+
 ## Exact public compatibility
 
 `M`, `N`, and `K` below are exact problem coordinates: `M` is the row count, `N` is the weight's `out_features` (its packed rows) and `K` is its `in_features` (the values per packed row), in both directions. Forward computes `[M,K] @ [N,K]^T -> [M,N]`. Backward computes the input gradient `[M,N] @ [N,K] -> [M,K]`. Both directions therefore list the same `(N,K)` for a quant type.

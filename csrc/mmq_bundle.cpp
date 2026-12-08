@@ -278,12 +278,28 @@ void launch_grouped_pair_forward_row_tasks(
     if (record.ownership != 1) {
         fail("exact paired-forward deployment does not use row tasks");
     }
+    unsigned int nrows_activation = static_cast<unsigned int>(rows);
+    std::uint64_t bytes_value = static_cast<std::uint64_t>(bytes_per_expert);
+    // The two implementations do not share a kernarg layout here, and the
+    // buffer is positional, so the extra scalars of one land on a pointer of
+    // the other. A GGTensile artifact takes the expert count, the weight rows
+    // and the block count before the stride (96 bytes of arguments). A HIP
+    // control's row-task section takes the task bank, the activation rows and
+    // the stride (88 bytes).
+    if (record.implementation == kImplementationHip) {
+        void * arguments[]{
+            &first_packed, &second_packed, &activations,
+            &first_output, &second_output, &task_count, &task_experts,
+            &task_row_starts, &task_row_ends, &nrows_activation, &bytes_value,
+        };
+        launch_record(
+            record, static_cast<unsigned int>(max_tasks), stream, arguments);
+        return;
+    }
     unsigned int num_experts_value = static_cast<unsigned int>(num_experts);
     unsigned int nrows_weight = static_cast<unsigned int>(out_features);
-    unsigned int nrows_activation = static_cast<unsigned int>(rows);
     unsigned int blocks_per_weight_row =
         static_cast<unsigned int>(in_features / 256);
-    std::uint64_t bytes_value = static_cast<std::uint64_t>(bytes_per_expert);
     void * arguments[]{
         &first_packed, &second_packed, &activations,
         &first_output, &second_output, &task_count, &task_experts,

@@ -3697,5 +3697,34 @@
     "fragment_activation": true,
     "pair_bank": true,
     "pair_bank_fast_x": true
+  },
+  {
+    "symbol": "grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64",
+    "config": "forward",
+    "kind": "GROUPED_ROW_TASK",
+    "quant_type": "IQ2_XXS",
+    "j": 64,
+    "nrows_weight": 512,
+    "blocks_per_weight_row": 8,
+    "groups": 0,
+    "bounded_tokens": false,
+    "rolled_q2": false,
+    "mixed_j32_tails": false,
+    "mixed_q2_k": false,
+    "mixed_j32_rows": [
+      0,
+      0
+    ],
+    "full_i": false,
+    "full_j": false,
+    "prefetch_activation": false,
+    "compact_tile": false,
+    "hoisted_epilogue": false,
+    "wide_tile": false,
+    "pipeline_depth": 0,
+    "tail_values": 0,
+    "table_decode": false,
+    "pair_bank": true,
+    "pair_bank_fast_x": true
   }
 ]
