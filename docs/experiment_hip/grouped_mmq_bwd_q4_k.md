@@ -6,15 +6,19 @@ This record covers the routed Q4_K down input-gradient kernel for Qwen.
 
 Aggregate rows are `R=16384,65536,262144`.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | 9.63 | 0.916x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
-| 4 | `(65536,2048,512)` | 16.60 | 0.999x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
-| 16 | `(262144,2048,512)` | 20.94 | 1.005x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
+| 1 | `(16384,2048,512)` | 8.74 | 0.841x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
+| 4 | `(65536,2048,512)` | 14.50 | 0.925x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
+| 16 | `(262144,2048,512)` | 18.48 | 0.997x | `grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3` |
 
-The deficit at the larger shapes is closed: the routed body is level with predecoded BF16 AITER at B4 and ahead at B16. AITER starts from predecoded BF16 weights.
+Refreshed at the pin, the routed body sits `7.5 %` behind predecoded BF16 AITER at B4 and level with it at B16 (`0.997x`), and it trails at B1 by `16 %`. AITER starts from predecoded BF16 weights, so the residual is the packed decode this record attributes elsewhere.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `9.63` TF / `0.916x`, `16.60` TF / `0.999x`, `20.94` TF / `1.005x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Kernel implementation
 
@@ -77,6 +81,7 @@ The hoisted twin measures neutral on this decoder and is not deployed. The kerne
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_qwen.json
 ~/tmp/torch-ggml-ops/retune/run_final.py
 ~/tmp/torch-ggml-ops/retune/run_ablation.py

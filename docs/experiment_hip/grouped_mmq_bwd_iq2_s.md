@@ -4,15 +4,19 @@
 
 This record covers the routed single-projection IQ2_S down input-gradient kernel for Qwen.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | 12.34 | 1.145x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar` |
-| 4 | `(65536,2048,512)` | 18.19 | 1.116x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar` |
-| 16 | `(262144,2048,512)` | 22.24 | 1.080x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2` |
+| 1 | `(16384,2048,512)` | 10.80 | 1.083x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar` |
+| 4 | `(65536,2048,512)` | 16.77 | 1.063x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar` |
+| 16 | `(262144,2048,512)` | 20.74 | 1.117x | `grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2` |
 
 The single-down IQ2_S body is ahead of predecoded BF16 AITER at all three shapes. The residual is grid lookup and sign reconstruction in the packed decode.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `12.34` TF / `1.145x`, `18.19` TF / `1.116x`, `22.24` TF / `1.080x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Kernel implementation
 
@@ -93,6 +97,7 @@ The wide B16 body allocates 240 VGPR / 16384 B LDS.
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_qwen.json
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen4_v1.txt

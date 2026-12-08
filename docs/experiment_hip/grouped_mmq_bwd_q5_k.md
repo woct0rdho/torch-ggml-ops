@@ -6,17 +6,21 @@ This record covers the routed Q5_K down input-gradient kernel for Qwen.
 
 Aggregate rows are `R=16384,65536,262144`.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 `HIP/AITER GMM` is the packed HIP throughput ratio against BF16 AITER GMM.
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | 10.31 | 0.955x | `grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar` |
-| 4 | `(65536,2048,512)` | 16.96 | 1.015x | `grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar` |
-| 16 | `(262144,2048,512)` | 21.86 | 1.056x | `grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2` |
+| 1 | `(16384,2048,512)` | 10.43 | 0.954x | `grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar` |
+| 4 | `(65536,2048,512)` | 16.31 | 1.033x | `grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar` |
+| 16 | `(262144,2048,512)` | 21.35 | 1.150x | `grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2` |
 
 The remaining loss is Q5 high-bit reconstruction and packed metadata cost relative to predecoded BF16 weights, and it is now visible only at B1.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `10.31` TF / `0.955x`, `16.96` TF / `1.015x`, `21.86` TF / `1.056x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Kernel implementation
 
@@ -83,6 +87,7 @@ The wide B16 body allocates 240 VGPR / 24576 B LDS, twice the shared memory of t
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_qwen.json
 ~/tmp/torch-ggml-ops/retune/run_final.py
 ~/tmp/torch-ggml-ops/grouped_mmq_bwd_qwen_prior_retuned_final_9.json

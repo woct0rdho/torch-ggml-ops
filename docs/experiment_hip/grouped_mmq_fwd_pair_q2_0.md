@@ -24,6 +24,8 @@ The fused body is `6.6-7.6 %` ahead of the per-projection composition it replace
 
 The pair operation is one launch of a fused body: `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` takes both packed banks and both outputs, keeps the bank on the low bit of the fastest grid axis and shifts the tile index down to match, and otherwise runs the routed down body's geometry - the same J64 tile with J32 and J16 tails, the same level-table decode, the same fragment activation path. The bank axis is worth `2.3-4.4 %` here against the grid-plane form, and the fusion as a whole `7.1-8.2 %` against the two-launch composition, which is what this operation used before.
 
+The three rows were re-measured at the pin in the clock-refresh pass and reproduce the table within `0.5 %` (`11.08/16.03/18.18` for IQ2_S, `12.85/17.95/20.30` for Q3_K, `17.69/21.48/24.41` for Q2_0), so this record needed no revision.
+
 ## Optimization log
 
 ### Row tile
@@ -55,6 +57,7 @@ The B1 gain is padding arithmetic and nothing else: the same body without the J3
 Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_fwd_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_q2_0.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
 ```

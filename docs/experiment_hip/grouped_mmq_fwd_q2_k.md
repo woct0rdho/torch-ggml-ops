@@ -4,13 +4,15 @@
 
 This record covers the routed Q2_K down kernel for DeepSeek.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | `(12288,4096,2048)` | 12.08 | 1.934x | `grouped_fwd_serial_q2_k_n4096_k2048_j32_j16` |
-| 4 | `(49152,4096,2048)` | 13.14 | 0.978x | `grouped_fwd_serial_q2_k_n4096_k2048_j32_j16` |
-| 16 | `(196608,4096,2048)` | 13.34 | 0.861x | `grouped_fwd_serial_q2_k_n4096_k2048_j32` |
+| 1 | `(12288,4096,2048)` | 11.33 | 1.987x | `grouped_fwd_serial_q2_k_n4096_k2048_j32_j16` |
+| 4 | `(49152,4096,2048)` | 13.04 | 1.078x | `grouped_fwd_serial_q2_k_n4096_k2048_j32_j16` |
+| 16 | `(196608,4096,2048)` | 13.35 | 1.058x | `grouped_fwd_serial_q2_k_n4096_k2048_j32` |
 
 The B1/B4 bodies are the mixed J32/J16 and J32 variants. They trail their uniform-route control by `9%`/`4%`, and B16 is level (`0%`). The B4/B16 gap remains repeated Q2_K scale/minimum reconstruction and limited N64 reuse against predecoded BF16 weights. Flagged prior-sensitive at B1: the J32/J16 routing threshold may need a learned-route retune.
 
@@ -58,6 +60,8 @@ The activation-load ablation is the only clean ceiling this body has (`1.069x` w
 Keeping the two workgroups by halving the staged k width instead (stride `100 -> 50` at `I = 128`) holds the same `29.6 KiB`, but it changes three coupled things at once - the staged k width in the loader, the `k00` walk in the vector dot, and the k iterator plus `blocks_per_weight_row` in the caller and its launcher - which is not worth a `6.9%` ceiling. The activation-side avenue is therefore closed by budget rather than by measurement.
 
 The residual this body carries is representation cost: repeated packed scale and minimum reconstruction, and each activation element's reuse distance. Only a different payload or scale-preparation layout would change that, and no lossless form of it has been tried.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `12.08` TF / `1.934x`, `13.14` TF / `0.978x`, `13.34` TF / `0.861x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Optimization log
 
@@ -119,6 +123,7 @@ The deployed mixed J32/J16 (small routes) and J32 bodies remain the fastest. The
 Current measurement evidence for the table above:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/grouped_fwd_current/pass13_fwd_deepseek_default.json
 ~/tmp/torch-ggml-ops/grouped_fwd_current/pass13b_fwd_deepseek_default.json
 ```

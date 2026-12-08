@@ -28,6 +28,8 @@ The bank axis is the whole of the kernel change. On a grid plane the two banks r
 
 A disassembly sweep of every installed kernel scores integer multiplies and 64-bit address add pairs, and this body is one of only two deployed kernels that carries forty or more integer multiplies: `40` of its `3335` instructions, about one percent. It is not an addressing dependency chain of the kind the Q6_K forward fix removed (`1.27-1.30x` for 128 multiplies per unrolled loop body), so no hoisting is warranted here.
 
+The three rows were re-measured at the pin in the clock-refresh pass and reproduce the table within `0.5 %` (`11.08/16.03/18.18` for IQ2_S, `12.85/17.95/20.30` for Q3_K, `17.69/21.48/24.41` for Q2_0), so this record needed no revision.
+
 ## Optimization log
 
 ### Initial grouped redesign
@@ -53,6 +55,7 @@ Re-checked against the learned route with the existing bodies: the device row-ta
 Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_fwd_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_q3_k.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
 ```

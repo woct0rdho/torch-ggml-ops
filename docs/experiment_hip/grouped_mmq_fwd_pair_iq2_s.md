@@ -26,6 +26,8 @@ Putting the bank in the fastest axis is what keeps the fusion from being a launc
 
 What the fusion does not buy is arithmetic: the staged activation tile is still loaded per bank, and a projection-inner body that keeps one tile in LDS across both banks would need a second live accumulator bank on a body already at `196 VGPR`. The measured headroom is small - the activation pass is a few percent of a decode-bound kernel at these shapes - so it was not attempted.
 
+The three rows were re-measured at the pin in the clock-refresh pass and reproduce the table within `0.5 %` (`11.08/16.03/18.18` for IQ2_S, `12.85/17.95/20.30` for Q3_K, `17.69/21.48/24.41` for Q2_0), so this record needed no revision.
+
 ## Optimization log
 
 ### B1 ownership retune
@@ -79,6 +81,7 @@ What Qwen4-35B-A3B does need is types, not shapes. Of the four quantised familie
 Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_fwd_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_iq2_s.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_law_qwen_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/pair_law_qwen4_v1.txt

@@ -4,15 +4,19 @@
 
 This record covers the routed Q4_K down kernel for Qwen on gfx1151.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | 18.30 | 1.595x | `grouped_fwd_serial_q4_k_n2048_k512_j32` |
-| 4 | `(65536,2048,512)` | 23.30 | 1.230x | `grouped_fwd_serial_q4_k_n2048_k512_j64` |
-| 16 | `(262144,2048,512)` | 24.42 | 1.077x | `grouped_fwd_serial_q4_k_n2048_k512_j64` |
+| 1 | `(16384,2048,512)` | 16.83 | 1.678x | `grouped_fwd_serial_q4_k_n2048_k512_j32` |
+| 4 | `(65536,2048,512)` | 21.43 | 1.381x | `grouped_fwd_serial_q4_k_n2048_k512_j64` |
+| 16 | `(262144,2048,512)` | 23.48 | 1.282x | `grouped_fwd_serial_q4_k_n2048_k512_j64` |
 
 The small-route batch now uses the pure J32 body: it removes masked rows and fits a fifth workgroup per WGP, which is worth `5-10%` at B1. B4/B16 keep the J64 mixed-tail body, which is level with the uniform-route control at B16 (`4%`). The B4/B16 residual remains packed scale/minimum reconstruction against predecoded BF16 weights. Flagged prior-sensitive at B1/B4.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `18.30` TF / `1.595x`, `23.30` TF / `1.230x`, `24.42` TF / `1.077x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Optimization log
 
@@ -86,6 +90,7 @@ The small-route batch now runs a pure J32 body (`grouped_fwd_serial_q4_k_n2048_k
 Current measurement evidence for the table above:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/grouped_fwd_current/pass13_fwd_qwen_default.json
 ```
 

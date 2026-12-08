@@ -4,13 +4,15 @@
 
 This record covers the routed Q5_K down kernel for Qwen on gfx1151.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | 17.85 | 1.651x | `grouped_fwd_serial_q5_k_n2048_k512_j32` |
-| 4 | `(65536,2048,512)` | 21.91 | 1.159x | `grouped_fwd_serial_q5_k_n2048_k512_j64` |
-| 16 | `(262144,2048,512)` | 24.27 | 1.071x | `grouped_fwd_serial_q5_k_n2048_k512_j64` |
+| 1 | `(16384,2048,512)` | 16.57 | 1.695x | `grouped_fwd_serial_q5_k_n2048_k512_j32` |
+| 4 | `(65536,2048,512)` | 20.63 | 1.330x | `grouped_fwd_serial_q5_k_n2048_k512_j64` |
+| 16 | `(262144,2048,512)` | 23.53 | 1.292x | `grouped_fwd_serial_q5_k_n2048_k512_j64` |
 
 The B1 body is the J32 small-route variant and the B4/B16 bodies are J64. They trail their uniform-route control by `19%`/`16%` and are level at B16 (`4%`). The larger-route deficit remains Q5 high-bit reconstruction and packed metadata cost. The J sweep confirmed the deployed selection for all three batches. Flagged prior-sensitive at B1/B4.
 
@@ -24,6 +26,8 @@ The Q5_K staging loader reconstructs each staged value from a low nibble word an
 | loader decode replaced by the raw words | 22.090 ms | 24.89 | 0.975x |
 
 Removing the entire Q5_K decode arithmetic buys nothing, and the same ablation on the grouped Q2_K forward measures `0.992x`. Together with the load-side ablations (Q2_K packed weights `0.995x`, IQ2_XXS packed weights worth `1.241x` through latency alone rather than instruction count) this closes the per-quant decode item for the bodies measured: the staged decode is not on the critical path, and where the packed loads do matter it is their latency, which the tile budget leaves no room to hide.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `17.85` TF / `1.651x`, `21.91` TF / `1.159x`, `24.27` TF / `1.071x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Optimization log
 
@@ -72,6 +76,7 @@ The deployed J32 (small routes) and J64 bodies remain the fastest of the J space
 Current measurement evidence for the table above:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/grouped_fwd_current/pass13_fwd_qwen_default.json
 ```
 

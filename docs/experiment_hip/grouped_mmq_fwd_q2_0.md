@@ -6,13 +6,15 @@ This record covers the routed Q2_0 down forward kernel for Qwen4-Exp on gfx1151,
 
 The model is `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing). Every routed-expert tensor of the checkpoint is Q2_0.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape | Aggregate rows | Experts | HIP TFLOPS | HIP/bf16 GMM | Kernel |
 | ---: | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | `(20480,2560,640)` | 20480 | 352 | 17.170 | 2.970x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
-| 4 | `(81920,2560,640)` | 81920 | 458 | 22.100 | 2.115x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
-| 16 | `(327680,2560,640)` | 327680 | 497 | 24.720 | 1.674x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
+| 1 | `(20480,2560,640)` | 20480 | 352 | 15.66 | 2.970x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
+| 4 | `(81920,2560,640)` | 81920 | 458 | 20.84 | 2.115x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
+| 16 | `(327680,2560,640)` | 327680 | 497 | 23.23 | 1.674x | `grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag` |
 
 Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, expert by expert, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `1.67x` to `2.97x` ahead of it.
 
@@ -23,6 +25,8 @@ Banks come from the `qwen3.8-learned` law, one profile per size at the declared 
 The activation no longer passes through LDS: the body keeps one sixteen-byte metadata header per token and reads the payload fragments of the int8 WMMA straight from the workspace the producer already writes, which is what frees the fourth and fifth workgroups. A group whose remainder is at most thirty-two rows runs a J32 tile instead of a J64 one, and one whose remainder is at most sixteen rows runs a J16 tile.
 
 `J = 64` is the deployed tile, the same choice the routed IQ2_S and Q4_K records made. The sweep below shows the balance.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `17.170` TF / `2.970x`, `22.100` TF / `2.115x`, `24.720` TF / `1.674x` for the three rows. The TFLOPS column is the refresh. The ratio column stays with its `torch.mm` control, which was not re-measured.
 
 ## Optimization log
 
@@ -94,3 +98,9 @@ The stage code is shared with every other routed type, so the mechanism is avail
 ## Evidence
 
 The campaign lives in `~/tmp/torch-ggml-ops/grouped_fwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, `check_expert.py` checks one expert at any group size, `bench_bank.py` measures a full bank with the BF16 baseline, `sweep_j.py` / `sweep_v.py` run the tile swarms, `frag_probe.py` and `debug_frag.py` build and separate the two activation paths, `tail_probe.py` builds the four tile/path combinations, `deploy_measure.py` measures the installed kernels through the deployment geometry, `occ_probe.py` sweeps the LDS request, and `profile_bank.py` / `read_prof.py` / `cat_pc.py` collect and categorize the counters.
+
+## Evidence
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
+```

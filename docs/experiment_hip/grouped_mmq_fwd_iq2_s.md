@@ -4,17 +4,21 @@
 
 This record covers the routed single-projection IQ2_S down kernel for Qwen on gfx1151.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | 15.30 | 1.452x | `grouped_fwd_serial_iq2_s_n2048_k512_j64_j32_frag` |
-| 4 | `(65536,2048,512)` | 18.56 | 0.978x | `grouped_fwd_serial_iq2_s_n2048_k512_j64_j32_frag` |
-| 16 | `(262144,2048,512)` | 20.75 | 0.883x | `grouped_fwd_serial_iq2_s_n2048_k512_j64` |
+| 1 | `(16384,2048,512)` | 14.54 | 1.481x | `grouped_fwd_serial_iq2_s_n2048_k512_j64_j32_frag` |
+| 4 | `(65536,2048,512)` | 18.63 | 1.186x | `grouped_fwd_serial_iq2_s_n2048_k512_j64_j32_frag` |
+| 16 | `(262144,2048,512)` | 19.14 | 1.046x | `grouped_fwd_serial_iq2_s_n2048_k512_j64` |
 
 Under the learned routes the B1/B4 batches trail their uniform-route control by `24%`/`14%` while B16 is level (`4%`). The B4/B16 loss is repeated IQ2_S lookup, sign, scale and packed-weight staging against predecoded BF16 weights. Flagged prior-sensitive at B1/B4. The J sweep confirmed the deployed mixed J64/J32 body is still the fastest of the J space.
 
 The small routes now read their activation fragments from the workspace instead of staging them through LDS, which is worth about ten percent at B1. The large route keeps the staged body because the fragment form loses there.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `15.30` TF / `1.452x`, `18.56` TF / `0.978x`, `20.75` TF / `0.883x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Optimization log
 
@@ -55,6 +59,7 @@ The packed body was `1.067x` slower than AITER, while the traced HIP total was `
 The selected-region source-of-record traces are:
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/profile-grouped-fwd-20260812/qwen_iq2s_down_b16_packed/trace_results.db
 ~/tmp/torch-ggml-ops/qwen4_fwd/single_law_qwen_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/single_law_qwen4_v1.txt

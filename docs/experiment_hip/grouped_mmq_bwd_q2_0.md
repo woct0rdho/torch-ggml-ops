@@ -6,15 +6,19 @@ This record covers the routed Q2_0 down input-gradient kernel for Qwen4-Exp on g
 
 The model is `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing). Every routed-expert tensor of the checkpoint is Q2_0, the gradient contracts the down projection's output back to the expert intermediate size, and the training path calls `R=20480`.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/bf16 GMM | Kernel |
 | ---: | --- | ---: | ---: | --- |
-| 1 | `(20480,2560,640)` | 14.00 | 2.50x | `grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar` |
-| 4 | `(81920,2560,640)` | 25.63 | 2.74x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
-| 16 | `(327680,2560,640)` | 35.21 | 2.75x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
+| 1 | `(20480,2560,640)` | 12.34 | 2.50x | `grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar` |
+| 4 | `(81920,2560,640)` | 24.07 | 2.74x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
+| 16 | `(327680,2560,640)` | 33.69 | 2.75x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
 
-Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, expert by expert, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `2.50x` to `2.75x` ahead of it, and it is above every routed sibling at every shape (`Q4_K` `9.63 / 16.60 / 20.94`, `Q5_K` `10.31 / 16.96 / 21.86`, `IQ2_S` `12.34 / 18.19 / 22.24`, `Q2_K` `12.87 / 21.48 / 26.01` TFLOPS), which is what the smallest decode in the bundle should buy.
+Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, expert by expert, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `2.50x` to `2.75x` ahead of it, and it is above every routed sibling at every shape (`Q4_K` `8.74 / 14.50 / 18.48`, `Q5_K` `10.43 / 16.31 / 21.35`, `IQ2_S` `10.81 / 16.77 / 20.74`, `Q2_K` `10.75 / 19.58 / 30.37` TFLOPS, all refreshed at the pin in this pass), which is what the smallest decode in the bundle should buy.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `14.00` TF / `2.50x`, `25.63` TF / `2.74x`, `35.21` TF / `2.75x` for the three rows. The TFLOPS column is the refresh. The ratio column stays with its `torch.mm` control, which was not re-measured.
 
 ## Kernel implementation
 
@@ -94,3 +98,9 @@ B1 is a wash because the learned bank's 58-row experts cannot fill a 256-row des
 ## Evidence
 
 The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_q2_0/`: `model.py` slices one expert out of the checkpoint and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_bwd.py` launches the deployed kernel through the production task bank and launcher, checks it against the BF16 grouped product and times it against that baseline.
+
+## Evidence
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
+```

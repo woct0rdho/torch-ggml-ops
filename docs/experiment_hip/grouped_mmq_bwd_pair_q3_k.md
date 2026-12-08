@@ -6,15 +6,19 @@ This record covers the fused routed Q3_K gate/up input-gradient kernel for Qwen 
 
 Aggregate routed rows are `R=16384,65536,262144`.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `2 x (16384,512,2048)` | 15.90 | 1.907x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar` |
-| 4 | `2 x (65536,512,2048)` | 25.08 | 2.013x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar` |
-| 16 | `2 x (262144,512,2048)` | 31.32 | 1.999x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip` |
+| 1 | `2 x (16384,512,2048)` | 14.88 | 1.967x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar` |
+| 4 | `2 x (65536,512,2048)` | 23.94 | 2.070x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar` |
+| 16 | `2 x (262144,512,2048)` | 30.06 | 2.119x | `grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip` |
 
-Every shape uses the same device row-task body, so one workgroup owns one 128-row tile of one expert instead of walking a whole expert's rows. The pair body beats the AITER GMM baseline at all three shapes, by `88%` to `102%`.
+Every shape uses the same device row-task body, so one workgroup owns one 128-row tile of one expert instead of walking a whole expert's rows. The pair body beats the AITER GMM baseline at all three shapes, by `97%` to `112%` at the pin.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `15.90` TF / `1.907x`, `25.08` TF / `2.013x`, `31.32` TF / `1.999x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
 ## Kernel implementation
 
@@ -85,6 +89,7 @@ The wide B16 body allocates 248 VGPR / 32768 B LDS.
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_bwd_v1.txt
 ~/tmp/torch-ggml-ops/retune_pairs/official/pair_qwen.json
 ~/tmp/torch-ggml-ops/retune_pairs/official/pair_qwen_final.json
 ~/tmp/torch-ggml-ops/retune_pairs/sweep.py

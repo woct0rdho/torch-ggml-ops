@@ -6,15 +6,19 @@ This record covers the routed Q2_0 gate/up input-gradient pair for Qwen4-Exp on 
 
 The model is `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing), whose every routed-expert tensor is Q2_0 and whose gate and up projections are separate per-expert tensors. The pair shares its routed rows with the single-projection records, so one fitted law drives all of them.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`: DPM pinned with `gpu_clock.sh fixed 2500` and EC performance mode, restored to `dynamic` after the run. The achieved level is read from `pp_dpm_sclk` per case and was `2450-2500 MHz`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/bf16 GMM | Kernel |
 | ---: | --- | ---: | ---: | --- |
-| 1 | `2 x (20480,640,2560)` | 13.49 | 2.11x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` |
-| 4 | `2 x (81920,640,2560)` | 23.25 | 1.96x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` |
-| 16 | `2 x (327680,640,2560)` | 32.25 | 1.98x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar` |
+| 1 | `2 x (20480,640,2560)` | 11.74 | 2.11x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` |
+| 4 | `2 x (81920,640,2560)` | 21.75 | 1.96x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar` |
+| 16 | `2 x (327680,640,2560)` | 30.79 | 1.98x | `grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar` |
 
-The B16 row uses the wide task tile. B1 and B4 keep the four-wave body, whose measured rates are `13.49` and `23.25` TFLOPS. Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, two grouped products per expert plus the add, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `1.85x` to `2.11x` ahead of it, and it leads the Q3_K pair at B16 (`30.21` against `29.47` TFLOPS) while carrying the cheaper decode.
+The B16 row uses the wide task tile. B1 and B4 keep the four-wave body, whose measured rates are `11.74` and `21.75` TFLOPS at the pin. Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, two grouped products per expert plus the add, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `1.85x` to `2.11x` ahead of it, and it leads the Q3_K pair at B16 (`30.79` against `30.06` TFLOPS at the pin) while carrying the cheaper decode.
+
+The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `13.49` TF / `2.11x`, `23.25` TF / `1.96x`, `32.25` TF / `1.98x` for the three rows. The TFLOPS column is the refresh. The ratio column stays with its `torch.mm` control, which was not re-measured.
 
 ## Kernel implementation
 
@@ -132,3 +136,9 @@ At the smaller routes the same body loses to the four-wave one (`-19 % / -6 %` f
 ## Evidence
 
 The campaign lives in `~/tmp/torch-ggml-ops/grouped_bwd_pair_q2_0/`: `model.py` slices one expert out of the checkpoint for either projection and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, and `bench_pair_bwd.py` launches the deployed kernel through the production task bank and launcher, checks it against the BF16 grouped product of both projections and times it against that baseline.
+
+## Evidence
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_bwd_v1.txt
+```
