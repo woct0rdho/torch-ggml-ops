@@ -168,6 +168,22 @@ struct grouped_backward_pair_decoder_iq2_xxs_g4
     static constexpr int swizzle_grain = 4;
 };
 
+// Qwen4-35B-A3B asks this decoder at 512 outputs over a 2048-wide contraction,
+// which is the IQ2_S pair geometry. The DeepSeek decoder bakes its own geometry
+// into the contraction count, the activation strides and the packed row stride,
+// so the shape has to be a decoder of its own rather than a runtime argument.
+struct grouped_backward_pair_decoder_iq2_xxs_qwen4
+    : grouped_backward_pair_decoder_iq2_xxs {
+    static constexpr int out_features = 512;
+    static constexpr int in_features = 2048;
+    static constexpr int blocks_per_weight_row = 8;
+};
+
+struct grouped_backward_pair_decoder_iq2_xxs_qwen4_g4
+    : grouped_backward_pair_decoder_iq2_xxs_qwen4 {
+    static constexpr int swizzle_grain = 4;
+};
+
 static constexpr int GROUPED_BACKWARD_PAIR_STAGED_N_TILES = 4;
 static constexpr int GROUPED_BACKWARD_PAIR_STAGED_N =
     GROUPED_BACKWARD_PAIR_STAGED_N_TILES * BACKWARD_N_PER_TILE;

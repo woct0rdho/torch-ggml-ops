@@ -3726,5 +3726,25 @@
     "table_decode": false,
     "pair_bank": true,
     "pair_bank_fast_x": true
+  },
+  {
+    "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
+    "kind": "IQ2_XXS_PAIR_TASK_ABAR_QWEN4",
+    "config": "grouped_backward",
+    "quant_type": null,
+    "n_tiles": 0,
+    "m_tiles_per_wave": 0,
+    "reduction_unroll": 0
+  },
+  {
+    "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
+    "kind": "IQ2_XXS_PAIR_TASK_M256_G4_QWEN4",
+    "config": "grouped_backward",
+    "quant_type": null,
+    "n_tiles": 0,
+    "m_tiles_per_wave": 0,
+    "reduction_unroll": 0,
+    "min_blocks": 2,
+    "threads": 256
   }
 ]

@@ -86,6 +86,11 @@ class GroupedBackwardKind(str, Enum):
     Q5_ROW_TASK_ABAR = "q5_row_task_abar"
     Q2_K_ROW_TASK_ABAR = "q2_k_row_task_abar"
     IQ2_XXS_PAIR_TASK_ABAR = "iq2_xxs_pair_task_abar"
+    IQ2_XXS_PAIR_TASK_M256 = "iq2_xxs_pair_task_m256"
+    IQ2_XXS_PAIR_TASK_QWEN4 = "iq2_xxs_pair_task_qwen4"
+    IQ2_XXS_PAIR_TASK_G4_QWEN4 = "iq2_xxs_pair_task_g4_qwen4"
+    IQ2_XXS_PAIR_TASK_ABAR_QWEN4 = "iq2_xxs_pair_task_abar_qwen4"
+    IQ2_XXS_PAIR_TASK_M256_G4_QWEN4 = "iq2_xxs_pair_task_m256_g4_qwen4"
     Q3_PAIR_TASK_ABAR = "q3_pair_task_abar"
     IQ2_S_PAIR_TASK_G4 = "iq2_s_pair_task_g4"
     IQ2_XXS_PAIR_TASK_G4 = "iq2_xxs_pair_task_g4"
@@ -1072,6 +1077,11 @@ _SPECIAL_GROUPED_CALLS = {
     GroupedBackwardKind.Q5_ROW_TASK_M256: "torch_ggml_ops::ck::grouped_mmq_grad_input_row_task_staged_body<torch_ggml_ops::ck::grouped_backward_row_task_decoder_q5_k, 2, false, 32, 4, true, 256>",
     GroupedBackwardKind.IQ2_S_ROW_TASK_M256: "torch_ggml_ops::ck::grouped_mmq_grad_input_row_task_staged_body<torch_ggml_ops::ck::grouped_backward_row_task_decoder_iq2_s, 2, true, 32, 4, true, 256>",
     GroupedBackwardKind.IQ2_S_PAIR_TASK_M256: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_s_g4, 2, 2, true, 32, 4, false, true, false, 256>",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_xxs_g4, 2, 2, true, 32, 4, false, true, false, 256>",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_QWEN4: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_xxs_qwen4, 2, 2, true>",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_G4_QWEN4: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_xxs_qwen4_g4, 2, 2, true>",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_ABAR_QWEN4: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_xxs_qwen4_g4, 2, 2, true, 32, 4, false, true>",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256_G4_QWEN4: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_xxs_qwen4_g4, 2, 2, true, 32, 4, false, true, false, 256>",
     GroupedBackwardKind.Q3_PAIR_TASK_M256: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_q3_k, 2, 2, true, 32, 4, false, true, false, 256>",
     GroupedBackwardKind.IQ2_S_PAIR_TASK_ABAR: "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<torch_ggml_ops::ck::grouped_backward_pair_decoder_iq2_s_g4, 2, 2, true, 32, 4, false, true>",
     GroupedBackwardKind.Q5_ROW_TASK_ABAR: "torch_ggml_ops::ck::grouped_mmq_grad_input_row_task_staged_body<torch_ggml_ops::ck::grouped_backward_row_task_decoder_q5_k, 2, false, 32, 4, true>",
@@ -1105,6 +1115,11 @@ _PAIR_ROW_TASK_KINDS = {
     GroupedBackwardKind.Q2_0_PAIR_TASK_ABAR,
     GroupedBackwardKind.Q2_0_PAIR_TASK_M256_K64,
     GroupedBackwardKind.IQ2_S_PAIR_TASK_M256,
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256,
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_QWEN4,
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_G4_QWEN4,
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_ABAR_QWEN4,
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256_G4_QWEN4,
     GroupedBackwardKind.Q3_PAIR_TASK_M256,
     GroupedBackwardKind.IQ2_S_PAIR_TASK_ABAR,
     GroupedBackwardKind.IQ2_XXS_PAIR_TASK_ABAR,
@@ -1237,6 +1252,13 @@ _GROUPED_HEADERS = {
         "ck/grouped_mmq_backward_tiled_row_task_staged.cuh"
     ),
     GroupedBackwardKind.IQ2_S_PAIR_TASK_M256: "ck/grouped_mmq_backward_pair_staged.cuh",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256: "ck/grouped_mmq_backward_pair_staged.cuh",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_QWEN4: "ck/grouped_mmq_backward_pair_staged.cuh",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_G4_QWEN4: "ck/grouped_mmq_backward_pair_staged.cuh",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_ABAR_QWEN4: "ck/grouped_mmq_backward_pair_staged.cuh",
+    GroupedBackwardKind.IQ2_XXS_PAIR_TASK_M256_G4_QWEN4: (
+        "ck/grouped_mmq_backward_pair_staged.cuh"
+    ),
     GroupedBackwardKind.Q3_PAIR_TASK_M256: "ck/grouped_mmq_backward_pair_staged.cuh",
     GroupedBackwardKind.IQ2_S_PAIR_TASK_ABAR: "ck/grouped_mmq_backward_pair_staged.cuh",
     GroupedBackwardKind.IQ2_S_PAIR_TASK_G4: "ck/grouped_mmq_backward_pair_staged.cuh",

@@ -440,6 +440,10 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar",
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar",
         "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip_g4_abar",
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip",
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4",
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt128_nt64_s2_skip_g4_abar",
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar",
     )
@@ -459,16 +463,20 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
     ROW_TILES: ClassVar[dict[str, int]] = {
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip": 256,
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4": 256,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 256,
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar": 256,
     }
     THREADS: ClassVar[dict[str, int]] = {
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip": 256,
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4": 256,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 256,
+        "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt256_nt64_s2_skip_g4": 256,
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar": 256,
     }
     COLUMN_TILES: ClassVar[dict[str, int]] = {
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip": 64,
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4": 64,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 64,
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar": 64,
     }
     OUT_FEATURES: ClassVar[dict[str, int]] = {
@@ -482,6 +490,26 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
         "iq2_s": 2048,
         "iq2_xxs": 4096,
         "q2_0": 2560,
+    }
+    # The same quant type can be deployed at two geometries, so the family
+    # constants above are defaults and a symbol-keyed entry wins over them.
+    SYMBOL_OUT_FEATURES: ClassVar[dict[str, int]] = {
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip": 512,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4": 512,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar": 512,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 512,
+    }
+    SYMBOL_IN_FEATURES: ClassVar[dict[str, int]] = {
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip": 2048,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4": 2048,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar": 2048,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 2048,
+    }
+    SYMBOL_BYTES_PER_EXPERT: ClassVar[dict[str, int]] = {
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip": 270_336,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4": 270_336,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar": 270_336,
+        "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 270_336,
     }
     ROW_TASK_ROWS = 128
 
@@ -586,8 +614,12 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
             raise HIPRuntimeError(
                 "paired row-task kernel requires contiguous HIP tensors"
             )
-        out_features = self.OUT_FEATURES[self.family]
-        in_features = self.IN_FEATURES[self.family]
+        out_features = self.SYMBOL_OUT_FEATURES.get(
+            self.symbol, self.OUT_FEATURES[self.family]
+        )
+        in_features = self.SYMBOL_IN_FEATURES.get(
+            self.symbol, self.IN_FEATURES[self.family]
+        )
         rows = int(first_grad_output.shape[0])
         if tuple(first_grad_output.shape) != (rows, out_features):
             raise HIPRuntimeError("paired row-task gradient shape is invalid")
@@ -610,7 +642,9 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
                 "task_row_ends": tasks.task_row_ends.data_ptr(),
                 "num_experts": self.physical_experts,
                 "rows": rows,
-                "bytes_per_expert": self.BYTES_PER_EXPERT[self.family],
+                "bytes_per_expert": self.SYMBOL_BYTES_PER_EXPERT.get(
+                    self.symbol, self.BYTES_PER_EXPERT[self.family]
+                ),
             }
         )
         if in_features % self.column_tile:

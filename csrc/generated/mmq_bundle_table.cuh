@@ -32,7 +32,7 @@ inline constexpr MMQKernelIndex kQuantizeQ81F16D4S4 = 1;
 inline constexpr MMQKernelIndex kQuantizeQ81F16D2S6 = 2;
 inline constexpr MMQKernelIndex kGroupedRowTaskSetup = 3;
 inline constexpr MMQKernelIndex kDenseBackwardSplitKReduce = 6;
-inline constexpr std::array<const char *, 247> kMMQKernelSymbols{{
+inline constexpr std::array<const char *, 249> kMMQKernelSymbols{{
     "quantize_bf16_q8_1_f32_d4",
     "quantize_bf16_q8_1_f16_d4s4",
     "quantize_bf16_q8_1_f16_d2s6",
@@ -280,6 +280,8 @@ inline constexpr std::array<const char *, 247> kMMQKernelSymbols{{
     "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar",
     "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar",
     "grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64",
+    "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
+    "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
 }};
 inline constexpr const char * mmq_kernel_symbol(MMQKernelIndex index) {
     return kMMQKernelSymbols[index];
@@ -308,7 +310,7 @@ struct MMQDeploymentRecord {
     MMQKernelIndex reduce_kernel;
     int split_chunk;
 };
-inline constexpr std::array<MMQDeploymentRecord, 446> kMMQDeployments{{
+inline constexpr std::array<MMQDeploymentRecord, 449> kMMQDeployments{{
     {1, 11, 2048, 512, 2048, 7, 2, 32, 4, 32, 4, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
     {1, 11, 8192, 512, 2048, 8, 1, 32, 32, 32, 4, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
     {1, 11, 32768, 512, 2048, 9, 1, 32, 128, 32, 4, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0},
@@ -755,5 +757,8 @@ inline constexpr std::array<MMQDeploymentRecord, 446> kMMQDeployments{{
     {4, 16, 16384, 512, 2048, 246, 16, 0, 1, 32, 4, 1, 28928, 1, 64, 512, 1, 1, 0, 0, 0, 0},
     {4, 16, 65536, 512, 2048, 246, 16, 0, 1, 32, 4, 1, 28928, 1, 64, 1280, 1, 1, 0, 0, 0, 0},
     {4, 16, 262144, 512, 2048, 246, 16, 0, 1, 32, 4, 1, 28928, 1, 64, 4352, 1, 1, 0, 0, 0, 0},
+    {5, 16, 16384, 512, 2048, 247, 32, 0, 1, 128, 1, 1, 0, 1, 128, 384, 1, 1, 0, 0, 0, 0},
+    {5, 16, 65536, 512, 2048, 247, 32, 0, 1, 128, 1, 1, 0, 1, 128, 768, 1, 1, 0, 0, 0, 0},
+    {5, 16, 262144, 512, 2048, 248, 32, 0, 1, 256, 1, 1, 0, 1, 256, 1280, 1, 1, 0, 0, 0, 0},
 }};
 } // namespace torch_ggml_ops::mmq_bundle

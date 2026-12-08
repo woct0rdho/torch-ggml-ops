@@ -2878,6 +2878,32 @@
         262144
       ],
       "experts": 256
+    },
+    {
+      "operation": "GroupedBackwardPair",
+      "quant_type": "IQ2_XXS",
+      "n": 512,
+      "k": 2048,
+      "rules": [
+        {
+          "when": "rows_at_least",
+          "value": 262144,
+          "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
+          "tile": 256
+        },
+        {
+          "when": "always",
+          "value": null,
+          "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
+          "tile": 128
+        }
+      ],
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ]
     }
   ],
   "helpers": [
