@@ -11,8 +11,13 @@ Both files are data. The schema is the config dataclasses in
 `tools/mmq_bundle_wrapper_source.py`, and the kernel source is generated from
 them by `render_wrapper`. An experiment that screens a new candidate adds its
 record to the catalog, so the catalog is a superset of the deployment while a
-screen is running. A screened-out candidate is dropped again, and its
-measurement lives in the experiment record.
+screen is running, and a screened-out candidate is dropped again with its
+measurement living in the experiment record. Once a campaign lands, the catalog
+holds exactly the bodies the deployment references -
+`test_the_catalog_holds_exactly_the_deployed_bodies` enforces it - so the
+records under `docs/experiment_hip/` are the only place a superseded candidate
+survives, and `tools/audit_doc_kernels.py` checks that the kernel a record's
+results table names is the one the deployment selects.
 """
 
 import dataclasses

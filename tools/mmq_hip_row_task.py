@@ -98,7 +98,7 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
         workspace: RowTaskWorkspace,
         *,
         stream: int,
-        num_experts: int = 256,
+        num_experts: int,
     ) -> None:
         tensors = (
             expert_indices,

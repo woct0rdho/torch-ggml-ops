@@ -312,29 +312,6 @@ void launch_grouped_pair_forward(
         hipStream_t stream) {
     const MMQDeploymentRecord & record = exact_record(
         kGroupedForwardPair, quant_type, rows, out_features, in_features);
-    if (record.ownership == 2) {
-        // The deployed family has no fused pair body: the pair operation runs
-        // the routed single-projection body once per packed bank over the same
-        // route bank and the same activation workspace.
-        for (const auto & pair : {std::make_pair(first_packed, first_output),
-                                  std::make_pair(second_packed, second_output)}) {
-            launch_grouped_forward_body(
-                record,
-                pair.first,
-                activations,
-                pair.second,
-                expert_indices,
-                expert_offsets,
-                num_experts,
-                num_groups,
-                rows,
-                out_features,
-                in_features,
-                bytes_per_expert,
-                stream);
-        }
-        return;
-    }
     if (record.ownership != 0) {
         fail("exact paired-forward deployment requires row tasks");
     }

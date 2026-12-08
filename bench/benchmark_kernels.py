@@ -11,6 +11,8 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
+import torch
+
 from bench.benchmark_common import Implementation
 from bench.benchmark_data import RouteSelection
 from tools.ggtensile.family_registry import instance_name
@@ -27,14 +29,14 @@ from tools.mmq_launch import (
 
 
 def _metadata(
-    name: str,
     case: DeploymentCase,
     *,
     artifact: Path | None = None,
     launcher: Launcher | None = None,
 ) -> dict[str, object]:
-    if name == "ggtensile":
-        assert artifact is not None
+    """Report which artifact was timed: one GGTensile instance or the HIP set."""
+
+    if artifact is not None:
         return {"artifact": str(artifact), "symbol": case.symbol}
     assert launcher is not None
     return {"artifacts": [str(path) for path in launcher.code_objects]}
@@ -57,9 +59,12 @@ def _prepare_case(
 ) -> dict[str, Implementation]:
     """Prepare one implementation per direct name, sharing case-level state.
 
-    Route-consuming families build one launcher per distinct route-bank width,
-    because the deployed control is selected from that width, and one prepared
-    launch per route vector so the timed call is a bare launch.
+    Three steps, in order, for every requested implementation: build its
+    launches (one per distinct route-bank width, because the deployed body is
+    selected from that width), wrap each route vector in a prepared call, and
+    hand back a single callable that the timing loop invokes. The activation
+    workspace is quantized once per case, before any of this, so it stays out of
+    the timed window.
     """
 
     workspace = (
@@ -72,21 +77,20 @@ def _prepare_case(
         if case.operation in FORWARD_OPERATIONS and prepared.input is not None
         else prepared.grad_outputs[0].device
     )
+    entry_counts = (
+        (None,)
+        if case.operation in ROUTE_FREE_OPERATIONS
+        else _distinct_entry_counts(selection)
+    )
     implementations: dict[str, Implementation] = {}
-    launchers: dict[str, dict[int | None, Launcher]] = {}
     for name in names:
-        if name in {"hip", "ggtensile"} and case.instance is None:
+        if name == "ggtensile" and case.instance is None:
             raise ValueError(
-                f"{case.operation} {case.quant_type} M={case.rows} N={case.out_features} "
-                f"K={case.in_features} is a HIP-only key with no prepared-kernel "
-                "launch plan. bench/ times prepared kernels only"
+                f"{case.operation} {case.quant_type} M={case.rows} "
+                f"N={case.out_features} K={case.in_features} is served by HIP "
+                "only: ask for --implementation hip"
             )
-        entries = (
-            (None,)
-            if case.operation in ROUTE_FREE_OPERATIONS
-            else _distinct_entry_counts(selection)
-        )
-        launchers[name] = {
+        by_entries = {
             count: build_launcher(
                 case,
                 prepared,
@@ -100,11 +104,8 @@ def _prepare_case(
                 route_entries=count,
                 workspace=workspace,
             )
-            for count in entries
+            for count in entry_counts
         }
-
-    for name in names:
-        by_entries = launchers[name]
         if case.operation in ROUTE_FREE_OPERATIONS:
             # Route-free families prepare one launch and reuse it for every
             # measured route slot.
@@ -117,16 +118,20 @@ def _prepare_case(
                 for route in selection.routes
             ]
         outputs = output_tensors(case, device)
+        launcher = next(iter(by_entries.values()))
 
-        def launch(routes=routes, outputs=outputs, selection=selection) -> Any:
+        def launch(
+            routes: list[Any] = routes,
+            outputs: tuple[torch.Tensor, ...] = outputs,
+            selection: RouteSelection = selection,
+        ) -> Any:
             routes[selection.index].call(outputs)
             return outputs[0] if len(outputs) == 1 else outputs
 
-        launcher = next(iter(by_entries.values()))
         implementations[name] = Implementation(
             name,
             launch,
-            _metadata(name, case, artifact=artifact, launcher=launcher),
+            _metadata(case, artifact=artifact, launcher=launcher),
         )
     return implementations
 

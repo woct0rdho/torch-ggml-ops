@@ -6,7 +6,6 @@ from collections.abc import Iterator
 import pytest
 import torch
 
-from bench.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 from tools.mmq_correctness import (
     PreparedCase,
     assert_external_reference,
@@ -20,6 +19,7 @@ from tools.mmq_deployment_cases import (
 )
 from tools.mmq_deployment_runner import run_implementation
 from tools.mmq_hip_paths import control_root
+from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 CASES = public_deployment_cases()
 CASE_IDS = tuple(

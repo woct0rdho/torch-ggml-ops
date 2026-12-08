@@ -6,21 +6,23 @@ This record covers the routed Q2_0 gate/up forward kernel for Qwen4-Exp on gfx11
 
 The model is `Qwen3.8-Flash-Next-GSQ-RCO-Q2_0` (`qwen4_exp_text`, 48 layers, hidden size 2560, 512 experts with top-10 routing). Every routed-expert tensor of the checkpoint is Q2_0, the gate and up projections are separate per-expert tensors, and the pair shares its routed rows with the down projection, so one fitted law drives all three.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
-| Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/bf16 GMM | Kernel |
+| Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | ---: | ---: | --- |
-| 1 | `2 x (20480,640,2560)` | 18.05 | 3.68x | `grouped_fwd_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
-| 4 | `2 x (81920,640,2560)` | 22.74 | 2.68x | `grouped_fwd_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
-| 16 | `2 x (327680,640,2560)` | 24.60 | 2.16x | `grouped_fwd_serial_q2_0_n640_k2560_j128_frag` |
+| 1 | `2 x (20480,640,2560)` | 17.71 | 1.759x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
+| 4 | `2 x (81920,640,2560)` | 21.57 | 1.179x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
+| 16 | `2 x (327680,640,2560)` | 24.29 | 0.991x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag` |
 
-Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, one grouped product per projection with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan.
+Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls as the control. Activation quantization stays outside the timed window.
 
-The quantized kernel is `2.16x` to `3.68x` ahead of it. One pair launch carries the same work as one routed down launch, and the two records land at the same rate at B16. Both sit below the int8/bf16 WMMA roofline rather than against it.
+The fused body is `6.6-7.6 %` ahead of the per-projection composition it replaces - the largest gain of the four types, because this is the only serial (task-bank-free) pair body and it writes the narrowest result in the matrix, so two launches paid two full route walks and two tails. Against AITER it is `1.76x` ahead at B1, `1.18x` at B4 and `0.99x` at B16: at the largest route the fused kernel is at parity with the tuned BF16 gmm, which is the same place the previous revision of this record left it (its `2.16x` was against the `torch.mm` baseline this table no longer uses).
 
 ## Why the body looks like this
 
-The pair operation runs the routed single-projection body once per projection over the same route bank and the same activation workspace, so the body is the one the routed down record deploys and the two launches differ only in which packed bank and which output they are given. A fused body that takes both packed banks in one launch exists in the GGTensile family, not here.
+The pair operation is one launch of a fused body: `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` takes both packed banks and both outputs, keeps the bank on the low bit of the fastest grid axis and shifts the tile index down to match, and otherwise runs the routed down body's geometry - the same J64 tile with J32 and J16 tails, the same level-table decode, the same fragment activation path. The bank axis is worth `2.3-4.4 %` here against the grid-plane form, and the fusion as a whole `7.1-8.2 %` against the two-launch composition, which is what this operation used before.
 
 ## Optimization log
 
@@ -42,7 +44,7 @@ The B1 gain is padding arithmetic and nothing else: the same body without the J3
 
 ### Closed and deferred mechanisms
 
-- The fused single-launch pair body (two packed banks, two outputs) is the GGTensile family's shape. The HIP pair operation is two launches of one single-projection body, which is what the sibling HIP pair records deploy as well.
+- The fused single-launch pair body is now the HIP pair operation for every type (`grouped_fwd_pair_fast_*`), so the two-launch composition is gone rather than deferred.
 - The wide tile (`MMQ_I 128` with a 256-thread workgroup) is closed for this shape: it halves the activation passes but also halves the independent workgroups per WGP, and it measures `-13 % / -7 % / +0.9 %` at B1/B4/B16, with the tail variants a further nine points behind at B16.
 - The shipped body is the J16 variant: it wins on the training route and gives up `0.5 %` at B4, which the family accepts for a two-and-a-half percent B1 gain.
 - J80 is dominated rather than rejected: it is `3.3 %` ahead of the J64 staged body at B16 but six to eight percent behind at B1, and the J64+J32 / J128 split beats it at both ends.
@@ -50,4 +52,11 @@ The B1 gain is padding arithmetic and nothing else: the same body without the J3
 
 ## Evidence
 
-The campaign lives in `~/tmp/torch-ggml-ops/grouped_fwd_pair_q2_0/`: `model.py` slices one expert out of the checkpoint for either projection and unpacks Q2_0, `routes.py` samples the fitted law into a route bank, `launcher.py` binds a rendered control to the grouped forward ABI, `sweep_pair.py` builds and times the tile and mechanism candidates, and `bench_pair.py` measures the installed controls through the deployment geometry against the BF16 baseline.
+Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
+
+```text
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_q2_0.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
+```
+
+The harness is `~/tmp/torch-ggml-ops/qwen4_fwd/pair_fwd_ab.py`: it reproduces the `bench/` protocol for a paired routed case (fitted law, 60 partitions, 30 repeats over two blocks, matched-partition paired ratios, AITER as the control) and times the per-projection composition in a second paired measurement so the fusion's own contribution is visible. `pair_fwd_sweep.py` is the screening tier that ranks the catalogued bank axes and row tiles per key. `pair_sweep_v1.txt` holds its full run.

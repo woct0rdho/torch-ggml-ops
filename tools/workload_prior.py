@@ -121,6 +121,26 @@ LEARNED_FAMILIES = {
 LEARNED_PRIOR_FOR_FAMILY = {
     family: prior.value for prior, family in LEARNED_FAMILIES.items()
 }
+
+
+def routed_prior(family: str, override: str | ExpertPrior | None = None) -> ExpertPrior:
+    """Return the law a routed case runs under.
+
+    Each routed family has exactly one learned law and the workload declares the
+    family, so a routed case never has to carry a nullable law of its own: the
+    default is that family's law and the override exists for the hash-law
+    campaigns. A family with no law is a deployment error, reported here rather
+    than surfacing as a missing argument in every caller.
+    """
+
+    if override is not None:
+        return parse_expert_prior(override)
+    law = LEARNED_PRIOR_FOR_FAMILY.get(family)
+    if law is None:
+        raise ValueError(f"routed family {family!r} has no learned law")
+    return ExpertPrior(law)
+
+
 PRIOR_FAMILIES = {**LEARNED_FAMILIES, ExpertPrior.DeepSeekHash: "deepseek"}
 HASH_COEFFICIENTS = {
     "mu_rho": 0.076568603515625,

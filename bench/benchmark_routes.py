@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 import torch
 
-from bench.workload_prior import (
+from tools.workload_prior import (
     ExpertPrior,
     ExpertProfile,
     profiles_for_routed_rows,

@@ -16,7 +16,8 @@ from tools.aiter_gmm_heuristics import gmm_config
 from tools.ggtensile.grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec
 from tools.gguf_dequant_compat import dequantize_logical
 from tools.mmq_deployment_cases import DeploymentCase
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
+from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, packed_row_bytes
+from tools.workload_prior import ExpertPrior, routed_prior
 
 CONTROL_NRMSE_LIMIT = 5e-4
 REFERENCE_NRMSE_LIMIT = 0.04
@@ -150,17 +151,24 @@ def assert_external_reference(
     return metrics
 
 
+# Routed correctness cases draw their own route bank over a small synthetic
+# weight bank: a handful of route entries over this many planes exercises the
+# same addressing as a checkpoint bank twice as wide without allocating it. The
+# number belongs to this harness, not to a fitted law, so it is named once here
+# and every synthetic-bank decision in this module reads it.
+SYNTHETIC_EXPERTS = 256
+
+
 def _packed_shape(case: DeploymentCase) -> tuple[int, ...]:
     # Backward/grouped deployment tables include the IQ2 physical layouts.
     # Using the superset here keeps packed-shape derivation independent of the
     # operation family.
-    fmt = BACKWARD_QUANT_FORMATS[case.quant_type]
-    row_bytes = case.in_features // fmt.block_values * fmt.block_bytes
+    row_bytes = packed_row_bytes(case.quant_type, case.in_features)
     if case.operation in {"OrdinaryForward", "OrdinaryBackward"}:
         return case.out_features, row_bytes
     if case.operation.startswith("Fixed"):
         return 8, case.out_features, row_bytes
-    return 256, case.out_features, row_bytes
+    return SYNTHETIC_EXPERTS, case.out_features, row_bytes
 
 
 def _half_bytes(value: float) -> bytes:
@@ -429,7 +437,7 @@ def _route(case: DeploymentCase, device: torch.device) -> RouteData | None:
             entries = min(256, case.rows // 128 + 1)
     preferred = (0, 2, 5, 7, 11, 13, 17, 19)
     experts = tuple(preferred[:entries]) + tuple(
-        expert for expert in range(256) if expert not in preferred
+        expert for expert in range(SYNTHETIC_EXPERTS) if expert not in preferred
     )
     experts = experts[:entries]
     base, remainder = divmod(case.rows, entries)
@@ -451,17 +459,16 @@ def prepare_case(
     case: DeploymentCase,
     *,
     device: torch.device,
-    expert_prior: str | None = None,
+    expert_prior: str | ExpertPrior | None = None,
 ) -> PreparedCase:
     packed, cached_logical = load_case_weights(case, device=device)
     types = tuple(_QUANT_TYPES[case.quant_type] for _ in packed)
     route = _route(case, device)
     grouped = case.operation.startswith("Grouped")
-    if grouped and expert_prior is None:
-        raise ValueError(
-            "grouped correctness cases require an explicit expert prior. The deployment record's "
-            "model family does not name one law on its own"
-        )
+    # A routed case resolves its family's law instead of demanding one from the
+    # caller: the deployment record names the workload, and the workload names
+    # the law. The argument is an override for the hash-law campaigns.
+    prior = routed_prior(case.family, expert_prior) if grouped else None
     if grouped:
         # Routed references only consume active banks, so only those experts are
         # decoded. The cached decode covers the whole bank for the other
@@ -511,7 +518,14 @@ def prepare_case(
         for index, shape in enumerate(grad_shapes)
     )
     return PreparedCase(
-        case, packed, logical, types, input_tensor, grads, route, expert_prior
+        case,
+        packed,
+        logical,
+        types,
+        input_tensor,
+        grads,
+        route,
+        None if prior is None else prior.value,
     )
 
 
@@ -542,10 +556,12 @@ def bf16_backward_reference(
 def _active_routed_weight(
     logical_weight: torch.Tensor, expert_indices: torch.Tensor
 ) -> torch.Tensor:
-    # Callers may provide all physical experts or the already-selected active
-    # banks. Both forms occur in focused tests and deployment preparation.
+    # Callers may provide the whole synthetic bank or the already-selected
+    # active banks. Both forms occur in focused tests and deployment
+    # preparation: a bank wider than the synthetic width that matches the route
+    # count is already selected, and anything else is indexed by the route.
     if (
-        logical_weight.shape[0] != 256
+        logical_weight.shape[0] != SYNTHETIC_EXPERTS
         and logical_weight.shape[0] == expert_indices.numel()
     ):
         return logical_weight

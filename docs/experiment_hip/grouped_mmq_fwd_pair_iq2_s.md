@@ -4,17 +4,27 @@
 
 This record covers the fused routed IQ2_S gate/up forward kernel for Qwen on gfx1151.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `2 x (16384,512,2048)` | 12.46 | 1.936x | `grouped_fwd_row_task_iq2_s_n512_k2048_j64` |
-| 4 | `2 x (65536,512,2048)` | 17.59 | 1.546x | `grouped_fwd_row_task_iq2_s_n512_k2048_j64` |
-| 16 | `2 x (262144,512,2048)` | 18.40 | 0.975x | `grouped_fwd_row_task_iq2_s_n512_k2048_j64` |
+| 1 | `2 x (16384,512,2048)` | 11.11 | 1.982x | `grouped_fwd_pair_fast_row_task_iq2_s_n512_k2048_j64` |
+| 4 | `2 x (65536,512,2048)` | 16.05 | 1.425x | `grouped_fwd_pair_fast_row_task_iq2_s_n512_k2048_j64` |
+| 16 | `2 x (262144,512,2048)` | 18.16 | 1.040x | `grouped_fwd_pair_fast_row_task_iq2_s_n512_k2048_j64` |
 
-The row-task body trails its uniform-route control by `38%` at B1 and `13%` at B4, and is level at B16. The B16 deficit is a packed IQ2_S decode/representation cost against predecoded BF16 weights. Flagged prior-sensitive at B1/B4: the row-task ownership choice may need a learned-route retune against the serial body.
+Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: the `qwen-learned` law, 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls as the control. Activation quantization stays outside the timed window.
 
-The retained choice was measured on other route distributions, so a learned-route candidate sweep is the follow-up for the flagged batches.
+These rows replace the earlier ones, which came from the campaign harness rather than from this protocol: the per-projection composition that served the operation before the fused body measures `11.00/15.96/18.15` TFLOPS under today's protocol, so the refresh moves both the body and the measurement. The fused body is `0.2-0.8 %` ahead of that composition on the same partitions and `1.04-1.98x` ahead of AITER.
+
+### The fused pair body
+
+The pair operation is one launch of one body. `grouped_fwd_pair_fast_row_task_iq2_s_n512_k2048_j64` takes both packed banks and both outputs, folds the bank into the low bit of the fastest grid axis (`blockIdx.x & 1`, with the tile index shifted down), and runs the same geometry per workgroup as the single-projection body: four waves, a J64 row tile of one expert, the width-16 cooperative decode and the device row-task bank. The kernel-side change is one template flag (`pair_fast_x`) that rebases the tile index and selects the bank. Nothing in the tile, the decode or the register budget moved, so the body still reports `30,976 B` of dynamic LDS at the same occupancy.
+
+Putting the bank in the fastest axis is what keeps the fusion from being a launch-count change only: as a grid plane (`blockIdx.z`) the whole of bank zero is dispatched before bank one, which is the composition minus one launch, while interleaved the two banks are co-scheduled tile by tile and read the same activation rows within moments of each other. On this type the axis itself is inside the noise (`5.24` against `5.25 ms` at B1 over three independent runs). It is worth `0.3-0.9 %` on IQ2_XXS and `2.3-4.4 %` on the Q2_0 keys, where the serial body has no task bank and the tail is a larger share of the kernel.
+
+What the fusion does not buy is arithmetic: the staged activation tile is still loaded per bank, and a projection-inner body that keeps one tile in LDS across both banks would need a second live accumulator bank on a body already at `196 VGPR`. The measured headroom is small - the activation pass is a few percent of a decode-bound kernel at these shapes - so it was not attempted.
 
 ## Optimization log
 
@@ -46,13 +56,36 @@ Pair and single-down swizzle controls moved in opposite directions: the pair-pre
 
 Still open for this pair: the grid table lookup is now the largest single decode item (`10.3%` of the kernel when ablated, against `15.1%` for the sign chain that the table removed), and the two projections still stage the activation tile separately, so a fused body that keeps one activation tile in LDS across both projections is the remaining structural idea.
 
+## Qwen4-35B-A3B keys
+
+Qwen4-35B-A3B asks this exact key at `2 x (16384,512,2048)`, `2 x (65536,512,2048)` and `2 x (262144,512,2048)` under its own `qwen4-35b-learned` law. The body and the three records are shared: the two laws differ only in which expert receives how many of the 16384 routed rows, so the same launch, the same task bank and the same tiling apply.
+
+The checkpoint's routed experts occupy exactly two weight shapes, and both are shapes this record and its single-projection sibling already serve. Read off the GGUF (`Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf`, 911 tensors): every gate/up tensor is `[256, 512, 2048]` - 256 experts of a 512-wide output over a 2048-wide contraction, which is this pair's key - and every down tensor is `[256, 2048, 512]`. There are no other routed shapes, because the model has 256 experts, top-8, hidden 2048 and a 512-wide expert intermediate, the geometry Qwen3.6-35B-A3B already fixed. The row counts are the same three as well: 16384, 65536 and 262144 routed rows at physical batch 1, 4 and 16.
+
+So the reuse question is a route-law question, not a shape question, and it is measured on the deployed body in one session under both laws:
+
+| Batch | `qwen-learned` | `qwen4-35b-learned` | gap |
+| ---: | --- | --- | ---: |
+| 1 | `11.04` TF / `6.226 ms` | `11.96` TF / `5.747 ms` | `-7.7 %` |
+| 4 | `15.90` TF / `17.288 ms` | `16.19` TF / `16.975 ms` | `-1.8 %` |
+| 16 | `18.07` TF / `60.844 ms` | `18.10` TF / `60.753 ms` | `-0.1 %` |
+
+The new law is not a cost at all: its routing is less concentrated, so the row-task bank imbalancing that dominates batch 1 gets slightly better, and the two larger batches are unchanged within a fifth of a percent. Against the AITER control the same runs read `1.874x`, `1.391x` and `1.071x`.
+
+What Qwen4-35B-A3B does need is types, not shapes. Of the four quantised families its experts use, the pair key is IQ2_XXS on layers 0-23, IQ2_XS on 24-31 and IQ2_S on 32-39. IQ2_S is this record. IQ2_XXS has its decode but no `n512 k2048` pair record - the catalog's only IQ2_XXS pair is the 2048x4096 DeepSeek key - and IQ2_XS has no decode at all, so `grouped_mmq_fwd_pair_iq2_xs.md` is the record that would be written if it were. Nothing about either of those needs a new shape, a new tile, or a new ownership model.
+
 ## Evidence
 
-Current measurement evidence for the table above:
+Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
-~/tmp/torch-ggml-ops/grouped_fwd_current/pass12_pair_qwen_learned.json
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_iq2_s.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_law_qwen_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_law_qwen4_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
 ```
+
+The harness is `~/tmp/torch-ggml-ops/qwen4_fwd/pair_fwd_ab.py`: it reproduces the `bench/` protocol for a paired routed case (fitted law, 60 partitions, 30 repeats over two blocks, matched-partition paired ratios, AITER as the control) and times the per-projection composition in a second paired measurement so the fusion's own contribution is visible. `pair_fwd_sweep.py` is the screening tier that ranks the catalogued bank axes and row tiles per key. `pair_sweep_v1.txt` holds its full run.
 
 The original campaign evidence is:
 

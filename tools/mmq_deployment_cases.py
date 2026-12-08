@@ -9,7 +9,7 @@ because test and benchmark weights are derived from the case identity.
 
 import hashlib
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from tools.mmq_deployment_spec import (
     deployments,
     kernels,
 )
+from tools.mmq_launch_plan import LaunchPlan, launch_plan
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC_KERNEL_DIR = ROOT / "torch_ggml_ops" / "kernels" / "gfx1151"
@@ -46,6 +47,19 @@ class DeploymentCase:
     # rest. That asymmetry is deliberate. Everything downstream treats the two
     # the same way.
     implementation: str = "ggtensile"
+    # The HIP launch plan when HIP serves the key, else None. It carries the
+    # code object, the argument contract and the geometry, so a caller can
+    # launch the case without consulting a GGTensile kernel specification.
+    plan: LaunchPlan | None = None
+
+    def __post_init__(self) -> None:
+        """A HIP case launches its plan, so the two cannot name different bodies."""
+
+        if self.plan is not None and self.plan.symbol != self.symbol:
+            raise ValueError(
+                f"{self.identity} carries {self.plan.symbol} as its plan but "
+                f"{self.symbol} as its deployment symbol"
+            )
 
     def to_mapping(self) -> dict[str, object]:
         """Return report-safe route metadata without importing `bench`."""
@@ -189,19 +203,32 @@ def public_deployment_cases() -> tuple[DeploymentCase, ...]:
                 entry.operation, entry.quant_type, entry.m, entry.n, entry.k
             )
         )
+        case = DeploymentCase(
+            entry.operation,
+            identity,
+            kernel.symbol,
+            entry.quant_type,
+            entry.m,
+            entry.n,
+            entry.k,
+            _family_for(entry.operation, entry.quant_type, entry.n, entry.k),
+            kernel.instance,
+            implementation,
+        )
         result.append(
-            DeploymentCase(
-                entry.operation,
-                identity,
-                kernel.symbol,
-                entry.quant_type,
-                entry.m,
-                entry.n,
-                entry.k,
-                _family_for(entry.operation, entry.quant_type, entry.n, entry.k),
-                kernel.instance,
-                implementation,
+            replace(
+                case,
+                plan=launch_plan(
+                    entry.operation,
+                    entry.quant_type,
+                    entry.m,
+                    entry.n,
+                    entry.k,
+                    kernel.symbol,
+                ),
             )
+            if implementation == "hip"
+            else case
         )
     return tuple(result)
 

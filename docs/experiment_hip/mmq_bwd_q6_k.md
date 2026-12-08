@@ -162,6 +162,22 @@ The projection screen that selected the deployed single-tile bodies used the 256
 
 The head chunks keep their split-contraction contract but take the pipelined stage order (`dense_mmq_pipelined_splitk_body`). Against the deployed slice bodies it is `1.06x` ahead at `M=64` and `1.03x` at `M=128`. At `M=256` it is `1.07x` ahead of the single-pass body that chunk used to keep, so the chunk moves to the pipelined slice body as well and all three keys deploy one. The prefetched decode that the projection rows use is neutral here (`0.94-1.01x`), so the projection keys keep the group decode while the head keys take the prefetched one because it is what the split body is built with.
 
+### Padding on the pipelined tile
+
+The pipelined tile's layout was chosen when the tile was first built - sixteen-value swizzle chunks, no padding - and the chunk was later swept on this body without revisiting padding. The layout is now screened over every deployed dense-backward key: the padding twin of each deployed body (eight values of row padding, no swizzle) is timed against it at the key's own row counts, four repeats per block, and every screen winner is then re-timed at eight repeats over two blocks in both measurement orders, so a key moves only when the padding body wins in both directions.
+
+Padding is not a general replacement for the swizzle. It wins where the resident grid is thin and the result is narrow - the `M=2048` rows and the 512- and 640-wide results - and loses on the wide results at the largest row counts, where the decoded tile's shared-memory traffic is high enough that the swizzle's bank pattern still pays. The split is per key rather than per type: on this type three rows move: the QSA key/value row at `M=8192` (`2.6%`) and the shared-expert gate/up row at `M=32768` (`2.3%`) take padding alone, and the QSA key/value row at `M=32768` takes a different combination - eight-value padding with an eight-value swizzle chunk, `7.2%` ahead of the swizzled tile, which the layout round below measured as a separate candidate. The remaining QSA key/value and shared-expert rows keep the plain swizzle.
+
+A second layout round screened three further combinations on every officially measured body: sixteen-value padding, four-value padding, and eight-value padding with an eight-value swizzle chunk, each at the deployed row counts. Nothing survives the confirmation except the eight-value pair above: the other candidates measure within `1-3%` in one measurement order and lose in the other, so they are rejected rather than built. The layout neighborhood is closed at the combinations the deployment uses.
+
+Two of the moves recorded in this section did not survive the pinned-clock retune: the shared-expert gate/up row at `M=32768` returns to the unpadded swizzle tile, and the QSA key/value row at `M=2048` returns to padding. The per-key split is still the finding, and it holds in the Qwen4-35B-A3B keys as well. Which side of it a key lands on is exactly what the pinned-clock protocol re-measures, and the deployment now follows the retune rather than the first round.
+
+## Next
+
+The pipelined tile is deployed on the key/value and output projections here, on the Qwen4-35B-A3B keys, and on every Q2_0 key. The remaining rollout is one screen per type on the same pattern: Q5_K and Q4_K first (their tiles are 8-10 KiB, so the pipeline costs a workgroup per WGP rather than the occupancy a Q8_0-shaped 4 KiB tile keeps), then Q8_0 (whose decode is as cheap as Q2_0's, so its barrier share should resemble this record's), then Q3_K. That rollout has since closed for Q4_K and Q5_K backward, whose records carry the pinned-clock retunes.
+
+This record now covers every Qwen4-Exp and Qwen4-35B-A3B Q6_K input-gradient shape the campaign names, with the twenty-one deployed keys above. Each type needs its own per-key screen afterwards, because this pilot reproduced the Q2_0 finding that the pipeline changes which tile geometry wins: here the pipelined body only pays at the 64-value stage with four row tiles per wave, and the width-16 group decode that comes with it is slower than the deployed per-value path at the smaller geometry.
+
 ## Resources
 
 Retained head bodies use `87/138/137 VGPR` for M64/M128/M256, `15/16/15 SGPR`, and 4 KiB LDS. When the pipelined tile was first deployed its projection bodies measured `208 VGPR / 22 SGPR` at 16 KiB (128-row) and `216 VGPR / 22 SGPR` at 16 KiB (256-row). The current build, measured from the hash-named code objects, gives:
@@ -181,22 +197,6 @@ Retained head bodies use `87/138/137 VGPR` for M64/M128/M256, `15/16/15 SGPR`, a
 | `pipea_nt64_ki32_mw2_pad8_prefetch` | 136 | 19 | 10 KiB |
 
 The rows below the split bodies are the rejected geometry variants, and the split rows carry the retained head bodies.
-
-## Next
-
-The pipelined tile is deployed on the key/value and output projections here, on the Qwen4-35B-A3B keys, and on every Q2_0 key. The remaining rollout is one screen per type on the same pattern: Q5_K and Q4_K first (their tiles are 8-10 KiB, so the pipeline costs a workgroup per WGP rather than the occupancy a Q8_0-shaped 4 KiB tile keeps), then Q8_0 (whose decode is as cheap as Q2_0's, so its barrier share should resemble this record's), then Q3_K. That rollout has since closed for Q4_K and Q5_K backward, whose records carry the pinned-clock retunes.
-
-This record now covers every Qwen4-Exp and Qwen4-35B-A3B Q6_K input-gradient shape the campaign names, with the twenty-one deployed keys above. Each type needs its own per-key screen afterwards, because this pilot reproduced the Q2_0 finding that the pipeline changes which tile geometry wins: here the pipelined body only pays at the 64-value stage with four row tiles per wave, and the width-16 group decode that comes with it is slower than the deployed per-value path at the smaller geometry.
-
-### Padding on the pipelined tile
-
-The pipelined tile's layout was chosen when the tile was first built - sixteen-value swizzle chunks, no padding - and the chunk was later swept on this body without revisiting padding. The layout is now screened over every deployed dense-backward key: the padding twin of each deployed body (eight values of row padding, no swizzle) is timed against it at the key's own row counts, four repeats per block, and every screen winner is then re-timed at eight repeats over two blocks in both measurement orders, so a key moves only when the padding body wins in both directions.
-
-Padding is not a general replacement for the swizzle. It wins where the resident grid is thin and the result is narrow - the `M=2048` rows and the 512- and 640-wide results - and loses on the wide results at the largest row counts, where the decoded tile's shared-memory traffic is high enough that the swizzle's bank pattern still pays. The split is per key rather than per type: on this type three rows move: the QSA key/value row at `M=8192` (`2.6%`) and the shared-expert gate/up row at `M=32768` (`2.3%`) take padding alone, and the QSA key/value row at `M=32768` takes a different combination - eight-value padding with an eight-value swizzle chunk, `7.2%` ahead of the swizzled tile, which the layout round below measured as a separate candidate. The remaining QSA key/value and shared-expert rows keep the plain swizzle.
-
-A second layout round screened three further combinations on every officially measured body: sixteen-value padding, four-value padding, and eight-value padding with an eight-value swizzle chunk, each at the deployed row counts. Nothing survives the confirmation except the eight-value pair above: the other candidates measure within `1-3%` in one measurement order and lose in the other, so they are rejected rather than built. The layout neighborhood is closed at the combinations the deployment uses.
-
-Two of the moves recorded in this section did not survive the pinned-clock retune: the shared-expert gate/up row at `M=32768` returns to the unpadded swizzle tile, and the QSA key/value row at `M=2048` returns to padding. The per-key split is still the finding, and it holds in the Qwen4-35B-A3B keys as well. Which side of it a key lands on is exactly what the pinned-clock protocol re-measures, and the deployment now follows the retune rather than the first round.
 
 ## Evidence
 

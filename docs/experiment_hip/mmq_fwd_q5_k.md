@@ -121,10 +121,7 @@ The Qwen4-Exp shapes added two contraction lengths, `K=2560` and `K=6144`, and t
 
 The wide `I=128` tile was rendered for this type as well. It does not pay: `1.210x` slower on `(512,2560)` at `M=2048` and `1.052-1.057x` slower at `M=32768` on the two widest shapes, so it is not deployed.
 
-The head is a `(248320,2560)` projection called in chunks, and the chunk size is a real decision. A 64-row chunk fills half of a J128 tile, so it gets its own J64 body: `2.733 ms` against `5.279 ms` at the pinned clock, a `93 %` gap. `M=512` was measured as well: `25.339` against `25.146 TFLOPS` at `M=256`, `.8 %`, i.e. no gain, while the chunk's logits footprint doubles from `127 MB` to `254 MB`, so the head stays at chunks of 64, 128 and 256 rows. Evidence: `~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt
-~/tmp/torch-ggml-ops/qwen4_fwd/fwd_q5k_staged_v1.txt`.
-~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_k2560_v1.txt
-~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_final_v1.txt
+The head is a `(248320,2560)` projection called in chunks, and each chunk size is its own problem key, so the deployment carries a body for every chunk a caller may feed it. A 64-row chunk fills half of a J128 tile, so it gets its own J64 body: `2.733 ms` against `5.279 ms` at the pinned clock, a `93 %` gap. The 128-, 256- and 512-row chunks take the J128 staged body. At `M=512` it runs `25.339` against `25.146 TFLOPS` at `M=256`, and how many rows to feed per call is the caller's trade against its logits footprint (`127 MB` at 256 rows, `254 MB` at 512) rather than a kernel property.
 
 ## Resources
 
@@ -145,6 +142,9 @@ The Qwen4-Exp, GatedDeltaNet and head points come from outside the public case l
 ```text
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/sweep_q5k_v2.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_q5k_staged_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_k2560_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/fwd_j64_final_v1.txt
 ~/tmp/torch-ggml-ops/qwen4_fwd/ab_dense.py
 ~/tmp/torch-ggml-ops/qwen4_fwd/stats.py
 ~/tmp/torch-ggml-ops/qwen4_fwd/bf16_rows.py

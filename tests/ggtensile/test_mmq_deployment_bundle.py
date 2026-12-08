@@ -18,10 +18,19 @@ from tools.mmq_hip_deployment import select_hip_control
 
 
 def _hip_selected_symbols() -> set[str]:
-    """Return the HIP control symbols the resolution selects."""
+    """Return the HIP control symbols the resolution selects.
 
-    symbols = {entry.symbol for entry in _routed_hip_deployments()}
-    for key in hip_only_keys():
+    A routed rule that a GGTensile key covers never reaches the bundle, so the
+    expectation follows `hip_only_keys()` rather than the whole routed table.
+    """
+
+    hip_only = set(hip_only_keys())
+    symbols = {
+        entry.symbol
+        for entry in _routed_hip_deployments()
+        if (entry.operation, entry.quant_type, entry.m, entry.n, entry.k) in hip_only
+    }
+    for key in hip_only:
         if key[:1] in {("OrdinaryForward",), ("OrdinaryBackward",)}:
             symbols.add(select_hip_control(*key).symbol)
     return symbols

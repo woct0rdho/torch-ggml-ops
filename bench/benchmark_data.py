@@ -12,7 +12,8 @@ from bench.benchmark_routes import (
 from tools.gguf_dequant_compat import dequantize_logical
 from tools.mmq_correctness import PreparedCase, RouteData, synthetic_packed
 from tools.mmq_deployment_cases import DeploymentCase
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
+from tools.mmq_quant_formats import packed_row_bytes
+from tools.workload_prior import expert_prior_experts, routed_prior
 
 
 @dataclass
@@ -41,14 +42,28 @@ class RouteSelection:
         return self.routes[self.index]
 
 
-def _packed_shape(case: DeploymentCase) -> tuple[int, ...]:
-    fmt = BACKWARD_QUANT_FORMATS[case.quant_type]
-    row_bytes = case.in_features // fmt.block_values * fmt.block_bytes
+def _packed_shape(case: DeploymentCase, experts: int | None = None) -> tuple[int, ...]:
+    """Return the physical packed shape of one case's weight bank.
+
+    A routed bank carries one plane per physical expert, and the expert count is
+    a property of the fitted law: the Qwen and DeepSeek laws describe 256
+    experts and the Qwen3.8 law 512. It is therefore an argument and never a
+    default - a bank built at the wrong width makes every route entry past it
+    read out of bounds - and a routed case that reaches here without one fails
+    instead of guessing.
+    """
+
+    row_bytes = packed_row_bytes(case.quant_type, case.in_features)
     if case.operation.startswith("Ordinary"):
         return case.out_features, row_bytes
     if case.operation.startswith("Fixed"):
         return 8, case.out_features, row_bytes
-    return 256, case.out_features, row_bytes
+    if experts is None:
+        raise ValueError(
+            f"{case.operation} {case.quant_type} is a routed case: its packed "
+            "bank needs the physical expert count of its fitted law"
+        )
+    return experts, case.out_features, row_bytes
 
 
 def _random_bf16(shape: tuple[int, ...], seed: int) -> torch.Tensor:
@@ -98,7 +113,14 @@ def prepare_input(
     # generators (torch CUDA for inputs, numpy for routes).
     case_seed = (seed ^ int(case.identity[-8:], 16)) & 0xFFFFFFFF
 
-    expected_shape = _packed_shape(case)
+    prior = (
+        routed_prior(case.family, expert_prior)
+        if case.operation.startswith("Grouped")
+        else None
+    )
+    expected_shape = _packed_shape(
+        case, None if prior is None else expert_prior_experts(prior)
+    )
     count = 2 if case.operation.endswith("Pair") else 1
     planes = expected_shape[0] if len(expected_shape) == 3 else 1
     packed_weights = [
@@ -122,9 +144,9 @@ def prepare_input(
     route_bank = None
     route_metadata = None
     if case.operation.startswith("Grouped"):
-        assert expert_prior is not None
+        assert prior is not None
         distributions = fitted_prior_distributions_for_rows(
-            expert_prior, case.rows, route_vectors, seed=case_seed
+            prior, case.rows, route_vectors, seed=case_seed
         )
         route_bank = tuple(
             RouteData(
@@ -143,7 +165,12 @@ def prepare_input(
     if materialize_baseline:
         for packed, tensor_type in zip(packed_weights, tensor_types, strict=True):
             if route is not None:
-                logical_shape = (256, case.out_features, case.in_features)
+                assert prior is not None
+                logical_shape = (
+                    expert_prior_experts(prior),
+                    case.out_features,
+                    case.in_features,
+                )
             elif case.operation.startswith("Fixed"):
                 logical_shape = (8, case.out_features, case.in_features)
             else:
@@ -178,7 +205,7 @@ def prepare_input(
         input_tensor,
         grad_outputs,
         route,
-        expert_prior,
+        None if prior is None else prior.value,
     )
     return BenchmarkInput(
         prepared, tuple(tensor_shapes), route_metadata, case_seed, route_bank

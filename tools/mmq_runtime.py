@@ -59,14 +59,13 @@ from tools.mmq_abi import (
     ORDINARY_FORWARD_ABI,
     Q8_1_QUANTIZER_ABI,
 )
-from tools.mmq_hip_deployment import GroupedForwardControl, select_hip_control
 from tools.mmq_hip_paths import locate_control
 from tools.mmq_quant_formats import (
     BACKWARD_QUANT_FORMATS,
     Q8_1_F16_D2S6_BLOCK_BYTES,
     Q8_1_F16_D4S4_BLOCK_BYTES,
     Q8_1_F32_D4_BLOCK_BYTES,
-    QUANT_FORMATS,
+    packed_row_bytes,
 )
 from tools.mmq_work_group_mapping import mapped_grid_extent, mapped_m_tile_count
 
@@ -298,10 +297,7 @@ class BackwardModule(_OrdinaryHIPModule):
             raise HIPRuntimeError("grad_output shape does not match ProblemSize")
         if tuple(grad_input.shape) != (size.m, size.k):
             raise HIPRuntimeError("grad_input shape does not match ProblemSize")
-        quant_format = QUANT_FORMATS[self.quant_type]
-        expected_weight_bytes = (
-            size.n * (size.k // quant_format.block_values) * quant_format.block_bytes
-        )
+        expected_weight_bytes = size.n * packed_row_bytes(self.quant_type, size.k)
         if packed_weight.numel() != expected_weight_bytes:
             raise HIPRuntimeError(
                 f"packed_weight size does not match {self.quant_type} ProblemSize"
@@ -702,39 +698,6 @@ class GroupedForwardModule(_HIPModule):
         return self.state.grid(route_entries)
 
 
-class InstalledGroupedForwardModule(GroupedForwardModule):
-    """Direct launcher for one deployed HIP grouped-forward control.
-
-    `tools.mmq_hip_deployment` picks the body for the route bank and derives
-    the launch geometry from the control's build record, so retuning a family
-    only changes the deployment catalog.
-    """
-
-    def __init__(
-        self,
-        problem: GroupedForwardProblem,
-        kernel_spec: GroupedForwardKernelSpec,
-        control: GroupedForwardControl,
-        code_object: Path | None = None,
-        hip_library: Path | None = None,
-    ) -> None:
-        self.control = control
-        super().__init__(
-            problem,
-            kernel_spec,
-            code_object or _find_installed_kernel(control.symbol),
-            control.symbol,
-            hip_library,
-        )
-
-    def _launch_configuration(
-        self, route_entries: int
-    ) -> tuple[tuple[int, int, int], tuple[int, int, int], int]:
-        return self.control.launch_configuration(
-            self.problem.out_features, route_entries
-        )
-
-
 class FixedQ81F16D2S6QuantizerModule(_HIPModule):
     """Direct launcher for the installed HIP Q8_1 F16_D2S6 producer."""
 
@@ -812,40 +775,6 @@ class FixedQ81F16D2S6QuantizerModule(_HIPModule):
             ),
             "hipModuleLaunchKernel",
         )
-
-
-class InstalledDenseForwardModule(ForwardModule):
-    """Direct prequantized launcher for the deployed dense forward control."""
-
-    def __init__(
-        self,
-        problem_size: ProblemSize,
-        quant_type: str,
-        kernel_spec: ForwardKernelSpec,
-        code_object: Path | None = None,
-        hip_library: Path | None = None,
-    ) -> None:
-        self.hip_control = select_hip_control(
-            "OrdinaryForward",
-            quant_type,
-            problem_size.m,
-            problem_size.n,
-            problem_size.k,
-        )
-        super().__init__(
-            problem_size,
-            quant_type,
-            kernel_spec,
-            code_object or _find_installed_kernel(self.hip_control.symbol),
-            self.hip_control.symbol,
-            hip_library,
-        )
-
-    def _launch_configuration(
-        self,
-    ) -> tuple[tuple[int, int, int], tuple[int, int, int], int]:
-        size = self.problem_size
-        return self.hip_control.launch_configuration(size.m, size.n, size.k)
 
 
 class FixedGroupedQ8BackwardModule(_HIPModule):
@@ -929,51 +858,6 @@ class FixedGroupedQ8BackwardModule(_HIPModule):
         return (*self.state.grid, *geometry.work_group, 0)
 
 
-class InstalledFixedGroupedQ8BackwardModule(FixedGroupedQ8BackwardModule):
-    """Direct launcher for the deployed fixed Q8_0 control.
-
-    The catalog selects the tuned M192/N64 body at every deployed token count.
-    The M256/N64 body is built with the same arithmetic and bitwise-identical
-    output but is slower. This control exists for comparison against GGTensile
-    and is not part of the public API.
-    """
-
-    def __init__(
-        self,
-        problem: FixedBackwardProblem,
-        kernel_spec: FixedBackwardKernelSpec,
-        code_object: Path | None = None,
-        hip_library: Path | None = None,
-    ) -> None:
-        self.hip_control = select_hip_control(
-            "FixedGroupedBackward",
-            "Q8_0",
-            problem.tokens,
-            problem.out_features,
-            problem.in_features,
-        )
-        self.m_tile = self.hip_control.fixed_m_tile()
-        super().__init__(
-            problem,
-            kernel_spec,
-            code_object or _find_installed_kernel(self.hip_control.symbol),
-            self.hip_control.symbol,
-            hip_library,
-        )
-
-    def _launch_configuration(self) -> tuple[int, int, int, int, int, int, int]:
-        problem = self.state.problem
-        return (
-            problem.in_features // 64,
-            (problem.tokens + self.m_tile - 1) // self.m_tile,
-            problem.groups,
-            128,
-            1,
-            1,
-            0,
-        )
-
-
 class FixedGroupedQ8ForwardModule(_HIPModule):
     """Direct prequantized launcher for the fixed-group six-argument ABI."""
 
@@ -1050,38 +934,6 @@ class FixedGroupedQ8ForwardModule(_HIPModule):
     def _launch_configuration(self) -> tuple[int, int, int, int, int, int, int]:
         state = self.state
         return (*state.grid, *state.ordinary.kernel_spec.geometry.work_group, 0)
-
-
-class InstalledFixedGroupedQ8ForwardModule(FixedGroupedQ8ForwardModule):
-    """Direct launcher for the deployed fixed-group HIP multiply."""
-
-    SYMBOL = "grouped_fwd_fixed_q8_0_g8_k4096_j64_full"
-
-    def __init__(
-        self,
-        problem: FixedForwardProblem,
-        kernel_spec: FixedForwardKernelSpec,
-        code_object: Path | None = None,
-        hip_library: Path | None = None,
-    ) -> None:
-        self.hip_control = select_hip_control(
-            "FixedGroupedForward",
-            "Q8_0",
-            problem.tokens,
-            problem.out_features,
-            problem.in_features,
-        )
-        super().__init__(
-            problem,
-            kernel_spec,
-            code_object or _find_installed_kernel(self.hip_control.symbol),
-            self.hip_control.symbol,
-            hip_library,
-        )
-
-    def _launch_configuration(self) -> tuple[int, int, int, int, int, int, int]:
-        state = self.state
-        return (*state.grid, *state.ordinary.kernel_spec.geometry.work_group, 28_928)
 
 
 class _Q81QuantizerModule(_HIPModule):
@@ -1247,8 +1099,6 @@ def _find_installed_kernel(symbol: str) -> Path:
         if symbol == FixedQ81F16D4S4QuantizerModule.SYMBOL
         else "GGTENSILE_Q8_1_F32_D4_CODE_OBJECT"
         if symbol == FixedQ81F32D4QuantizerModule.SYMBOL
-        else "GGTENSILE_FIXED_GROUPED_Q8_CODE_OBJECT"
-        if symbol == InstalledFixedGroupedQ8ForwardModule.SYMBOL
         else "GGTENSILE_HIP_FORWARD_CODE_OBJECT"
     )
     override = os.environ.get(override_name)

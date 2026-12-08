@@ -129,12 +129,6 @@ The `(2048,512)` shared-down rows kept their single-tile body after the first sc
 
 The head keys were the one place the earlier records measured the tile pipeline on a single-tile body: the split-contraction body's stage loop was still the two-barrier order. The same pipelined body now carries the split window (`dense_mmq_pipelined_splitk_body`, sharing the projection tile's implementation), and against the deployed split bodies it is `1.40x` ahead at `M=64`, `1.04x` at `M=128` and `1.14x` at `M=256`, all three keys taking it. Its prefetched decode is what the projection rows took as well: `1.07x` and `1.06x` over the group-decoding pipelined tile on the QSA value rows, so those two rows moved to the prefetched twin too.
 
-## Resources
-
-The split head bodies use `74/110/198 VGPR` at `M=64/128/256` with `4 KiB` LDS.
-
-The retained Q5_K bodies use `247 VGPR / 17 SGPR / 8 KiB LDS` for narrow scalar extraction and `253 VGPR / 16 SGPR / 8 KiB LDS` for shared down.
-
 ### Padding on the pipelined tile
 
 The pipelined tile's layout was chosen when the tile was first built - sixteen-value swizzle chunks, no padding - and the chunk was later swept on this body without revisiting padding. The layout is now screened over every deployed dense-backward key: the padding twin of each deployed body (eight values of row padding, no swizzle) is timed against it at the key's own row counts, four repeats per block, and every screen winner is then re-timed at eight repeats over two blocks in both measurement orders, so a key moves only when the padding body wins in both directions.
@@ -158,6 +152,12 @@ The traversal knob was also swept on this type's starved `M=2048` keys as twins 
 The `k=2560` head bodies carry exact contraction bounds, so the `k=2048` head needed its own three, `dense_bwd_q5_k_pipesplit_m{64,128,256}_s{4,40,80}_k2048`. They are in the results table with the `k=2560` head. The slice counts were re-fitted with the rest of this type's head in the retune above, and the two chunks below `M=64` keep the counts their own sweep chose.
 
 The screen ran the six non-split Q5_K bodies at each of these keys as well, and they do not compete: the row tilings reject `M=64` outright (the body needs whole 128-row blocks), and where they fit they sit well behind the split bodies. That is the same pattern the `k=2560` head recorded: a 100k-wide contraction at 64-256 rows is exactly the case the split-contraction entry exists for.
+
+## Resources
+
+The split head bodies use `74/110/198 VGPR` at `M=64/128/256` with `4 KiB` LDS.
+
+The retained Q5_K bodies use `247 VGPR / 17 SGPR / 8 KiB LDS` for narrow scalar extraction and `253 VGPR / 16 SGPR / 8 KiB LDS` for shared down.
 
 ## Evidence
 

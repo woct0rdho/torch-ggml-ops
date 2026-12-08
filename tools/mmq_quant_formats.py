@@ -192,3 +192,21 @@ GROUPED_QUANT_FORMATS: Mapping[str, QuantFormat] = MappingProxyType(
         "IQ2_XXS": IQ2_XXS_FORMAT,
     }
 )
+
+
+def packed_row_bytes(quant_type: str, in_features: int) -> int:
+    """Return the packed byte width of one weight row.
+
+    Every caller that sizes a packed tensor - the benchmark's synthetic banks,
+    the correctness harness and the launch plan's kernel arguments - has to agree
+    with this number, so it is defined once here.
+    """
+
+    fmt = BACKWARD_QUANT_FORMATS[quant_type]
+    return in_features // fmt.block_values * fmt.block_bytes
+
+
+def packed_blocks_per_row(quant_type: str, in_features: int) -> int:
+    """Return how many quantization blocks one weight row holds."""
+
+    return in_features // BACKWARD_QUANT_FORMATS[quant_type].block_values

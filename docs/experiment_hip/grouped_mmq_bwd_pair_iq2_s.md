@@ -100,6 +100,18 @@ At the smaller routes the same body loses to the four-wave one (`-19 % / -6 %` f
 
 The neighbouring latency variants are closed with numbers. Hoisting the second projection as well needs a third fragment set and measured neutral. Hoisting only that projection's first contraction tile splits its multiply and costs `5 %` to `15 %` on all four paired families, so the first projection remains the only hoisted load. A 512-row descriptor was rejected on arithmetic rather than measured: sixteen waves per workgroup at this register count leave one resident workgroup per compute unit, which halves the resident waves the barrier needs to hide behind.
 
+## Qwen4-35B-A3B keys
+
+Qwen4-35B-A3B asks this exact key at `2 x (16384,512,2048)`, `2 x (65536,512,2048)` and `2 x (262144,512,2048)` under its own `qwen4-35b-learned` law, and the checkpoint's gate/up tensors have no other shape: every `ffn_gate_exps` and `ffn_up_exps` is `[256, 512, 2048]`. The body and the three records are shared, and the reuse was measured on the deployed bodies in one session under both laws:
+
+| Batch | `qwen-learned` | `qwen4-35b-learned` | gap |
+| ---: | --- | --- | ---: |
+| 1 | `13.82` TF / `4.973 ms` | `15.33` TF / `4.483 ms` | `-9.9 %` |
+| 4 | `22.35` TF / `12.300 ms` | `23.01` TF / `11.945 ms` | `-2.9 %` |
+| 16 | `28.71` TF / `38.296 ms` | `28.74` TF / `38.257 ms` | `-0.1 %` |
+
+The pair body gains the most of the four routed families at batch 1, because its two-projection tail is the longest and the new law's routing is less concentrated. What the checkpoint adds here is quant types - IQ2_XXS on layers 0-23 and IQ2_XS on 24-31 - and neither needs a new shape, only a decode and, for IQ2_XXS, an `n512 k2048` record.
+
 ## Resources
 
 The deployed row-task pair body uses 208 VGPR / 28 SGPR / 16384 B LDS and runs one 128-row task per workgroup. The retired M128/N64 serial body used the same resources over a serial row walk, and the M256 three-stage body used 256 VGPR with 44 spills and 24576 B LDS.
@@ -114,6 +126,8 @@ The wide B16 body allocates 248 VGPR / 32768 B LDS.
 
 ```text
 ~/tmp/torch-ggml-ops/retune_pairs/official/pair_qwen.json
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen4_v1.txt
 ~/tmp/torch-ggml-ops/retune_pairs/official/pair_qwen_final.json
 ~/tmp/torch-ggml-ops/retune_pairs/sweep.py
 ~/tmp/torch-ggml-ops/retune_pairs/compare.py

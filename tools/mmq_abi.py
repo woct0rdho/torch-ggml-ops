@@ -307,6 +307,22 @@ GROUPED_FORWARD_PAIR_ABI = KernelAbi(
     )
 )
 
+GROUPED_FORWARD_PAIR_BANK_ROW_TASK_ABI = KernelAbi(
+    (
+        _pointer("weights_first", KernelValueType.Struct),
+        _pointer("weights_second", KernelValueType.Struct),
+        _pointer("activations", KernelValueType.Struct),
+        _pointer("dst_first", KernelValueType.BFloat16),
+        _pointer("dst_second", KernelValueType.BFloat16),
+        _pointer("task_count", KernelValueType.Int32),
+        _pointer("task_experts", KernelValueType.Int32),
+        _pointer("task_row_starts", KernelValueType.Int32),
+        _pointer("task_row_ends", KernelValueType.Int32),
+        _value("nrows_activation", KernelValueType.UInt32),
+        _value("bytes_per_expert", KernelValueType.UInt64),
+    )
+)
+
 GROUPED_FORWARD_PAIR_ROW_TASK_ABI = KernelAbi(
     (
         _pointer("weights_first", KernelValueType.Struct),

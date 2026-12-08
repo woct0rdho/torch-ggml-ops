@@ -418,12 +418,6 @@ class InstalledGroupedBackwardPairIQ2XXSControl(_HIPModule):
 PAIR_ROW_TASK_PREFIX = "grouped_bwd_pair_task_"
 
 
-def is_pair_row_task_body(symbol: str) -> bool:
-    """Return whether a catalogued pair symbol names a row-task body."""
-
-    return symbol.startswith(PAIR_ROW_TASK_PREFIX)
-
-
 class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
     """Launch one installed device row-task paired-backward body.
 
@@ -441,10 +435,6 @@ class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip",
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt128_nt64_s2_skip",
         "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip",
-        "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip",
-        "grouped_bwd_pair_task_iq2_s_n512_k2048_mt128_nt64_s2_skip_g4",
-        "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip_g4",
-        "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4",
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip",
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4",
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar",
@@ -452,7 +442,6 @@ class InstalledGroupedBackwardPairRowTaskControl(_HIPModule):
         "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip_g4_abar",
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt128_nt64_s2_skip_g4_abar",
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar",
-        "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3",
     )
     PHYSICAL_EXPERTS = 256
     EXPERTS: ClassVar[dict[str, int]] = {

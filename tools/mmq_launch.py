@@ -33,38 +33,40 @@ from tools.ggtensile.grouped_mmq_fwd_pair_model import (
     GroupedPairRouteOwnership,
 )
 from tools.ggtensile.grouped_mmq_fwd_pair_spec import (
-    DerivedGroupedForwardPairState,
     GroupedForwardPairKernelSpec,
 )
 from tools.ggtensile.grouped_mmq_fwd_spec import GroupedForwardKernelSpec
 from tools.ggtensile.mmq_bwd_spec import BackwardKernelSpec
 from tools.ggtensile.mmq_fwd_spec import ForwardKernelSpec
 from tools.ggtensile.model import ProblemSize
+from tools.mmq_bundle_wrapper_source import DenseBackwardConfig
 from tools.mmq_deployment_cases import DeploymentCase
-from tools.mmq_hip_dense import (
-    InstalledDenseBackwardModule,
-    InstalledDenseBackwardSplitKModule,
-    InstalledSplitKReduceModule,
-)
 from tools.mmq_hip_deployment import (
     control_inventory,
-    select_grouped_forward_control,
-    select_hip_control,
-    select_routed_control,
+    split_k_chunk,
 )
-from tools.mmq_hip_grouped_pair_bwd import is_pair_row_task_body
 from tools.mmq_hip_launchers import (
     build_backward_control,
     build_backward_pair_control,
     build_forward_pair_control,
-    is_row_task_body,
     quantizer_module,
+)
+from tools.mmq_hip_plan import (
+    HipFixedGroupedBackwardModule,
+    HipFixedGroupedForwardModule,
+    HipGroupedForwardModule,
+    HipOrdinaryBackwardModule,
+    HipOrdinaryBackwardSplitKModule,
+    HipOrdinaryForwardModule,
+    InstalledSplitKReduceModule,
 )
 from tools.mmq_hip_row_task import (
     GroupedForwardPairRowTaskWorkspace,
     InstalledGroupedRowTaskSetup,
     RowTaskWorkspace,
 )
+from tools.mmq_launch_plan import case_geometry, hip_plan
+from tools.mmq_ownership import Ownership
 from tools.mmq_pair_runtime import (
     GroupedBackwardPairModule,
     GroupedForwardPairModule,
@@ -77,10 +79,6 @@ from tools.mmq_runtime import (
     ForwardModule,
     GroupedBackwardModule,
     GroupedForwardModule,
-    InstalledDenseForwardModule,
-    InstalledFixedGroupedQ8BackwardModule,
-    InstalledFixedGroupedQ8ForwardModule,
-    InstalledGroupedForwardModule,
 )
 
 Outputs = tuple[torch.Tensor, ...]
@@ -138,7 +136,6 @@ class Launcher:
     operation: str
     implementation: str
     modules: tuple[Any, ...]
-    symbols: tuple[str, ...]
     inputs: tuple[torch.Tensor, ...]
     weights: tuple[torch.Tensor, ...]
     workspace: torch.Tensor | None
@@ -149,6 +146,16 @@ class Launcher:
     partials: torch.Tensor | None = None
     reduce_modules: tuple[Any, ...] = ()
     split_k_shape: tuple[int, int, int] | None = None
+
+    @property
+    def symbols(self) -> tuple[str, ...]:
+        """Return the code objects' kernel symbols, one per module."""
+
+        return tuple(
+            str(module.symbol)
+            for module in self.modules
+            if getattr(module, "symbol", None)
+        )
 
     @property
     def needs_route(self) -> bool:
@@ -184,6 +191,11 @@ class Launcher:
             route.expert_offsets,
             tasks,
             stream=torch.cuda.current_stream().cuda_stream,
+            # The production contract carries one offset per physical expert, so
+            # the route metadata's own length is the expert bound. The setup
+            # kernel drops every group whose id is above it, which is why it has
+            # no default.
+            num_experts=int(route.expert_offsets.numel()),
         )
         return Launch(self._call(route, tasks), tasks)
 
@@ -243,7 +255,7 @@ class Launcher:
         # routed row count themselves.
 
         def grouped_forward_pair(outputs: Outputs) -> None:
-            if not hip:
+            if not hip or len(modules) == 1:  # one fused module, both banks
                 if tasks is None:
                     modules[0].launch(
                         weights[0],
@@ -366,12 +378,10 @@ def activation_workspace(
     return workspace
 
 
-def _forward_pair_tasks(
-    problem: GroupedForwardPairProblem,
-    spec: GroupedForwardPairKernelSpec,
-) -> tuple[int, Any]:
-    state = DerivedGroupedForwardPairState.from_problem_spec(problem, spec)
-    row_tile = state.kernel_spec.row_task_rows
+def _forward_pair_tasks(spec: GroupedForwardPairKernelSpec) -> tuple[int, Any]:
+    """Return the task row tile and workspace of a routed pair forward."""
+
+    row_tile = spec.row_task_rows
     if row_tile is None:
         raise ValueError("row-task specification is missing its task row count")
     return row_tile, GroupedForwardPairRowTaskWorkspace
@@ -420,9 +430,30 @@ def build_launcher(
     reduce_modules: list[Any] = []
     split_slices = 0
     split_k_shape: tuple[int, int, int] | None = None
-    assert case.instance is not None
-    problem = case.instance.problem
-    spec = case.instance.kernel_spec
+    plan = case.plan if hip else None
+    geometry = None
+    problem = case.instance.problem if case.instance is not None else None
+    spec = case.instance.kernel_spec if case.instance is not None else None
+    if hip:
+        if plan is None:
+            plan = hip_plan(
+                case.operation,
+                case.quant_type,
+                case.rows,
+                case.out_features,
+                case.in_features,
+                route_entries=entries or 0,
+            )
+        geometry = case_geometry(
+            case.quant_type,
+            case.rows,
+            case.out_features,
+            case.in_features,
+            family=case.family,
+        )
+    # A HIP launch is plan driven, a GGTensile launch instance driven.
+    assert not hip or (plan is not None and geometry is not None)
+    assert hip or (problem is not None and spec is not None)
     # The routed tensor carries the aggregate row count on axis 0: forward
     # families pass the unquantized activations, backward families the routed
     # gradient. Task banks are sized from it and every launch validates the
@@ -436,52 +467,66 @@ def build_launcher(
     device = reference.device
 
     if operation == "OrdinaryForward":
-        assert isinstance(problem, ProblemSize)
-        assert isinstance(spec, ForwardKernelSpec)
-        modules.append(
-            stack.enter_context(
-                ForwardModule(
-                    problem,
-                    case.quant_type,
-                    spec,
-                    _artifact(artifact),
-                    _instance(instance),
-                )
-                if not hip
-                else InstalledDenseForwardModule(problem, case.quant_type, spec, root)
+        if hip:
+            assert plan is not None and geometry is not None
+            modules.append(
+                stack.enter_context(HipOrdinaryForwardModule(plan, geometry, root))
             )
-        )
+        else:
+            assert isinstance(problem, ProblemSize)
+            assert isinstance(spec, ForwardKernelSpec)
+            modules.append(
+                stack.enter_context(
+                    ForwardModule(
+                        problem,
+                        case.quant_type,
+                        spec,
+                        _artifact(artifact),
+                        _instance(instance),
+                    )
+                )
+            )
     elif operation == "OrdinaryBackward":
-        assert isinstance(problem, ProblemSize)
-        assert isinstance(spec, BackwardKernelSpec)
         inputs = (prepared.grad_outputs[0],)
         reduce_modules = []
         partials = None
         split_slices = 0
         split_k_shape = None
         if hip:
-            split_control = select_hip_control(
-                "OrdinaryBackward",
-                case.quant_type,
-                problem.m,
-                problem.n,
-                problem.k,
-            )
-            split_config = control_inventory()[split_control.symbol].config
-            split_slices = int(getattr(split_config, "split_k", 0))
+            assert plan is not None and geometry is not None
+            split_slices = plan.split_slices
             if split_slices:
+                split_config = control_inventory()[plan.symbol].config
+                assert isinstance(split_config, DenseBackwardConfig)
                 split_module = stack.enter_context(
-                    InstalledDenseBackwardSplitKModule(
-                        problem, case.quant_type, spec, root
+                    HipOrdinaryBackwardSplitKModule(
+                        plan,
+                        geometry,
+                        split_k_chunk(
+                            split_config.exact_out_features,
+                            split_slices,
+                            split_config.k_iteration,
+                        ),
+                        root,
                     )
                 )
                 modules.append(split_module)
-                partials = split_module.allocate(problem.m, problem.k, device)
-                split_k_shape = (problem.m, problem.k, split_slices)
+                partials = split_module.allocate(device)
+                split_k_shape = (
+                    case.rows,
+                    case.in_features,
+                    split_slices,
+                )
                 reduce_modules.append(
                     stack.enter_context(InstalledSplitKReduceModule(root))
                 )
-        if not split_slices:
+            else:
+                modules.append(
+                    stack.enter_context(HipOrdinaryBackwardModule(plan, geometry, root))
+                )
+        else:
+            assert isinstance(problem, ProblemSize)
+            assert isinstance(spec, BackwardKernelSpec)
             modules.append(
                 stack.enter_context(
                     BackwardModule(
@@ -491,29 +536,20 @@ def build_launcher(
                         _artifact(artifact),
                         _instance(instance),
                     )
-                    if not hip
-                    else InstalledDenseBackwardModule(
-                        problem, case.quant_type, spec, root
-                    )
                 )
             )
     elif operation == "GroupedForward":
-        assert isinstance(problem, GroupedForwardProblem)
-        assert isinstance(spec, GroupedForwardKernelSpec)
         if hip:
-            control = select_grouped_forward_control(
-                case.quant_type,
-                case.out_features,
-                case.in_features,
-                case.rows,
-                _entries(entries),
-            )
+            assert plan is not None and geometry is not None
             modules.append(
-                stack.enter_context(
-                    InstalledGroupedForwardModule(problem, spec, control, root)
-                )
+                stack.enter_context(HipGroupedForwardModule(plan, geometry, root))
             )
+            assert plan is not None
+            if plan.ownership is Ownership.DEVICE_ROW_TASKS:
+                row_tile = plan.row_task_rows
         else:
+            assert isinstance(problem, GroupedForwardProblem)
+            assert isinstance(spec, GroupedForwardKernelSpec)
             modules.append(
                 stack.enter_context(
                     GroupedForwardModule(
@@ -524,16 +560,24 @@ def build_launcher(
     elif operation in {"GroupedBackward", "GroupedBackwardPair"}:
         pair = operation == "GroupedBackwardPair"
         if pair:
-            assert isinstance(problem, GroupedBackwardPairProblem)
-            assert isinstance(spec, GroupedBackwardPairKernelSpec)
             inputs = (prepared.grad_outputs[0], prepared.grad_outputs[1])
-            choice = _backward_choice(case, _entries(entries))
             if hip:
-                control = stack.enter_context(build_backward_pair_control(choice, root))
-                modules.append(control)
-                if is_pair_row_task_body(choice.symbol):
-                    row_tile = control.row_tile
+                assert plan is not None
+                modules.append(
+                    stack.enter_context(
+                        build_backward_pair_control(
+                            plan.symbol,
+                            case.quant_type,
+                            plan.ownership is Ownership.DEVICE_ROW_TASKS,
+                            root,
+                        )
+                    )
+                )
+                if plan.ownership is Ownership.DEVICE_ROW_TASKS:
+                    row_tile = plan.row_task_rows
             else:
+                assert isinstance(problem, GroupedBackwardPairProblem)
+                assert isinstance(spec, GroupedBackwardPairKernelSpec)
                 modules.append(
                     stack.enter_context(
                         GroupedBackwardPairModule(
@@ -542,16 +586,23 @@ def build_launcher(
                     )
                 )
         else:
-            assert isinstance(problem, ProblemSize)
-            assert isinstance(spec, GroupedBackwardKernelSpec)
             inputs = (prepared.grad_outputs[0],)
-            choice = _backward_choice(case, _entries(entries))
             if hip:
-                control = stack.enter_context(build_backward_control(choice, root))
-                modules.append(control)
-                if is_row_task_body(choice.symbol):
-                    row_tile = control.row_tile
+                assert plan is not None
+                modules.append(
+                    stack.enter_context(
+                        build_backward_control(
+                            plan.symbol,
+                            plan.ownership is Ownership.DEVICE_ROW_TASKS,
+                            root,
+                        )
+                    )
+                )
+                if plan.ownership is Ownership.DEVICE_ROW_TASKS:
+                    row_tile = plan.row_task_rows
             else:
+                assert isinstance(problem, ProblemSize)
+                assert isinstance(spec, GroupedBackwardKernelSpec)
                 modules.append(
                     stack.enter_context(
                         GroupedBackwardModule(
@@ -564,24 +615,23 @@ def build_launcher(
                     )
                 )
     elif operation == "GroupedForwardPair":
-        assert isinstance(problem, GroupedForwardPairProblem)
-        assert isinstance(spec, GroupedForwardPairKernelSpec)
         if hip:
-            choice = select_routed_control(
-                "GroupedForwardPair",
-                case.quant_type,
-                case.out_features,
-                case.in_features,
-                case.rows,
-                _entries(entries),
-            )
-            for _ in range(2):
-                modules.append(
-                    stack.enter_context(build_forward_pair_control(choice, root))
+            assert plan is not None
+            modules.append(
+                stack.enter_context(
+                    build_forward_pair_control(
+                        plan.symbol, case.out_features, case.in_features, root
+                    )
                 )
-            if is_row_task_body(choice.symbol):
-                row_tile, tasks_factory = _forward_pair_tasks(problem, spec)
+            )
+            if plan.ownership is Ownership.DEVICE_ROW_TASKS:
+                row_tile, tasks_factory = (
+                    plan.row_task_rows,
+                    GroupedForwardPairRowTaskWorkspace,
+                )
         else:
+            assert isinstance(problem, GroupedForwardPairProblem)
+            assert isinstance(spec, GroupedForwardPairKernelSpec)
             device_row_tasks = (
                 spec.route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
             )
@@ -596,32 +646,40 @@ def build_launcher(
                 )
             )
             if device_row_tasks:
-                row_tile, tasks_factory = _forward_pair_tasks(problem, spec)
+                row_tile, tasks_factory = _forward_pair_tasks(spec)
     elif operation == "FixedGroupedForward":
-        assert isinstance(problem, FixedForwardProblem)
-        assert isinstance(spec, FixedForwardKernelSpec)
-        modules.append(
-            stack.enter_context(
-                InstalledFixedGroupedQ8ForwardModule(problem, spec, root)
-                if hip
-                else FixedGroupedQ8ForwardModule(
-                    problem, spec, _artifact(artifact), _instance(instance)
+        if hip:
+            assert plan is not None and geometry is not None
+            modules.append(
+                stack.enter_context(HipFixedGroupedForwardModule(plan, geometry, root))
+            )
+        else:
+            assert isinstance(problem, FixedForwardProblem)
+            assert isinstance(spec, FixedForwardKernelSpec)
+            modules.append(
+                stack.enter_context(
+                    FixedGroupedQ8ForwardModule(
+                        problem, spec, _artifact(artifact), _instance(instance)
+                    )
                 )
             )
-        )
     elif operation == "FixedGroupedBackward":
-        assert isinstance(problem, FixedBackwardProblem)
-        assert isinstance(spec, FixedBackwardKernelSpec)
         inputs = (prepared.grad_outputs[0],)
-        modules.append(
-            stack.enter_context(
-                InstalledFixedGroupedQ8BackwardModule(problem, spec, root)
-                if hip
-                else FixedGroupedQ8BackwardModule(
-                    problem, spec, _artifact(artifact), _instance(instance)
+        if hip:
+            assert plan is not None and geometry is not None
+            modules.append(
+                stack.enter_context(HipFixedGroupedBackwardModule(plan, geometry, root))
+            )
+        else:
+            assert isinstance(problem, FixedBackwardProblem)
+            assert isinstance(spec, FixedBackwardKernelSpec)
+            modules.append(
+                stack.enter_context(
+                    FixedGroupedQ8BackwardModule(
+                        problem, spec, _artifact(artifact), _instance(instance)
+                    )
                 )
             )
-        )
     else:
         raise ValueError(f"unsupported launch operation {operation!r}")
 
@@ -629,9 +687,6 @@ def build_launcher(
         operation=operation,
         implementation=implementation,
         modules=tuple(modules),
-        symbols=tuple(
-            str(module.symbol) for module in modules if getattr(module, "symbol", None)
-        ),
         inputs=inputs,
         weights=tuple(prepared.packed_weights),
         workspace=workspace,
@@ -651,19 +706,6 @@ def _entries(route_entries: int | None) -> int:
     if route_entries is None:
         raise ValueError("route-consuming launch needs a route bank width")
     return route_entries
-
-
-def _backward_choice(case: DeploymentCase, route_entries: int) -> Any:
-    """Return the catalog choice for a single-projection backward family."""
-
-    return select_routed_control(
-        case.operation,
-        case.quant_type,
-        case.out_features,
-        case.in_features,
-        case.rows,
-        route_entries,
-    )
 
 
 def _artifact(artifact: Path | None) -> Path:

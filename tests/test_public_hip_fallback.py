@@ -10,7 +10,6 @@ import hashlib
 import pytest
 import torch
 
-from bench.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 from tools.mmq_correctness import (
     assert_external_reference,
     external_reference,
@@ -27,6 +26,7 @@ from tools.mmq_deployment_spec import (
     kernels,
 )
 from tools.mmq_hip_deployment import select_hip_control
+from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 ITEMS = kernels()
 ENTRIES = deployments(ITEMS)

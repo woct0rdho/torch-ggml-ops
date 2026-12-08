@@ -207,10 +207,6 @@ The pipelined twins of the eight-column tile, at `sw8` and `sw16`, lose `1.03-1.
 
 The pipelined QSA key/value rows used the width-16 group decode, which is what caps them against the deployed `prefetch_packed` bodies. Reading the payload planes as `uint4` before decoding closes that gap: the prefetched twin is `1.02x` and `1.00x` ahead of the group-decoding pipelined tile on those two rows, which now deploy it.
 
-## Resources
-
-The deployed pipelined bodies use `208 VGPR / 22 SGPR` at 16 KiB (`mw2`) and `216 VGPR / 22 SGPR` at 16 KiB (`mw4`), spill-free. The first-generation bodies kept for the shapes outside the pipelined screen use `222 VGPR / 20 SGPR / 10 KiB LDS` (`mt128_nt128_ki32_full_sw16`) and `220 VGPR / 16 SGPR / 8 KiB LDS` (`_k512`).
-
 ### Padding on the pipelined tile
 
 The pipelined tile's layout was chosen when the tile was first built - sixteen-value swizzle chunks, no padding - and the chunk was later swept on this body without revisiting padding. The layout is now screened over every deployed dense-backward key: the padding twin of each deployed body (eight values of row padding, no swizzle) is timed against it at the key's own row counts, four repeats per block, and every screen winner is then re-timed at eight repeats over two blocks in both measurement orders, so a key moves only when the padding body wins in both directions.
@@ -250,6 +246,10 @@ The corrected row above was found by hand, so the check is now a script: `~/tmp/
 - the backward Q6_K head at `M=64` (`-11 %`), which is measured rather than stale: the Q5_K head at that chunk is unusually fast, not Q6_K slow.
 
 None of the eighteen is an artifact of the kind fixed above. The harness now also reports the achieved clock per key (`clock_probe.report_achieved`, read from `pp_dpm_sclk`), because the pin only proves what was requested and the corrected row failed exactly that way.
+
+## Resources
+
+The deployed pipelined bodies use `208 VGPR / 22 SGPR` at 16 KiB (`mw2`) and `216 VGPR / 22 SGPR` at 16 KiB (`mw4`), spill-free. The first-generation bodies kept for the shapes outside the pipelined screen use `222 VGPR / 20 SGPR / 10 KiB LDS` (`mt128_nt128_ki32_full_sw16`) and `220 VGPR / 16 SGPR / 8 KiB LDS` (`_k512`).
 
 ## Evidence
 

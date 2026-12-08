@@ -70,6 +70,18 @@ The task descriptor height sets how often the packed weights are decoded: a task
 
 At the smaller routes the same body loses to the four-wave one (`-19 % / -6 %` for Q5_K's K32 twin at B1/B4, `-13 % / -6 %` for IQ2_S, `-30 % / -25 %` for Q4_K, `-7 %` for the IQ2_XXS pair at B16), because a 58-row expert cannot fill a 256-row descriptor and the wider workgroup pays more drift per barrier than it saves. The deployment therefore takes a `rows_at_least` rule per family instead of replacing the body outright, and Q4_K and the IQ2_XXS pair keep the four-wave body everywhere.
 
+## Qwen4-35B-A3B keys
+
+Qwen4-35B-A3B asks this exact input-gradient key at `(16384,2048,512)`, `(65536,2048,512)` and `(262144,2048,512)` under its own `qwen4-35b-learned` law. The body and the three records are shared - the shapes and the row counts are identical to the Qwen3.6-35B-A3B key, and only the route distribution differs - and the reuse was measured on the deployed bodies in one session under both laws:
+
+| Batch | `qwen-learned` | `qwen4-35b-learned` | gap |
+| ---: | --- | --- | ---: |
+| 1 | `11.00` TF / `3.124 ms` | `11.74` TF / `2.928 ms` | `-6.3 %` |
+| 4 | `16.72` TF / `8.218 ms` | `16.98` TF / `8.093 ms` | `-1.5 %` |
+| 16 | `20.74` TF / `26.512 ms` | `20.83` TF / `26.391 ms` | `-0.5 %` |
+
+The law is therefore free on this key too. The checkpoint's additions are quant types - IQ2_XS on layers 0-23 and IQ3_XXS on 32-39 against this record's IQ2_S on 24-31 - and neither needs a new shape, only a decode.
+
 ## Resources
 
 Retained IQ2_S down bodies use 90 VGPR/22 SGPR/4096 B LDS for M64/N64, 161/30/4096 for M128/N64, 238/24/8192 for the retired row-task M128/N128, and 155/26/4096 per stage for the pre-hoist row-task M128/N64.
@@ -82,6 +94,8 @@ The wide B16 body allocates 240 VGPR / 16384 B LDS.
 
 ```text
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_qwen.json
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen4_v1.txt
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_qwen_iq2s.json
 ~/tmp/torch-ggml-ops/retune/run_final.py
 ~/tmp/torch-ggml-ops/grouped_mmq_bwd_qwen_prior_retuned_final_9.json

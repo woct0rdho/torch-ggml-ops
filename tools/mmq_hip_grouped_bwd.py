@@ -1,7 +1,7 @@
 """Direct launchers for installed standalone grouped-backward controls."""
 
 import ctypes
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -23,6 +23,8 @@ class _ControlSpec:
     packed_row_bytes: int
     tiled_n: int = 128
     physical_experts: int = 256
+    # Whether the body reads a device task bank instead of the route bank.
+    row_task: bool = False
 
     @property
     def bytes_per_expert(self) -> int:
@@ -30,7 +32,7 @@ class _ControlSpec:
 
 
 _SYMBOL_SPECS: dict[str, _ControlSpec] = {
-    spec.symbol: spec
+    spec.symbol: replace(spec, row_task=spec.symbol.startswith("grouped_bwd_row_task_"))
     for spec in (
         _ControlSpec("grouped_bwd_single_q2_k_n4096_k2048_mt64_nt64", 4096, 2048, 672),
         _ControlSpec("grouped_bwd_single_q2_k_n4096_k2048_mt128_nt64", 4096, 2048, 672),
@@ -50,37 +52,6 @@ _SYMBOL_SPECS: dict[str, _ControlSpec] = {
         ),
         _ControlSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt128", 2048, 512, 164
-        ),
-        _ControlSpec(
-            "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3",
-            2560,
-            640,
-            180,
-            tiled_n=64,
-            physical_experts=512,
-        ),
-        _ControlSpec(
-            "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4",
-            4096,
-            2048,
-            672,
-            tiled_n=64,
-        ),
-        _ControlSpec(
-            "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4",
-            2560,
-            640,
-            180,
-            tiled_n=64,
-            physical_experts=512,
-        ),
-        _ControlSpec(
-            "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8",
-            2560,
-            640,
-            180,
-            tiled_n=64,
-            physical_experts=512,
         ),
         _ControlSpec(
             "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3",
@@ -330,7 +301,7 @@ class InstalledGroupedBackwardRowTaskControl(_HIPModule):
         """
 
         spec = _SYMBOL_SPECS.get(symbol)
-        if spec is None or not symbol.startswith("grouped_bwd_row_task_"):
+        if spec is None or not spec.row_task:
             raise HIPRuntimeError(
                 f"no grouped-backward row-task control for symbol {symbol!r}"
             )
@@ -348,7 +319,7 @@ class InstalledGroupedBackwardRowTaskControl(_HIPModule):
         hip_library: Path | None = None,
     ) -> None:
         spec = _SYMBOL_SPECS.get(symbol)
-        if spec is None or not symbol.startswith("grouped_bwd_row_task_"):
+        if spec is None or not spec.row_task:
             raise HIPRuntimeError(
                 f"no grouped-backward row-task control for symbol {symbol!r}"
             )

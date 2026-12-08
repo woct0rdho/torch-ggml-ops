@@ -10,14 +10,13 @@ import pytest
 import torch
 
 import torch_ggml_ops
-import torch_ggml_ops as ops
-from bench.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 from tools.mmq_correctness import (
     assert_external_reference,
     external_reference,
     prepare_case,
 )
 from tools.mmq_deployment_cases import case_for_key
+from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 # One key per operation family, at its smallest row count.
 _KEYS = (
@@ -43,7 +42,7 @@ def _run(prepared):
     case = prepared.case
     quant = int(prepared.tensor_types[0])
     if case.operation == "OrdinaryForward":
-        return ops.mmq(
+        return torch_ggml_ops.mmq(
             prepared.input, prepared.packed_weights[0], quant, case.out_features
         )
     if case.operation == "OrdinaryBackward":
@@ -54,12 +53,12 @@ def _run(prepared):
             dtype=torch.bfloat16,
             requires_grad=True,
         )
-        output = ops.mmq(
+        output = torch_ggml_ops.mmq(
             input_tensor, prepared.packed_weights[0], quant, case.out_features
         )
         return torch.autograd.grad(output, input_tensor, prepared.grad_outputs[0])[0]
     if case.operation == "GroupedForward":
-        return ops.grouped_mmq(
+        return torch_ggml_ops.grouped_mmq(
             prepared.input,
             prepared.packed_weights[0],
             prepared.route.expert_indices,
@@ -67,7 +66,7 @@ def _run(prepared):
             quant,
             case.out_features,
         )
-    return ops.grouped_mmq_pair(
+    return torch_ggml_ops.grouped_mmq_pair(
         prepared.input,
         prepared.packed_weights[0],
         prepared.packed_weights[1],

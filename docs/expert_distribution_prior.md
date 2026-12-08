@@ -203,7 +203,7 @@ The tile issue count is again far less corpus-sensitive than the shape metrics: 
 
 ### Implementation and consumption status
 
-The law is implemented in `bench/workload_prior.py` (and in `~/test_no_unsloth/expert_distribution_prior.py`, which the AITER tooling imports) with a per-law expert count: `LearnedLaw.experts` is 512 for this law, the support transform is `A = round((E + 1)*sigmoid(y_A) - 0.5)` clipped to `[10, E]`, and `rows_per_expert` / `group_sizes` are 512 entries long. The two modules agree bitwise on the sampled rows and on `expert_prior_metadata()` for every law and seed. The prior is declared by the caller (`--expert-prior` for the benchmark, a required argument at adapter registration on the training side). Nothing infers it from a quantization type, as the Qwen4-35B-A3B section explains.
+The law is implemented in `tools/workload_prior.py` (and in `~/test_no_unsloth/expert_distribution_prior.py`, which the AITER tooling imports) with a per-law expert count: `LearnedLaw.experts` is 512 for this law, the support transform is `A = round((E + 1)*sigmoid(y_A) - 0.5)` clipped to `[10, E]`, and `rows_per_expert` / `group_sizes` are 512 entries long. The two modules agree bitwise on the sampled rows and on `expert_prior_metadata()` for every law and seed. The prior is declared by the caller (`--expert-prior` for the benchmark, a required argument at adapter registration on the training side). Nothing infers it from a quantization type, as the Qwen4-35B-A3B section explains.
 
 A Qwen3.5-family quantization type never resolves a Qwen3.8 geometry. `tools/aiter_gmm_heuristics.py` carries the 54 measured `qwen3.8-learned` GMM/PTGMM keys over physical B1/B4/B16. The tuning campaign, its probe-screen protocol, and the confirmed gains are documented in `~/test_no_unsloth/docs/aiter_gmm_ptgmm_coefficient_prior_tuning.md`.
 
@@ -276,7 +276,7 @@ The same recovery was done on the laws that preceded this one, so that "consiste
 | --- | --- | --- |
 | `qwen-learned` (256, top-8) | `fit_model_level_route_prior_v2.py` `main()`, pooled over the base and checkpoint-7400 captures | the v2 set above |
 | `deepseek-learned` (256, top-6) | the same v2 run, component `deepseek_learned` | identical code path |
-| `deepseek-hash` (256, top-6) | v2 artifact: a captured ranked-profile bootstrap keyed by `T`. Deployed law in `bench/workload_prior.py`: the separate parametric head+body formula | deliberately different: the exact token/table projection cannot be a capture-free law |
+| `deepseek-hash` (256, top-6) | v2 artifact: a captured ranked-profile bootstrap keyed by `T`. Deployed law in `tools/workload_prior.py`: the separate parametric head+body formula | deliberately different: the exact token/table projection cannot be a capture-free law |
 | `qwen3.8-learned` (512, top-10) | `fit_qwen4_route_prior.py` = v2 instantiated at `E = 512`, plus a separate calibration script | the v2 set, plus the `0.6` alpha-residual calibration |
 | `qwen4-35b-learned` (256, top-8) | this fit | the v2 set, no calibration |
 | (predecessor) v1 | `fit_model_level_route_prior.py` | full support, no head multiplier |
@@ -288,7 +288,7 @@ The previously fitted laws are not changed. v1's conventions and Qwen3.8's calib
 ### The prior is declared, never inferred
 
 Two routed families now share an expert geometry and a routed row count class: `qwen` and `qwen4-35b` are both 256 experts at top-8, with hidden 2048 and expert intermediate 512, and both recipes carry `IQ2_S` experts. Neither a quantization type nor a matrix shape can tell them apart, and attempting it produced a compatibility layer (`tools/aiter_gmm_compat.py`) that guessed a family from a type. That layer is deleted: the prior is a property of the workload family, so every consumer declares it:
-- `bench/workload_prior.py` and `~/test_no_unsloth/expert_distribution_prior.py` carry the laws and the two maps: `LEARNED_PRIOR_FOR_FAMILY` (family to its learned law) and `PRIOR_FAMILIES` (law to family).
+- `tools/workload_prior.py` and `~/test_no_unsloth/expert_distribution_prior.py` carry the laws and the two maps: `LEARNED_PRIOR_FOR_FAMILY` (family to its learned law) and `PRIOR_FAMILIES` (law to family).
 - `bench/benchmark.py` takes `--expert-prior` (checked against `--model-family`) and records it in the report. There is no inferred default: without one, a routed run stops at the prior lookup.
 - `tools/mmq_correctness.py` carries the declared law on the prepared case and hands it to the AITER reference. The quant-type argument that existed only to infer a law is gone.
 - The training side declares it at registration: `register_qwen4_exp_adapters(..., expert_prior=...)` is a required argument, `qwen3.8-learned` for Qwen3.8-Flash-Next and `qwen4-35b-learned` for this checkpoint. The module-level default is gone.

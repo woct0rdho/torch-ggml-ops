@@ -7,7 +7,6 @@ and the tests share one construction path for every problem type.
 
 from pathlib import Path
 
-from tools.mmq_hip_deployment import RoutedControl
 from tools.mmq_hip_grouped_bwd import (
     InstalledGroupedBackwardControl,
     InstalledGroupedBackwardRowTaskControl,
@@ -17,23 +16,12 @@ from tools.mmq_hip_grouped_pair_bwd import (
     InstalledGroupedBackwardPairIQ2XXSControl,
     InstalledGroupedBackwardPairQ3KControl,
 )
-from tools.mmq_hip_grouped_pair_fwd import (
-    InstalledGroupedForwardPairIQ2XXSSerialControl,
-    InstalledGroupedForwardPairQ3RowTaskControl,
-    InstalledGroupedForwardPairRowTaskControl,
-)
+from tools.mmq_hip_grouped_pair_fwd import InstalledGroupedForwardPairBankControl
 from tools.mmq_runtime import (
     FixedQ81F16D2S6QuantizerModule,
     FixedQ81F16D4S4QuantizerModule,
     FixedQ81F32D4QuantizerModule,
 )
-
-ROW_TASK_PREFIXES = ("grouped_bwd_row_task_", "grouped_fwd_row_task_")
-
-_PAIR_FORWARD_CONTROLS = {
-    ("IQ2_S", True): InstalledGroupedForwardPairRowTaskControl,
-    ("Q3_K", True): InstalledGroupedForwardPairQ3RowTaskControl,
-}
 
 _PAIR_BACKWARD_CONTROLS = {
     "Q3_K": InstalledGroupedBackwardPairQ3KControl,
@@ -55,49 +43,36 @@ def quantizer_module(operation: str, quant_type: str):
     return FixedQ81F32D4QuantizerModule
 
 
-def is_row_task_body(symbol: str) -> bool:
-    """Return whether a catalogued symbol names a device row-task body."""
+def build_forward_pair_control(
+    symbol: str, out_features: int, in_features: int, root: Path | None
+):
+    """Build the fused paired grouped-forward control of one deployed symbol."""
 
-    return symbol.startswith(ROW_TASK_PREFIXES)
-
-
-def build_forward_pair_control(choice: RoutedControl, root: Path | None):
-    """Build the paired grouped-forward control named by one catalog choice."""
-
-    if choice.quant_type == "IQ2_XXS":
-        if choice.tile is None:
-            raise ValueError(
-                f"paired grouped-forward control {choice.symbol!r} needs a J tile"
-            )
-        return InstalledGroupedForwardPairIQ2XXSSerialControl(choice.tile, root)
-    control = _PAIR_FORWARD_CONTROLS.get(
-        (choice.quant_type, is_row_task_body(choice.symbol))
+    return InstalledGroupedForwardPairBankControl(
+        symbol, out_features, in_features, code_object=root
     )
-    if control is None:
-        raise ValueError(f"no paired grouped-forward HIP control for {choice.symbol!r}")
-    return control(root)
 
 
-def build_backward_control(choice: RoutedControl, root: Path | None):
+def build_backward_control(symbol: str, device_row_tasks: bool, root: Path | None):
     """Build the routed single-projection grouped-backward control."""
 
-    if is_row_task_body(choice.symbol):
-        return InstalledGroupedBackwardRowTaskControl(choice.symbol, root)
-    return InstalledGroupedBackwardControl(choice.symbol, root)
+    if device_row_tasks:
+        return InstalledGroupedBackwardRowTaskControl(symbol, root)
+    return InstalledGroupedBackwardControl(symbol, root)
 
 
-def build_backward_pair_control(choice: RoutedControl, root: Path | None):
-    """Build the paired grouped-backward control named by one catalog choice."""
+def build_backward_pair_control(
+    symbol: str, quant_type: str, device_row_tasks: bool, root: Path | None
+):
+    """Build the paired grouped-backward control of one deployed symbol."""
 
-    if choice.symbol.startswith("grouped_bwd_pair_task_"):
+    if device_row_tasks:
         from tools.mmq_hip_grouped_pair_bwd import (
             InstalledGroupedBackwardPairRowTaskControl,
         )
 
-        return InstalledGroupedBackwardPairRowTaskControl(choice.symbol, root)
-    control = _PAIR_BACKWARD_CONTROLS.get(choice.quant_type)
+        return InstalledGroupedBackwardPairRowTaskControl(symbol, root)
+    control = _PAIR_BACKWARD_CONTROLS.get(quant_type)
     if control is None:
-        raise ValueError(
-            f"no paired grouped-backward HIP control for {choice.quant_type}"
-        )
-    return control(choice.symbol, root)
+        raise ValueError(f"no paired grouped-backward HIP control for {quant_type}")
+    return control(symbol, root)

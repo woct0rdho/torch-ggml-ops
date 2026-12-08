@@ -56,6 +56,8 @@ The selected-region source-of-record traces are:
 
 ```text
 ~/tmp/torch-ggml-ops/profile-grouped-fwd-20260812/qwen_iq2s_down_b16_packed/trace_results.db
+~/tmp/torch-ggml-ops/qwen4_fwd/single_law_qwen_v1.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/single_law_qwen4_v1.txt
 ~/tmp/torch-ggml-ops/profile-grouped-fwd-20260812/qwen_iq2s_down_b16_aiter/trace_results.db
 ```
 
@@ -87,6 +89,18 @@ Stochastic PC sampling of the deployed J64 body at B16 shows where the remaining
 Measured instructions are `34%` of issue slots and WMMA is about `8%` of sampled stalls (VALU `52%`, barriers `14%`, LDS `10%`), so the remaining limit is the tile load, decode and LDS-store stream rather than the matrix unit.
 
 The deployed mixed J64/J32 and J64 bodies remain the fastest of the J space for this decoder. J16 is `4-5x` slower and J80 loses at both larger row counts.
+
+## Qwen4-35B-A3B keys
+
+Qwen4-35B-A3B asks this exact key at `(16384,2048,512)`, `(65536,2048,512)` and `(262144,2048,512)` under its own `qwen4-35b-learned` law, and the checkpoint's routed experts have no other down shape: every `ffn_down_exps` tensor in the GGUF is `[256, 2048, 512]`, 256 experts of a 2048-wide output over a 512-wide contraction. The body and the three records are shared - only the route distribution differs - and the reuse was measured on the deployed bodies in one session under both laws:
+
+| Batch | `qwen-learned` | `qwen4-35b-learned` | gap |
+| ---: | --- | --- | ---: |
+| 1 | `14.67` TF / `2.342 ms` | `15.23` TF / `2.257 ms` | `-3.6 %` |
+| 4 | `18.67` TF / `7.361 ms` | `18.72` TF / `7.342 ms` | `-0.3 %` |
+| 16 | `19.41` TF / `28.329 ms` | `19.41` TF / `28.327 ms` | `-0.01 %` |
+
+So the law costs nothing here either. What the checkpoint adds is quant types: this key is IQ2_XS on layers 0-23, IQ2_S on 24-31 and IQ3_XXS on 32-39. IQ2_S is this record, and the other two have no decode, which is what `grouped_mmq_fwd_iq2_xs.md` and `grouped_mmq_fwd_iq3_xxs.md` would cover. Neither needs a new shape.
 
 ## Evidence
 

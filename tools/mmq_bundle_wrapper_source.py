@@ -129,9 +129,24 @@ class ForwardConfig:
     # so the tile is decoded once and every tile repeats the activation load,
     # the dots and the write-back.
     j_tiles: int = 1
+    # A paired grouped-forward body takes both packed banks and both outputs in
+    # one launch and splits the grid over `blockIdx.z`, one bank per plane.
+    pair_bank: bool = False
+    # A pair body that folds the bank into the fastest grid axis, so the two
+    # banks are co-scheduled instead of one plane finishing before the other.
+    pair_bank_fast_x: bool = False
 
     def __post_init__(self) -> None:
         rows_a, rows_b = self.mixed_j32_rows
+        if self.pair_bank_fast_x and not self.pair_bank:
+            raise ValueError("a fast-axis bank needs the paired bank body")
+        if self.pair_bank and self.kind not in {
+            ForwardKind.GROUPED_SERIAL,
+            ForwardKind.GROUPED_ROW_TASK,
+        }:
+            raise ValueError(
+                "a paired bank body only exists for the routed grouped shapes"
+            )
         if self.mixed_j16_tails and not self.mixed_j32_tails:
             raise ValueError("a J16 tail needs the J32 tail it hangs off")
         if self.mixed_j16_tails and self.quant_type is not QuantType.Q2_0:
@@ -360,6 +375,26 @@ def _cpp_quant(quant_type: QuantType | None) -> str:
     return f"GGML_TYPE_{quant_type.name}"
 
 
+single_signature = (
+    "        const char * __restrict__ weights,\n"
+    "        const int * __restrict__ activations,\n"
+    "        __hip_bfloat16 * __restrict__ dst,"
+)
+pair_signature = (
+    "        const char * __restrict__ weights_first,\n"
+    "        const char * __restrict__ weights_second,\n"
+    "        const int * __restrict__ activations,\n"
+    "        __hip_bfloat16 * __restrict__ dst_first,\n"
+    "        __hip_bfloat16 * __restrict__ dst_second,"
+)
+
+
+def _pair_fast_x_argument(config: ForwardConfig) -> str:
+    """Render the trailing bank-axis template argument when it applies."""
+
+    return ", true" if config.pair_bank_fast_x else ""
+
+
 def _render_forward(symbol: str, config: ForwardConfig) -> str:
     prefix = _PREAMBLE + '#include "mmq_core.cuh"\n\n'
     if config.hoisted_epilogue:
@@ -487,13 +522,23 @@ void {symbol}(
                 1,
             )
         min_blocks = 1 if config.wide_tile else 2
+        grouped_signature = pair_signature if config.pair_bank else single_signature
+        grouped_body = (
+            "grouped_mmq_pair_bank_bf16_body"
+            if config.pair_bank
+            else "grouped_mmq_bf16_body"
+        )
+        grouped_arguments = (
+            "weights_first,\n            weights_second,\n            activations,\n"
+            "            dst_first,\n            dst_second,"
+            if config.pair_bank
+            else "weights,\n            activations,\n            dst,"
+        )
         return (
             prefix
             + f"""extern "C" __launch_bounds__(MMQ_NTHREADS, {min_blocks}) __global__
 void {symbol}(
-        const char * __restrict__ weights,
-        const int * __restrict__ activations,
-        __hip_bfloat16 * __restrict__ dst,
+{grouped_signature}
         const int64_t * __restrict__ expert_indices,
         const int32_t * __restrict__ expert_offsets,
         int num_experts,
@@ -501,7 +546,7 @@ void {symbol}(
         int nrows_activation,
         int blocks_per_weight_row,
         int64_t bytes_per_expert) {{
-    grouped_mmq_bf16_body<
+    {grouped_body}<
         {quant_type},
         {config.j},
         {config.nrows_weight},
@@ -511,10 +556,8 @@ void {symbol}(
         {_cpp_bool(config.rolled_q2)}{grouped_j32_rows},
         {config.tail_values},
         {_cpp_bool(config.mixed_j16_tails)},
-        {_cpp_bool(config.table_decode)}>(
-            weights,
-            activations,
-            dst,
+        {_cpp_bool(config.table_decode)}{_pair_fast_x_argument(config)}>(
+            {grouped_arguments}
             expert_indices,
             expert_offsets,
             num_experts,
@@ -528,27 +571,35 @@ void {symbol}(
 
     if config.kind == ForwardKind.GROUPED_ROW_TASK:
         quant_type = _cpp_quant(config.quant_type)
+        grouped_signature = pair_signature if config.pair_bank else single_signature
+        grouped_body = (
+            "grouped_mmq_pair_bank_row_task_body"
+            if config.pair_bank
+            else "grouped_mmq_row_task_body"
+        )
+        grouped_arguments = (
+            "weights_first,\n            weights_second,\n            activations,\n"
+            "            dst_first,\n            dst_second,"
+            if config.pair_bank
+            else "weights,\n            activations,\n            dst,"
+        )
         return (
             prefix
             + f"""extern "C" __launch_bounds__(MMQ_NTHREADS, 2) __global__
 void {symbol}(
-        const char * __restrict__ weights,
-        const int * __restrict__ activations,
-        __hip_bfloat16 * __restrict__ dst,
+{grouped_signature}
         const int32_t * __restrict__ task_count,
         const int32_t * __restrict__ task_experts,
         const int32_t * __restrict__ task_row_starts,
         const int32_t * __restrict__ task_row_ends,
         int nrows_activation,
         int64_t bytes_per_expert) {{
-    grouped_mmq_row_task_body<
+    {grouped_body}<
         {quant_type},
         {config.j},
         {config.nrows_weight},
-        {config.blocks_per_weight_row}>(
-            weights,
-            activations,
-            dst,
+        {config.blocks_per_weight_row}{_pair_fast_x_argument(config)}>(
+            {grouped_arguments}
             task_count,
             task_experts,
             task_row_starts,

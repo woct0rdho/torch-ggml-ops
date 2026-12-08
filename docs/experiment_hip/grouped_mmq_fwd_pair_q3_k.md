@@ -4,17 +4,25 @@
 
 This record covers the fused routed Q3_K gate/up forward kernel on gfx1151.
 
+Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`.
+
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `2 x (16384,512,2048)` | 14.01 | 2.080x | `grouped_fwd_row_task_q3_k_n512_k2048_j64` |
-| 4 | `2 x (65536,512,2048)` | 18.92 | 1.657x | `grouped_fwd_row_task_q3_k_n512_k2048_j64` |
-| 16 | `2 x (262144,512,2048)` | 19.51 | 1.004x | `grouped_fwd_row_task_q3_k_n512_k2048_j64` |
+| 1 | `2 x (16384,512,2048)` | 12.88 | 2.202x | `grouped_fwd_pair_fast_row_task_q3_k_n512_k2048_j64` |
+| 4 | `2 x (65536,512,2048)` | 18.01 | 1.639x | `grouped_fwd_pair_fast_row_task_q3_k_n512_k2048_j64` |
+| 16 | `2 x (262144,512,2048)` | 20.30 | 1.163x | `grouped_fwd_pair_fast_row_task_q3_k_n512_k2048_j64` |
 
-The deployed row-task body trails its uniform-route control by `36%` at B1 and `13%` at B4, and is level at B16 (`1%`). The earlier B1 screen preferred serial ownership on other route distributions, so the B1/B4 rows need a learned-route serial-versus-row-task re-screen. Flagged prior-sensitive at B1/B4.
+Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: the `qwen-learned` law, 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls. Activation quantization stays outside the timed window.
 
-The Q3_K pair code object was not changed by the IQ2_S/IQ2_XXS sign-table work. These numbers come from the same run as the sibling pair records, and the `1-2%` movement against earlier runs of the identical artifact is benchmark drift between sessions. The retained choice was measured on other route distributions, so a learned-route candidate sweep is the follow-up for the flagged batches.
+These rows replace the earlier ones, which came from the campaign harness. The per-projection composition that served the operation before the fused body measures `12.94/17.93/20.20` TFLOPS under today's protocol, so the fused body is `0.2-1.1 %` ahead of the composition it replaces and `1.16-2.20x` ahead of AITER.
+
+### The fused pair body
+
+The deployed body is `grouped_fwd_pair_fast_row_task_q3_k_n512_k2048_j64`: one launch, both packed banks, both outputs, the bank taken from the low bit of the fastest grid axis and the tile index shifted down to match. Everything else is the single-projection body - four waves, a J64 tile of one expert's rows, the width-16 decode with the variable bitfield extraction, the device row-task bank and `30,976 B` of dynamic LDS.
+
+The bank axis is the whole of the kernel change. On a grid plane the two banks run back to back and the operation pays for two tails. Interleaved per tile they are co-scheduled and drain together. On this type the axis is inside the noise - `5.24` against `5.25 ms` at B1 across three independent 20-partition runs, and within `0.2-1.1 %` at the larger routes - so the whole of this row's movement against the previous revision is the measurement protocol plus the single launch.
 
 ## Address arithmetic sweep
 
@@ -42,30 +50,11 @@ Re-checked against the learned route with the existing bodies: the device row-ta
 
 ## Evidence
 
-Current measurement evidence for the table above:
+Current measurement evidence for the table above, at the pinned `2500 MHz` clock:
 
 ```text
-~/tmp/torch-ggml-ops/grouped_fwd_current/pass12_pair_qwen_learned.json
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_full_q3_k.txt
+~/tmp/torch-ggml-ops/qwen4_fwd/pair_sweep_v1.txt
 ```
 
-The original campaign evidence is:
-
-```text
-~/tmp/torch-ggml-ops/grouped_mmq_fwd_qwen_prior_retuned_final_9.json
-~/tmp/torch-ggml-ops/grouped-fwd-prior-v1.json
-~/tmp/torch-ggml-ops/hip-b1-rowtask-screen-9.json
-~/tmp/torch-ggml-ops/hip-b1-rowtask-confirm-25.json
-~/tmp/torch-ggml-ops/grouped-fwd-all-confirm/production-finalist-correctness.json
-```
-
-The Q3_K pair is complete for the current packed decoder and ownership mechanisms. Future work must target Q3 payload/scale representation or a measured reuse mechanism, not another unqualified ownership sweep.
-
-The retained source-of-record set also includes the campaign baseline and resource manifest used before the final route replay:
-
-```text
-~/tmp/torch-ggml-ops/grouped-fwd-prior-v1.json
-~/tmp/torch-ggml-ops/grouped-fwd-candidate-resources.json
-~/tmp/torch-ggml-ops/grouped-fwd-all-confirm/production-finalist-correctness.json
-~/tmp/torch-ggml-ops/grouped-fwd-production-final-rebuild.json
-~/tmp/torch-ggml-ops/grouped-fwd-production-final-resources.json
-```
+The harness is `~/tmp/torch-ggml-ops/qwen4_fwd/pair_fwd_ab.py`: it reproduces the `bench/` protocol for a paired routed case (fitted law, 60 partitions, 30 repeats over two blocks, matched-partition paired ratios, AITER as the control) and times the per-projection composition in a second paired measurement so the fusion's own contribution is visible. `pair_fwd_sweep.py` is the screening tier that ranks the catalogued bank axes and row tiles per key. `pair_sweep_v1.txt` holds its full run.

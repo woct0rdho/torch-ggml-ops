@@ -4,9 +4,11 @@ import pytest
 
 from tools.mmq_bundle_wrapper_source import DenseBackwardConfig, ForwardConfig
 from tools.mmq_deployment_cases import public_deployment_cases
-from tools.mmq_hip_control_spec import hip_control_specs
+from tools.mmq_hip_control_spec import hip_control_specs, retained_symbols
 from tools.mmq_hip_deployment import (
+    SPLIT_K_REDUCE_SYMBOL,
     GroupedForwardControl,
+    HipControl,
     RoutedControl,
     control_inventory,
     deployment_table,
@@ -203,10 +205,36 @@ def test_fixed_grouped_selection_uses_the_narrow_row_tile() -> None:
     assert backward.fixed_m_tile() == 192
 
 
-def test_launch_configuration_rejects_underived_families() -> None:
+def test_the_fixed_group_family_derives_its_geometry() -> None:
+    """The fixed-group launch is the last one that used a kernel specification.
+
+    Its grid used to come from the GGTensile spec of the deployed instance, and
+    the values here are the ones that spec derives: a J64 tile across the written
+    features and the tokens, one grid plane per group, and the four-wave
+    workgroup.
+    """
+
     forward = select_hip_control("FixedGroupedForward", "Q8_0", 2048, 1024, 4096)
+    grid, block, shared = forward.launch_configuration(2048, 1024, 4096)
+    assert grid == (16, 32, 8)
+    assert block == (32, 4, 1)
+    assert shared == 28_928
+
+    backward = select_hip_control("FixedGroupedBackward", "Q8_0", 2048, 1024, 4096)
+    grid, block, shared = backward.launch_configuration(2048, 1024, 4096)
+    assert grid == (32, 16, 8)
+    assert block == (32, 4, 1)
+    assert shared == 0
+
+
+def test_launch_configuration_rejects_a_non_launch_control() -> None:
+    """The reduction helper and the task setup are not launchable problems."""
+
+    inventory = control_inventory()
     with pytest.raises(ValueError, match="no derived launch configuration"):
-        forward.launch_configuration(2048, 1024, 4096)
+        HipControl(
+            SPLIT_K_REDUCE_SYMBOL, inventory[SPLIT_K_REDUCE_SYMBOL]
+        ).launch_configuration(2048, 1024, 4096)
 
 
 def test_grouped_forward_rules_select_only_built_controls() -> None:
@@ -227,6 +255,51 @@ def test_grouped_forward_rules_select_only_built_controls() -> None:
         assert len(defaults) == 1
         assert defaults.isdisjoint({symbol for value, symbol in rules if value != 0}), (
             f"{key} reuses its default body in a conditional rule"
+        )
+
+
+def test_the_catalog_holds_exactly_the_deployed_bodies() -> None:
+    """The catalog is the deployment's build table, not an evidence archive.
+
+    A body enters the catalog when a screen needs it and leaves again once its
+    measurement is written down: the record keeps the symbol and the numbers,
+    and the catalog keeps only bodies a deployment references. Equality here is
+    what makes `hip_deployment.json` the single source of truth for which
+    kernels exist - while a screen is running it is expected to fail with the
+    candidate named, and that candidate is dropped before the change lands.
+    """
+
+    catalog = {spec.symbol for spec in hip_control_specs()}
+    retained = set(retained_symbols())
+    extra = sorted(catalog - retained)
+    missing = sorted(retained - catalog)
+    assert not missing, (
+        f"the deployment names bodies the catalog does not build: {missing}"
+    )
+    assert not extra, (
+        "the catalog holds bodies no deployment references. A screened-out "
+        f"candidate belongs in its experiment record, not the catalog: {extra}"
+    )
+
+
+def test_paired_forward_rules_deploy_only_fused_bank_bodies() -> None:
+    """A routed paired forward names one fused body, never a single projection.
+
+    The operation used to be two launches of a single-projection control, and a
+    rule that names such a control resolves a kernel that computes one bank.
+    The deployment refuses it now. This pins the catalogued rules to the fused
+    form so the failure is caught at the rule rather than at generation.
+    """
+
+    rules = [c for c in routed_table() if c.operation == "GroupedForwardPair"]
+    assert rules
+    inventory = control_inventory()
+    for control in rules:
+        config = inventory[control.symbol].config
+        assert isinstance(config, ForwardConfig)
+        assert config.pair_bank, (
+            f"{control.quant_type} paired forward deploys {control.symbol}, "
+            "which is not catalogued as a fused paired bank body"
         )
 
 

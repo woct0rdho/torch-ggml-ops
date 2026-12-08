@@ -34,10 +34,7 @@ from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.kernel_instance import KernelInstance
 from tools.ggtensile.model import SchemaError
 from tools.ggtensile.toolchain import Toolchain
-from tools.mmq_hip_deployment import (
-    select_grouped_forward_control,
-)
-from tools.mmq_runtime import GroupedForwardModule, InstalledGroupedForwardModule
+from tools.mmq_runtime import GroupedForwardModule
 
 
 def _instance(
@@ -724,15 +721,6 @@ def test_grouped_q4_k_launch_geometries_match_each_mechanism() -> None:
     candidate = GroupedForwardModule.__new__(GroupedForwardModule)
     candidate.state = _state(_key(35))
     assert candidate._launch_configuration(4) == ((128, 4, 1), (32, 1, 1), 0)
-    control = select_grouped_forward_control("Q4_K", 2048, 512, 262_144, 256)
-    installed = InstalledGroupedForwardModule.__new__(InstalledGroupedForwardModule)
-    installed.problem = _problem_spec(_key(35))[0]
-    installed.control = control
-    assert installed._launch_configuration(4) == (
-        (32, 4, 1),
-        (32, 4, 1),
-        28_928,
-    )
     decoded = GroupedForwardModule.__new__(GroupedForwardModule)
     decoded.state = _state(
         _decoded_key(

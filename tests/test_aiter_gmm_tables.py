@@ -16,11 +16,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from bench.workload_prior import (
-    LEARNED_PRIOR_FOR_FAMILY,
-    expert_prior_top_k,
-    profile_for_routed_rows,
-)
 from tools.aiter_gmm_heuristics import (
     _GMM_CONFIGS,
     _PTGMM_CONFIGS,
@@ -28,6 +23,11 @@ from tools.aiter_gmm_heuristics import (
     ptgmm_config,
 )
 from tools.mmq_deployment_cases import public_deployment_cases
+from tools.workload_prior import (
+    LEARNED_PRIOR_FOR_FAMILY,
+    expert_prior_top_k,
+    profile_for_routed_rows,
+)
 
 # Expert GEMM geometry of each routed family: hidden size and expert intermediate size. Every routed
 # shape follows from these two numbers, so a new family needs one line here and nothing else.

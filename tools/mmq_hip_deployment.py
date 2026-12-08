@@ -52,6 +52,8 @@ from tools.mmq_bundle_wrapper_source import (
     DenseBackwardConfig,
     ForwardConfig,
     ForwardKind,
+    GroupedBackwardConfig,
+    GroupedBackwardKind,
 )
 from tools.mmq_hip_control_spec import HIPControlSpec, hip_control_specs
 
@@ -118,6 +120,8 @@ def forward_lds_bytes(
 _DENSE_FORWARD_BLOCK = (32, 4, 1)
 _WIDE_FORWARD_BLOCK = (32, 8, 1)
 _DENSE_BACKWARD_BLOCK = (128, 1, 1)
+# Decoded J64 weight tile plus the activation strip of one fixed-group view.
+_FIXED_GROUPED_FORWARD_LDS = 28_928
 _Q3_K_LDS_BYTES = 40_448
 # A wide dense tile holds twice the weight rows, so its LDS is the J-row
 # activation tile plus 128 rows of that type's packed SRAM layout.
@@ -237,6 +241,39 @@ class HipControl:
                 (out_features // 64, math.ceil(m / (j * j_tiles)), 1),
                 _DENSE_FORWARD_BLOCK,
                 shared_bytes,
+            )
+        if (
+            isinstance(config, ForwardConfig)
+            and config.kind is ForwardKind.FIXED_GROUPED
+        ):
+            # A fixed-group forward owns `groups` stacked views of one weight
+            # bank. One workgroup writes a J64 row tile of one view, so the grid
+            # is the whole-tile count across the written features, the token
+            # tiles, and the views. The shared request is the decoded tile and
+            # the activation strip of one view.
+            groups = config.groups
+            if groups <= 0:
+                raise ValueError(f"{self.symbol} declares no group count")
+            if out_features % config.j:
+                raise ValueError(
+                    f"a fixed-group forward writes whole {config.j}-row tiles"
+                )
+            return (
+                (out_features // config.j, math.ceil(m / config.j), groups),
+                _GROUPED_FORWARD_BLOCK[0:2] + (1,),
+                _FIXED_GROUPED_FORWARD_LDS,
+            )
+        if isinstance(config, GroupedBackwardConfig) and (
+            config.kind is GroupedBackwardKind.TUNED_FIXED_Q8_0
+        ):
+            # The fixed-group backward walks 128 token rows per workgroup and
+            # writes 128-value column tiles, one group per grid plane.
+            tokens_per_block = 128
+            columns_per_block = 128
+            return (
+                (in_features // columns_per_block, math.ceil(m / tokens_per_block), 8),
+                _GROUPED_FORWARD_BLOCK[0:2] + (1,),
+                0,
             )
         if isinstance(config, DenseBackwardConfig):
             if config.m_tiles_per_wave < 1:
@@ -369,10 +406,10 @@ def grouped_forward_geometry(config: ForwardConfig) -> tuple[int, int]:
     the number of times the packed weights of an expert are streamed.
     """
 
-    if (
-        not isinstance(config, ForwardConfig)
-        or config.kind is not ForwardKind.GROUPED_SERIAL
-    ):
+    if not isinstance(config, ForwardConfig) or config.kind not in {
+        ForwardKind.GROUPED_SERIAL,
+        ForwardKind.GROUPED_ROW_TASK,
+    }:
         raise ValueError("the geometry of a grouped-forward control needs a spec")
     if config.quant_type is None:
         raise ValueError("a grouped-forward control needs a quant type")
@@ -390,10 +427,10 @@ def _grouped_forward_lds_bytes(spec: HIPControlSpec) -> int:
     """
 
     config = spec.config
-    if (
-        not isinstance(config, ForwardConfig)
-        or config.kind is not ForwardKind.GROUPED_SERIAL
-    ):
+    if not isinstance(config, ForwardConfig) or config.kind not in {
+        ForwardKind.GROUPED_SERIAL,
+        ForwardKind.GROUPED_ROW_TASK,
+    }:
         raise ValueError(f"{spec.symbol} is not a routed grouped-forward control")
     if config.quant_type is None:
         raise ValueError(f"{spec.symbol} has no quant type")
@@ -435,18 +472,25 @@ class GroupedForwardControl:
         if route_entries <= 0:
             raise ValueError("grouped-forward launch needs at least one route entry")
         config = self.spec.config
-        if (
-            not isinstance(config, ForwardConfig)
-            or config.kind is not ForwardKind.GROUPED_SERIAL
-        ):
+        if not isinstance(config, ForwardConfig) or config.kind not in {
+            ForwardKind.GROUPED_SERIAL,
+            ForwardKind.GROUPED_ROW_TASK,
+        }:
             raise ValueError(
                 f"{self.spec.symbol} is not a routed grouped-forward control"
             )
         tile_i, threads = grouped_forward_geometry(config)
         if out_features % tile_i:
             raise ValueError("grouped-forward out features must divide by the tile")
+        # A paired bank body issues both packed banks from one launch. The
+        # bank is either a grid plane or, in the fast-axis form, the low bit of
+        # the fastest axis so that both banks are co-scheduled per tile.
+        tile_count = out_features // tile_i
+        bank_planes = 2 if config.pair_bank and not config.pair_bank_fast_x else 1
+        if config.pair_bank_fast_x:
+            tile_count *= 2
         return (
-            (out_features // tile_i, route_entries, 1),
+            (tile_count, route_entries, bank_planes),
             (
                 _GROUPED_FORWARD_BLOCK[0],
                 _GROUPED_FORWARD_BLOCK[1] * threads // _GROUPED_FORWARD_THREADS,
@@ -474,14 +518,12 @@ class RoutedControl:
     when: str
     value: int | None
     symbol: str
+    # The physical expert count of the family's law: one route entry per
+    # physical expert, and the bound the device task bank is sized from.
+    experts: int
     tile: int | None = None
-    # Family-level deployed geometry. `rows` is the set of aggregate routed row
-    # counts the generation materializes, `experts` the route capacity used to
-    # size the device task bank, and `pair_single` marks a paired operation that
-    # the deployed family serves as one single-projection body per projection.
-    experts: int = 0
+    # The aggregate row counts the generation materializes for this family.
     rows: tuple[int, ...] = ()
-    pair_single: bool = False
 
     @property
     def key(self) -> tuple[str, str, int, int]:
@@ -523,9 +565,13 @@ def routed_table() -> tuple[RoutedControl, ...]:
         quant_type = family["quant_type"]
         out_features = int(family["n"])
         in_features = int(family["k"])
-        family_experts = int(family.get("experts", 0))
+        if "experts" not in family:
+            raise ValueError(
+                f"routed family {operation} {quant_type} ({out_features},{in_features}) "
+                "declares no physical expert count"
+            )
+        family_experts = int(family["experts"])
         family_rows = tuple(int(row) for row in family.get("rows", ()))
-        pair_single = bool(family.get("pair_single", False))
         for rule in family["rules"]:
             when = rule["when"]
             if when not in _ROUTED_PREDICATES:
@@ -543,7 +589,6 @@ def routed_table() -> tuple[RoutedControl, ...]:
                     tile=None if rule.get("tile") is None else int(rule["tile"]),
                     experts=family_experts,
                     rows=family_rows,
-                    pair_single=pair_single,
                 )
             )
     return tuple(controls)

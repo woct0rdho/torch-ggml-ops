@@ -13,8 +13,8 @@ from typing import cast
 
 import torch
 
-from bench.workload_prior import EXPERT_PRIOR_NAMES
 from tools.mmq_deployment_cases import DeploymentCase, public_deployment_cases
+from tools.workload_prior import EXPERT_PRIOR_NAMES
 
 
 @dataclass(frozen=True)
@@ -129,19 +129,18 @@ def parse_args() -> argparse.Namespace:
 def select_cases(
     operation: str, family: str, selectors: list[str]
 ) -> tuple[DeploymentCase, ...]:
-    """Return the cases `bench/` can time: prepared kernels of one family.
+    """Return the deployed cases of one family.
 
-    `bench/` times a prepared kernel surface, so the activation quantization is
-    outside the timed window. A HIP-only key has no prepared-kernel launch plan
-    in Python. It is covered by the correctness tests and the sweep harness.
+    Every case here carries what a launch needs: a HIP case carries its launch
+    plan, a GGTensile case its kernel instance. Which of them the requested
+    implementations can serve is decided where the launcher is built, so a
+    HIP-only key is not filtered out of the run.
     """
 
     cases = tuple(
         case
         for case in public_deployment_cases()
-        if case.operation == operation
-        and case.family == family
-        and case.instance is not None
+        if case.operation == operation and case.family == family
     )
     if not selectors:
         return cases

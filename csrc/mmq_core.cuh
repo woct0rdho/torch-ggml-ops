@@ -2353,7 +2353,8 @@ template <
     int mixed_j32_rows_b = 0,
     int k_tail_values = 0,
     bool mixed_j16_tails = false,
-    bool table_decode = false>
+    bool table_decode = false,
+    bool pair_fast_x = false>
 static __device__ __forceinline__ void grouped_mmq_bf16_body(
         const char * __restrict__ weights,
         const int * __restrict__ activations,
@@ -2368,7 +2369,7 @@ static __device__ __forceinline__ void grouped_mmq_bf16_body(
     constexpr int q8_block_ints = sizeof(block_q8_1_mmq) / sizeof(int);
     static_assert(MMQ_TILE_Y_K == q8_block_ints, "unexpected grouped Q8 tile layout");
 
-    const int tile_i = blockIdx.x;
+    const int tile_i = pair_fast_x ? blockIdx.x >> 1 : blockIdx.x;
     const int group = blockIdx.y;
     const int row_begin = group == 0 ? 0 : expert_offsets[group - 1];
     const int row_end = expert_offsets[group];
@@ -2511,7 +2512,108 @@ static __device__ __forceinline__ void grouped_mmq_build_row_tasks_body(
     }
 }
 
-template <ggml_type type, int J, int fixed_nrows_weight, int fixed_blocks_per_weight_row>
+// Fused paired grouped-forward bodies.
+//
+// A paired operation is two GEMMs over one route bank with two packed weight
+// banks and two outputs. The pair variants below take both banks in one launch
+// and split the grid over `blockIdx.z`, so one kernel issues the same work the
+// two-launch composition issued twice: the route bank, the activation
+// workspace, the task descriptors and the launch ramp are shared, and the two
+// banks then run concurrently on the same device instead of one after the
+// other. Each workgroup still owns exactly one bank, so the tile, the decode
+// and the register budget are the single-projection ones.
+template <
+    ggml_type type,
+    int J,
+    int fixed_nrows_weight,
+    int fixed_blocks_per_weight_row,
+    bool fast_x = false>
+static __device__ __forceinline__ void grouped_mmq_pair_bank_row_task_body(
+        const char * __restrict__ weights_first,
+        const char * __restrict__ weights_second,
+        const int * __restrict__ activations,
+        __hip_bfloat16 * __restrict__ dst_first,
+        __hip_bfloat16 * __restrict__ dst_second,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int nrows_activation,
+        int64_t bytes_per_expert) {
+    const bool second_bank = fast_x ? (blockIdx.x & 1) != 0 : blockIdx.z != 0;
+    grouped_mmq_row_task_body<
+        type, J, fixed_nrows_weight, fixed_blocks_per_weight_row, fast_x>(
+            second_bank ? weights_second : weights_first,
+            activations,
+            second_bank ? dst_second : dst_first,
+            task_count,
+            task_experts,
+            task_row_starts,
+            task_row_ends,
+            nrows_activation,
+            bytes_per_expert);
+}
+
+template <
+    ggml_type type,
+    int J,
+    int fixed_nrows_weight,
+    int fixed_blocks_per_weight_row,
+    bool mixed_j32_tails = false,
+    bool mixed_q2_k_tails = false,
+    bool rolled_q2_k = false,
+    int mixed_j32_rows_a = 0,
+    int mixed_j32_rows_b = 0,
+    int k_tail_values = 0,
+    bool mixed_j16_tails = false,
+    bool table_decode = false,
+    bool fast_x = false>
+static __device__ __forceinline__ void grouped_mmq_pair_bank_bf16_body(
+        const char * __restrict__ weights_first,
+        const char * __restrict__ weights_second,
+        const int * __restrict__ activations,
+        __hip_bfloat16 * __restrict__ dst_first,
+        __hip_bfloat16 * __restrict__ dst_second,
+        const int64_t * __restrict__ expert_indices,
+        const int32_t * __restrict__ expert_offsets,
+        int num_experts,
+        int nrows_weight,
+        int nrows_activation,
+        int blocks_per_weight_row,
+        int64_t bytes_per_expert) {
+    const bool second_bank = fast_x ? (blockIdx.x & 1) != 0 : blockIdx.z != 0;
+    grouped_mmq_bf16_body<
+        type,
+        J,
+        fixed_nrows_weight,
+        fixed_blocks_per_weight_row,
+        mixed_j32_tails,
+        mixed_q2_k_tails,
+        rolled_q2_k,
+        mixed_j32_rows_a,
+        mixed_j32_rows_b,
+        k_tail_values,
+        mixed_j16_tails,
+        table_decode,
+        fast_x>(
+            second_bank ? weights_second : weights_first,
+            activations,
+            second_bank ? dst_second : dst_first,
+            expert_indices,
+            expert_offsets,
+            num_experts,
+            nrows_weight,
+            nrows_activation,
+            blocks_per_weight_row,
+            bytes_per_expert);
+}
+
+template <
+    ggml_type type,
+    int J,
+    int fixed_nrows_weight,
+    int fixed_blocks_per_weight_row,
+    bool pair_fast_x = false>
 static __device__ __forceinline__ void grouped_mmq_row_task_body(
         const char * __restrict__ weights,
         const int * __restrict__ activations,
@@ -2533,7 +2635,10 @@ static __device__ __forceinline__ void grouped_mmq_row_task_body(
         return;
     }
 
-    const int tile_i = blockIdx.x;
+    // A paired body that folds the bank into the fastest grid axis launches two
+    // workgroups per tile, so the two banks run concurrently on the same rows
+    // instead of one bank's whole grid finishing before the other starts.
+    const int tile_i = pair_fast_x ? blockIdx.x >> 1 : blockIdx.x;
     const int expert = task_experts[task];
     const int row_start = task_row_starts[task];
     const int row_end = task_row_ends[task];

@@ -30,8 +30,8 @@ from tools.mmq_hip_deployment import (
     select_routed_control,
     split_k_chunk,
 )
-from tools.mmq_hip_grouped_bwd import InstalledGroupedBackwardRowTaskControl
-from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskControl
+from tools.mmq_launch_plan import LaunchPlan, launch_plan
+from tools.mmq_ownership import Ownership
 from torch_ggml_ops.runtime_contract import paired_row_task_capacity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -248,21 +248,26 @@ class DeploymentEntry:
 
 @dataclass(frozen=True)
 class HipDeployment:
-    """One HIP-only deployed problem with the geometry its record carries."""
+    """One HIP-only deployed problem: its launch plan and task-bank capacity.
 
-    operation: str
+    The geometry is the launch plan itself, so a record and the launch that
+    reads it cannot carry two copies of the same numbers.
+    """
+
+    plan: LaunchPlan
     quant_type: str
     m: int
     n: int
     k: int
-    symbol: str
-    grid: tuple[int, int, int]
-    work_group: tuple[int, int, int]
-    dynamic_shared_bytes: int
-    ownership: str
-    row_task_rows: int
-    row_task_capacity: int
-    split_slices: int = 0
+    row_task_capacity: int = 0
+
+    @property
+    def operation(self) -> str:
+        return self.plan.operation
+
+    @property
+    def symbol(self) -> str:
+        return self.plan.symbol
 
 
 def _routed_hip_deployments() -> tuple[HipDeployment, ...]:
@@ -300,67 +305,35 @@ def _routed_hip_deployments() -> tuple[HipDeployment, ...]:
                 control.experts,
             )
             spec = inventory[selected.symbol]
-            row_task_rows = 0
-            row_task_capacity = 0
-            if selected.operation in {"GroupedForward", "GroupedForwardPair"}:
-                if (
-                    selected.operation == "GroupedForwardPair"
-                    and not selected.pair_single
-                ):
-                    raise ValueError(
-                        f"routed paired forward {selected.symbol!r} must declare pair_single"
-                    )
-                from tools.mmq_hip_deployment import GroupedForwardControl
-
-                grid, work_group, shared = GroupedForwardControl(
-                    selected.symbol, spec
-                ).launch_configuration(selected.out_features, 1)
-                ownership = (
-                    "PairSingle"
-                    if selected.operation == "GroupedForwardPair"
-                    else "Serial"
-                )
-            elif selected.operation == "GroupedBackward":
-                grid, work_group, shared, row_task_rows = (
-                    InstalledGroupedBackwardRowTaskControl.record_geometry(
-                        selected.symbol,
-                        selected.out_features,
-                        selected.in_features,
-                    )
-                )
-                row_task_capacity = paired_row_task_capacity(
-                    rows, selected.experts, row_task_rows
-                )
-                ownership = "DeviceRowTasks"
-            elif selected.operation == "GroupedBackwardPair":
-                grid, work_group, shared, row_task_rows = (
-                    InstalledGroupedBackwardPairRowTaskControl.record_geometry(
-                        selected.symbol,
-                        selected.out_features,
-                        selected.in_features,
-                    )
-                )
-                row_task_capacity = paired_row_task_capacity(
-                    rows, selected.experts, row_task_rows
-                )
-                ownership = "DeviceRowTasks"
-            else:
+            if selected.operation == "GroupedForwardPair" and not getattr(
+                spec.config, "pair_bank", False
+            ):
                 raise ValueError(
-                    f"routed operation {selected.operation!r} has no record geometry"
+                    f"routed paired forward {selected.symbol!r} is not a fused "
+                    "paired bank body"
                 )
+            # The plan is the one place that turns a control into geometry, so a
+            # record cannot disagree with the launch that reads the same plan.
+            plan = launch_plan(
+                selected.operation,
+                selected.quant_type,
+                rows,
+                selected.out_features,
+                selected.in_features,
+                selected.symbol,
+            )
+            row_task_capacity = (
+                paired_row_task_capacity(rows, selected.experts, plan.row_task_rows)
+                if plan.row_task_rows
+                else 0
+            )
             result.append(
                 HipDeployment(
-                    operation=selected.operation,
+                    plan=plan,
                     quant_type=selected.quant_type,
                     m=rows,
                     n=selected.out_features,
                     k=selected.in_features,
-                    symbol=selected.symbol,
-                    grid=(grid[0], 0, grid[2]),
-                    work_group=work_group,
-                    dynamic_shared_bytes=shared,
-                    ownership=ownership,
-                    row_task_rows=row_task_rows,
                     row_task_capacity=row_task_capacity,
                 )
             )
@@ -436,6 +409,7 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
         key = (operation, quant_name, m, n, k)
         routed_entry = routed.get(key)
         if routed_entry is not None:
+            routed_plan = routed_entry.plan
             result.append(
                 DeploymentEntry(
                     operation=operation,
@@ -443,27 +417,30 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
                     m=m,
                     n=n,
                     k=k,
-                    kernel_index=indices[routed_entry.symbol],
+                    kernel_index=indices[routed_plan.symbol],
                     implementation=IMPLEMENTATION_HIP,
                     producer_index=producers[
                         activation_producer(operation, quant_name)
                     ],
-                    grid=routed_entry.grid,
-                    work_group=routed_entry.work_group,
-                    dynamic_shared_bytes=routed_entry.dynamic_shared_bytes,
-                    ownership=routed_entry.ownership,
-                    row_task_rows=routed_entry.row_task_rows,
+                    grid=(routed_plan.grid_x, 0, routed_plan.grid_z),
+                    work_group=routed_plan.block,
+                    dynamic_shared_bytes=routed_plan.dynamic_shared_bytes,
+                    ownership=routed_plan.ownership,
+                    row_task_rows=routed_plan.row_task_rows,
                     row_task_capacity=routed_entry.row_task_capacity,
                     route_split_factor=1,
                 )
             )
             continue
-        control = select_hip_control(operation, quant_name, m, n, k)
-        grid, work_group, shared_memory = control.launch_configuration(m, n, k)
-        config = inventory[control.symbol].config
-        split_slices = (
-            int(config.split_k) if isinstance(config, DenseBackwardConfig) else 0
+        plan = launch_plan(
+            operation,
+            quant_name,
+            m,
+            n,
+            k,
+            select_hip_control(operation, quant_name, m, n, k).symbol,
         )
+        config = inventory[plan.symbol].config
         result.append(
             DeploymentEntry(
                 operation=operation,
@@ -471,24 +448,24 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
                 m=m,
                 n=n,
                 k=k,
-                kernel_index=indices[control.symbol],
+                kernel_index=indices[plan.symbol],
                 implementation=IMPLEMENTATION_HIP,
                 producer_index=producers[activation_producer(operation, quant_name)],
-                grid=grid,
-                work_group=work_group,
-                dynamic_shared_bytes=shared_memory,
-                ownership="Serial",
-                row_task_rows=0,
+                grid=plan.grid(),
+                work_group=plan.block,
+                dynamic_shared_bytes=plan.dynamic_shared_bytes,
+                ownership=plan.ownership,
+                row_task_rows=plan.row_task_rows,
                 row_task_capacity=0,
                 route_split_factor=1,
-                split_slices=split_slices,
-                reduce_kernel=reduce_index if split_slices else 0,
+                split_slices=plan.split_slices,
+                reduce_kernel=reduce_index if plan.split_slices else 0,
                 split_chunk=split_k_chunk(
                     int(config.exact_out_features),
-                    split_slices,
+                    plan.split_slices,
                     config.k_iteration,
                 )
-                if isinstance(config, DenseBackwardConfig) and split_slices
+                if isinstance(config, DenseBackwardConfig) and plan.split_slices
                 else 0,
             )
         )
@@ -506,8 +483,10 @@ def _record(entry: DeploymentEntry) -> tuple[int, ...]:
         *entry.grid,
         *entry.work_group,
         entry.dynamic_shared_bytes,
-        int(entry.ownership == "DeviceRowTasks")
-        + (2 if entry.ownership == "PairSingle" else 0),
+        int(
+            str(getattr(entry.ownership, "value", entry.ownership))
+            == Ownership.DEVICE_ROW_TASKS.value
+        ),
         entry.row_task_rows,
         entry.row_task_capacity,
         entry.route_split_factor,

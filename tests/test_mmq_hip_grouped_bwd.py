@@ -13,7 +13,8 @@ from tools.mmq_hip_grouped_bwd import (
     InstalledGroupedBackwardRowTaskControl,
 )
 from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskControl
-from tools.mmq_hip_launchers import is_row_task_body
+from tools.mmq_launch_plan import hip_plan
+from tools.mmq_ownership import Ownership
 from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_control
 
 
@@ -71,7 +72,16 @@ def test_standalone_backward_control_follows_the_deployed_rules(
         route_entries,
     )
     assert choice.symbol == symbol
-    if is_row_task_body(symbol):
+    plan = hip_plan(
+        "GroupedBackward",
+        quant_type,
+        rows,
+        out_features,
+        in_features,
+        route_entries=route_entries,
+    )
+    assert plan.symbol == symbol
+    if plan.ownership is Ownership.DEVICE_ROW_TASKS:
         control = InstalledGroupedBackwardRowTaskControl(symbol)
         assert control.spec.symbol == symbol
         assert (control.spec.out_features, control.spec.in_features) == (
