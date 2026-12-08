@@ -207,7 +207,8 @@ template <
     bool FIRST_A_BEFORE_BARRIER = false,
     bool BOTH_A_BEFORE_BARRIER = false,
     int THREADS = BACKWARD_THREADS,
-    bool SECOND_HEAD_BEFORE_BARRIER = false>
+    bool SECOND_HEAD_BEFORE_BARRIER = false,
+    int PADDING = -1>
 static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
         const __hip_bfloat16 * __restrict__ first_grad_output,
         const __hip_bfloat16 * __restrict__ second_grad_output,
@@ -217,7 +218,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
         backward_shared_b_tile<
             N_TILES * BACKWARD_N_PER_TILE,
             K_STAGE,
-            Decoder::padding,
+            PADDING >= 0 ? PADDING : Decoder::padding,
             Decoder::swizzle,
             Decoder::swizzle_grain> (*tiles)[2],
         int row_start,
@@ -233,7 +234,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
     using tile_type = backward_shared_b_tile<
         COLUMNS,
         K,
-        Decoder::padding,
+        PADDING >= 0 ? PADDING : Decoder::padding,
         Decoder::swizzle,
         Decoder::swizzle_grain>;
     const int wave = threadIdx.x / BACKWARD_WAVE_SIZE;
@@ -504,7 +505,8 @@ template <
     bool FIRST_A_BEFORE_BARRIER = false,
     bool BOTH_A_BEFORE_BARRIER = false,
     int THREADS = BACKWARD_THREADS,
-    bool SECOND_HEAD_BEFORE_BARRIER = false>
+    bool SECOND_HEAD_BEFORE_BARRIER = false,
+    int PADDING = -1>
 static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_body(
         const __hip_bfloat16 * __restrict__ first_grad_output,
         const __hip_bfloat16 * __restrict__ second_grad_output,
@@ -522,7 +524,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_body(
     using tile_type = backward_shared_b_tile<
         COLUMNS,
         K_STAGE,
-        Decoder::padding,
+        PADDING >= 0 ? PADDING : Decoder::padding,
         Decoder::swizzle,
         Decoder::swizzle_grain>;
     const int group = blockIdx.y;
@@ -553,7 +555,8 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_body(
             FIRST_A_BEFORE_BARRIER,
             BOTH_A_BEFORE_BARRIER,
             THREADS,
-            SECOND_HEAD_BEFORE_BARRIER>(
+            SECOND_HEAD_BEFORE_BARRIER,
+            PADDING>(
             first_grad_output,
             second_grad_output,
             first_expert_weight,
@@ -585,7 +588,8 @@ template <
     bool FIRST_A_BEFORE_BARRIER = false,
     bool BOTH_A_BEFORE_BARRIER = false,
     int THREADS = BACKWARD_THREADS,
-    bool SECOND_HEAD_BEFORE_BARRIER = false>
+    bool SECOND_HEAD_BEFORE_BARRIER = false,
+    int PADDING = -1>
 static __device__ __forceinline__ void grouped_mmq_pair_grad_input_task_body(
         const __hip_bfloat16 * __restrict__ first_grad_output,
         const __hip_bfloat16 * __restrict__ second_grad_output,
@@ -603,7 +607,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_task_body(
     using tile_type = backward_shared_b_tile<
         COLUMNS,
         K_STAGE,
-        Decoder::padding,
+        PADDING >= 0 ? PADDING : Decoder::padding,
         Decoder::swizzle,
         Decoder::swizzle_grain>;
     const int task = blockIdx.y;
@@ -630,7 +634,8 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_task_body(
         FIRST_A_BEFORE_BARRIER,
         BOTH_A_BEFORE_BARRIER,
         THREADS,
-        SECOND_HEAD_BEFORE_BARRIER>(
+        SECOND_HEAD_BEFORE_BARRIER,
+        PADDING>(
         first_grad_output,
         second_grad_output,
         first_packed_weight + expert * bytes_per_expert,

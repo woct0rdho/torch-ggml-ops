@@ -7,13 +7,13 @@ A missing key means the record runs as one launch over the route bank.
 
 # KernelFamily member names, spelled exactly as the generated host table.
 ROW_TASK_TILES: dict[tuple[str, int, int, int, int], int] = {
-    ("GroupedBackward", 42, 20480, 2560, 640): 128,
+    ("GroupedBackward", 42, 20480, 2560, 640): 64,
     ("GroupedBackward", 42, 81920, 2560, 640): 256,
     ("GroupedBackward", 42, 327680, 2560, 640): 256,
     ("GroupedBackwardPair", 16, 16384, 512, 2048): 128,
     ("GroupedBackwardPair", 16, 65536, 512, 2048): 128,
     ("GroupedBackwardPair", 16, 262144, 512, 2048): 256,
-    ("GroupedBackwardPair", 42, 20480, 640, 2560): 128,
+    ("GroupedBackwardPair", 42, 20480, 640, 2560): 64,
     ("GroupedBackwardPair", 42, 81920, 640, 2560): 128,
     ("GroupedBackwardPair", 42, 327680, 640, 2560): 256,
     ("GroupedForwardPair", 11, 16384, 512, 2048): 64,

@@ -27,7 +27,7 @@ from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
             2048,
             12_288,
             256,
-            "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4_abar",
+            "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip",
         ),
         (
             "Q4_K",
@@ -35,7 +35,7 @@ from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
             512,
             16_384,
             8,
-            "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3",
+            "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s2_q4_k_g4_abar_pad8_skip",
         ),
         (
             "Q5_K",
@@ -43,7 +43,7 @@ from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
             512,
             16_384,
             8,
-            "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar",
+            "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_q5_k_g4_abar_pad8_skip",
         ),
         (
             "IQ2_S",
@@ -51,7 +51,7 @@ from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
             512,
             16_384,
             8,
-            "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar",
+            "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_iq2_s_abar_pad8_skip",
         ),
     ),
 )

@@ -1,8 +1,17 @@
 """The HIP deployment catalog is the single source of truth for selection."""
 
+from dataclasses import replace
+
 import pytest
 
-from tools.mmq_bundle_wrapper_source import DenseBackwardConfig, ForwardConfig
+from tools.mmq_bundle_wrapper_source import (
+    DenseBackwardConfig,
+    ForwardConfig,
+    ForwardKind,
+    GroupedBackwardConfig,
+    GroupedBackwardKind,
+    QuantType,
+)
 from tools.mmq_deployment_cases import public_deployment_cases
 from tools.mmq_hip_deployment import (
     SPLIT_K_REDUCE_SYMBOL,
@@ -373,6 +382,86 @@ def test_paired_kernels_carry_their_tile() -> None:
             assert kernel.tile in {64, 128, 256}, kernel
         if kernel.operation == "GroupedForwardPair" and kernel.quant_type == "IQ2_XXS":
             assert kernel.tile in {64, 80}, kernel
+
+
+def test_backward_stage_handoff_knobs_are_wired_only_where_they_were_screened() -> None:
+    """Both barrier-free bodies were measured and lost, so they stay guarded.
+
+    A wave-private stage decodes four times the tile, and a column-private wave
+    reads the whole task row range for one column tile: the first cost the
+    decode, the second the activation traffic, and both came out slower than
+    the barrier they remove.
+    """
+
+    generic = GroupedBackwardConfig(
+        kind=GroupedBackwardKind.GENERIC_ROW_TASK,
+        decoder="q4_k_g4",
+        n_tiles=4,
+        stages=2,
+        k_stage=32,
+        m_tiles=2,
+        skip_inactive=True,
+        lds_padding=8,
+        threads=128,
+    )
+    assert generic.private_tiles is False
+    with pytest.raises(ValueError, match="private stage has no barrier"):
+        replace(generic, private_tiles=True, a_before_barrier=True)
+    with pytest.raises(ValueError, match="two buffers"):
+        replace(generic, private_tiles=True, stages=3)
+    with pytest.raises(ValueError, match="single body"):
+        replace(
+            generic,
+            kind=GroupedBackwardKind.GENERIC_PAIR_TASK,
+            private_tiles=True,
+        )
+    with pytest.raises(ValueError, match="four waves, eight row tiles"):
+        replace(generic, column_private=True)
+    assert replace(generic, m_tiles=8, column_private=True).column_private
+
+
+def test_forward_knobs_that_are_only_wired_for_one_kind_are_refused() -> None:
+    """The hoisted targets for the sixteen-value layouts read the metadata.
+
+    A fragment-activation workspace keeps only the four scales of each token on
+    the LDS strip, so pairing the two silently decodes the wrong scales: the
+    screened kernel reported an error of one against the dequantized product.
+    The config refuses the combination instead.
+    """
+
+    for quant_type in ("IQ2_S", "IQ2_XXS", "Q3_K", "Q6_K"):
+        with pytest.raises(ValueError, match="fragment-activation"):
+            kind = ForwardKind.GROUPED_SERIAL
+            ForwardConfig(
+                kind=kind,
+                quant_type=QuantType[quant_type],
+                j=64,
+                nrows_weight=2048,
+                blocks_per_weight_row=2,
+                hoisted_epilogue=True,
+                fragment_activation=True,
+            )
+    with pytest.raises(ValueError, match="SRAM stride pad"):
+        ForwardConfig(
+            kind=ForwardKind.GROUPED_SERIAL,
+            quant_type=QuantType.IQ2_S,
+            j=64,
+            nrows_weight=2048,
+            blocks_per_weight_row=2,
+            sram_pad=8,
+        )
+    # The one-byte and K-quant hoisted targets take the metadata strip as an
+    # argument, so the combination stays available where it is correct.
+    config = ForwardConfig(
+        kind=ForwardKind.GROUPED_SERIAL,
+        quant_type=QuantType.Q4_K,
+        j=64,
+        nrows_weight=2048,
+        blocks_per_weight_row=2,
+        hoisted_epilogue=True,
+        fragment_activation=True,
+    )
+    assert config.hoisted_epilogue and config.fragment_activation
 
 
 def test_grouped_forward_policy_fails_closed() -> None:

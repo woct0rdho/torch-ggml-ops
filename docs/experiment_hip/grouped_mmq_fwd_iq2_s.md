@@ -20,6 +20,27 @@ The small routes now read their activation fragments from the workspace instead 
 
 The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `15.30` TF / `1.452x`, `18.56` TF / `0.978x`, `20.75` TF / `0.883x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
+### The structural knobs are closed
+
+The int8 forward path was screened against every structural lever the body exposes, at the pin, with paired statistics (indifference zone `0.5 %`, `z = 1.96`, adaptive top-up). The reference is the deployed body of each family.
+
+| knob | what it changes | Q4_K B16 | Q5_K B16 | IQ2_S B16 |
+| --- | --- | ---: | ---: | ---: |
+| `j_tiles = 2` | one decoded weight stage serves two row tiles | `+0.5 %` | - | `+0.3 %` |
+| `j_tiles = 4` | same, four row tiles | `-0.1 %` | - | `-0.0 %` |
+| `half_stage` | half a weight block staged per barrier, half the shared request | `+1.2 %` | `+1.5 %` | - |
+| `wide_tile` (`I = 128`) | double the weight-row tile, half the activation re-reads | `+14.6 %` | `+11.1 %` | - |
+| `hoisted_epilogue` | activation metadata hoisted out of the column loop | `+0.0 %` | `-0.5 %` | invalid |
+| `staged_epilogue` | write-back through a scratch tile | `+0.1 %` | - | `+0.1 %` |
+
+Nothing moves. Halving or quartering the weight decode per output is worth nothing, and the same is true of halving the shared request, which is the occupancy lever. The bodies are therefore not decode-throughput or occupancy-limited. That matches their own profiles: `62-71 %` of samples have no instruction available, so the limit is exposed latency in the staged load and the epilogue, not the work those instructions represent. The two knobs that are large are the two that change volume per output element and the tile aspect (`wide_tile` doubles the weight tile and loses `11-15 %`), and neither direction has an untried variant.
+
+Two further knobs that no deployed body carries were measured and are closed: the register weight-payload pipeline (`MMQ_WEIGHT_PIPELINE`, one and two blocks ahead) reads `-0.6 %` to `+0.1 %` on this body and `+1.6 %` to `+2.7 %` on the IQ2_XXS pair, and the SRAM stride pad is not wired for a routed body at all - it moved the loader's stride but not the fragment reader's, and the screened body timed `0.0 %` different while reporting an error of `0.3` against the reference. `ForwardConfig` now refuses the pad outside the dense kind.
+
+One more storage-class experiment is closed with numbers: the IQ lookup tables (`iq2s_grid` is `1,024` eight-byte entries) live in global memory, and moving them to the constant bank through a macro-gated storage class reads `-0.1 %` on this body, `+0.0 %` on the IQ2_XXS pair and `-0.0 %` on the IQ2_XXS backward pair. The decode's table lookup is therefore not a memory-path cost that the cache already hides. The dependency it creates is what the earlier ablation priced.
+
+The `hoisted_epilogue` arm for IQ2_S is worth recording as a hazard: the hoisted targets for the sixteen-value layouts read the activation metadata themselves, so pairing them with a fragment-activation workspace decodes the wrong scales. The body runs `3.3x` faster and its output error is `1.0` against the dequantized product, which is exactly the kind of number that a timing-only screen would promote. `ForwardConfig` now refuses the combination.
+
 ## Optimization log
 
 ### Activation fragment reads

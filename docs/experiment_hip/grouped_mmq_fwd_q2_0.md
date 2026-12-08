@@ -18,6 +18,10 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 
 Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, expert by expert, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `1.67x` to `2.97x` ahead of it.
 
+### The decode level table does not pay at this contraction
+
+The dense Q2_0 bodies deploy a `256`-entry level table behind the weight tile. Screened on this body with paired statistics, it is neutral to slightly negative (`+0.4 %` / `+0.1 %` / `-0.2 %` at B1/B4/B16): `K = 640` is three 64-value blocks per weight row, so this loader spends a tenth of the decode work per tile that the `K = 2560` transpose does, where the same table is worth `9 %` at B1. The table is therefore deployed on the transpose and pair families and not here.
+
 ## Why the body looks like this
 
 `QK2_0 = 64` makes `K = 640` two 256-value stages plus a 128-value tail, which the K-quant grouped bodies could not express, so the grouped serial body gained the dense body's contraction tail and its decode now runs through the same 18-byte-block loader the dense Q2_0 records use.

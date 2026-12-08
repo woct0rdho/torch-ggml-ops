@@ -110,6 +110,14 @@ A disassembly sweep of every installed kernel scores integer multiplies and 64-b
 
 The one idea left on the weight side is a resident weight window: the packed weights of a workgroup are small enough that keeping a window of them in cache would remove the load latency the ablation priced at `1.241x`, but it needs a cheaper form than widening the tile, because widening the tile is measured to be the wrong trade on this body (the tile removes traffic and loses time because it halves the workgroups per expert).
 
+### The fused body that shares an activation tile is not worth building
+
+The remaining structural idea in this record was a body that keeps one activation tile in LDS across both banks. Two measurements bound it:
+- `j_tiles = 2` and `4` on this body (one decoded weight stage served to two and four row tiles, which is the same amortisation along the row axis) read `+0.03 %` at B16: removing three quarters of the per-output decode changes nothing, so the body does not pay for the work the fusion would halve.
+- the earlier weight-load ablation (`1.241x` with the packed loads removed entirely) shows the whole load stream, latency included, is worth `24 %`. A fusion removes at most half of one operand's traffic.
+
+A shared-tile body would therefore buy less than the load-latency share of a body that spends `71 %` of its samples with no instruction available, while costing a second accumulator bank on a body already at `200` VGPR. It is not built.
+
 ## Optimization log
 
 ### Sign-mask table

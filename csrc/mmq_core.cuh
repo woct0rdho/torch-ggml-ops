@@ -2259,7 +2259,9 @@ template <
     int mixed_j32_rows_b = 0,
     int k_tail_values = 0,
     bool mixed_j16_tails = false,
-    bool table_decode = false>
+    bool table_decode = false,
+    int j32_limit = MMQ_J_TINY,
+    bool j32_loop = false>
 static __device__ __forceinline__ void grouped_mmq_tail_tile(
         const char * __restrict__ expert_weights,
         const int * __restrict__ activations,
@@ -2275,7 +2277,7 @@ static __device__ __forceinline__ void grouped_mmq_tail_tile(
     if constexpr (
         mixed_j32_tails &&
         (type == GGML_TYPE_IQ2_S || type == GGML_TYPE_Q4_K ||
-         type == GGML_TYPE_Q2_0) &&
+         type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q2_0) &&
         J == MMQ_J_SMALL
     ) {
         constexpr bool qualified_rows_are_bounded =
@@ -2285,7 +2287,39 @@ static __device__ __forceinline__ void grouped_mmq_tail_tile(
             nrows_activation == mixed_j32_rows_a ||
             nrows_activation == mixed_j32_rows_b;
         const int tail_rows = row_end - row_start;
-        if (qualified_rows && tail_rows <= MMQ_J_TINY) {
+        if (qualified_rows && j32_loop) {
+            // Walk the tail in J32 tiles (and a final J16 one where the type
+            // qualifies), so a partial tile of up to 64 rows never runs as a
+            // masked J64 tile whose second half is thrown away.
+            for (int start = row_start; start < row_end; start += MMQ_J_TINY) {
+                const int end = min(start + MMQ_J_TINY, row_end);
+                if constexpr (mixed_j16_tails) {
+                    if (end - start <= MMQ_J_MIN) {
+                        grouped_mmq_row_tile<
+                            type, MMQ_J_MIN, fixed_nrows_weight,
+                            fixed_blocks_per_weight_row, false, rolled_q2_k,
+                            k_tail_values, table_decode>(
+                                expert_weights, activations, dst, tile_x, tile_y,
+                                tile_i, start, end, nrows_weight,
+                                nrows_activation, blocks_per_weight_row);
+                        continue;
+                    }
+                }
+                grouped_mmq_row_tile<
+                    type, MMQ_J_TINY, fixed_nrows_weight,
+                    fixed_blocks_per_weight_row, false, rolled_q2_k,
+                    k_tail_values, table_decode>(
+                        expert_weights, activations, dst, tile_x, tile_y,
+                        tile_i, start, end, nrows_weight, nrows_activation,
+                        blocks_per_weight_row);
+                if constexpr (!mixed_j16_tails) {
+                    // A J32 tile covers exactly 32 rows, so the loop advances by
+                    // its own height.
+                }
+            }
+            return;
+        }
+        if (qualified_rows && tail_rows <= j32_limit) {
             if constexpr (mixed_j16_tails) {
                 if (tail_rows <= MMQ_J_MIN) {
                     grouped_mmq_row_tile<
@@ -2354,6 +2388,8 @@ template <
     int k_tail_values = 0,
     bool mixed_j16_tails = false,
     bool table_decode = false,
+    int j32_limit = MMQ_J_TINY,
+    bool j32_loop = false,
     bool pair_fast_x = false>
 static __device__ __forceinline__ void grouped_mmq_bf16_body(
         const char * __restrict__ weights,
@@ -2430,7 +2466,7 @@ static __device__ __forceinline__ void grouped_mmq_bf16_body(
             type, J, fixed_nrows_weight, fixed_blocks_per_weight_row,
             mixed_j32_tails, mixed_q2_k_tails, rolled_q2_k,
             mixed_j32_rows_a, mixed_j32_rows_b, k_tail_values,
-            mixed_j16_tails, table_decode>(
+            mixed_j16_tails, table_decode, j32_limit, j32_loop>(
                 expert_weights,
                 activations,
                 dst,
@@ -2567,6 +2603,8 @@ template <
     int k_tail_values = 0,
     bool mixed_j16_tails = false,
     bool table_decode = false,
+    int j32_limit = MMQ_J_TINY,
+    bool j32_loop = false,
     bool fast_x = false>
 static __device__ __forceinline__ void grouped_mmq_pair_bank_bf16_body(
         const char * __restrict__ weights_first,
@@ -2595,6 +2633,8 @@ static __device__ __forceinline__ void grouped_mmq_pair_bank_bf16_body(
         k_tail_values,
         mixed_j16_tails,
         table_decode,
+        j32_limit,
+        j32_loop,
         fast_x>(
             second_bank ? weights_second : weights_first,
             activations,

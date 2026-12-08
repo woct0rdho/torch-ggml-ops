@@ -1,6 +1,8 @@
 #pragma once
 
 #include "grouped_mmq_backward_tiled_common.cuh"
+// The column-private body lives beside the staged one and shares its decoders.
+#include "grouped_mmq_backward_tiled_row_task_columns.cuh"
 
 namespace torch_ggml_ops::ck {
 
@@ -196,6 +198,45 @@ struct grouped_backward_row_task_decoder_q2_k_g4
     static constexpr int swizzle_grain = 4;
 };
 
+// Layout variants of the four deployed single decoders. The decoder owns the
+// shared tile's chunk size and grain, so a layout candidate is one struct and
+// needs no change in the body.
+struct grouped_backward_row_task_decoder_q4_k_g4
+    : grouped_backward_row_task_decoder_q4_k {
+    static constexpr int swizzle_grain = 4;
+};
+
+struct grouped_backward_row_task_decoder_q4_k_sw8
+    : grouped_backward_row_task_decoder_q4_k {
+    static constexpr int swizzle = 8;
+};
+
+struct grouped_backward_row_task_decoder_q4_k_sw8_g4
+    : grouped_backward_row_task_decoder_q4_k {
+    static constexpr int swizzle = 8;
+    static constexpr int swizzle_grain = 4;
+};
+
+struct grouped_backward_row_task_decoder_q5_k_sw16
+    : grouped_backward_row_task_decoder_q5_k {
+    static constexpr int swizzle = 16;
+};
+
+struct grouped_backward_row_task_decoder_q5_k_g4
+    : grouped_backward_row_task_decoder_q5_k {
+    static constexpr int swizzle_grain = 4;
+};
+
+struct grouped_backward_row_task_decoder_iq2_s_g4
+    : grouped_backward_row_task_decoder_iq2_s {
+    static constexpr int swizzle_grain = 4;
+};
+
+struct grouped_backward_row_task_decoder_iq2_s_sw8
+    : grouped_backward_row_task_decoder_iq2_s {
+    static constexpr int swizzle = 8;
+};
+
 struct grouped_backward_row_task_decoder_q2_0_sw8_g4
     : grouped_backward_row_task_decoder_q2_0_sw8 {
     static constexpr int swizzle_grain = 4;
@@ -220,7 +261,10 @@ template <
     int K_STAGE = GROUPED_BACKWARD_TILED_K,
     int N_TILES = GROUPED_BACKWARD_ROW_TASK_STAGED_N_TILES,
     bool A_BEFORE_BARRIER = false,
-    int THREADS = BACKWARD_THREADS>
+    int THREADS = BACKWARD_THREADS,
+    int PADDING = 0,
+    int M_TILES_PER_WAVE = GROUPED_BACKWARD_ROW_TASK_STAGED_M_TILES_PER_WAVE,
+    bool PRIVATE_TILES = false>
 static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_tile(
         const __hip_bfloat16 * __restrict__ grad_output,
         const char * __restrict__ expert_weight,
@@ -228,9 +272,9 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_ti
         backward_shared_b_tile<
             N_TILES * BACKWARD_N_PER_TILE,
             K_STAGE,
-            0,
+            PADDING,
             Decoder::swizzle,
-            Decoder::swizzle_grain> * tiles,
+            Decoder::swizzle_grain> (*tiles)[PRIVATE_TILES ? BACKWARD_WAVES : 1],
         int row_start,
         int row_end,
         int input_column_start) {
@@ -238,14 +282,14 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_ti
     constexpr int OUT_FEATURES = Decoder::out_features;
     constexpr int IN_FEATURES = Decoder::in_features;
     constexpr int ITERATIONS = OUT_FEATURES / K;
-    constexpr int M_TILES = GROUPED_BACKWARD_ROW_TASK_STAGED_M_TILES_PER_WAVE;
+    constexpr int M_TILES = M_TILES_PER_WAVE;
     constexpr int COLUMNS = N_TILES * BACKWARD_N_PER_TILE;
     constexpr int packed_row_bytes =
         Decoder::blocks_per_weight_row * gguf_block_bytes<Decoder::type>();
     using tile_type = backward_shared_b_tile<
         COLUMNS,
         K,
-        0,
+        PADDING,
         Decoder::swizzle,
         Decoder::swizzle_grain>;
     const int wave = threadIdx.x / BACKWARD_WAVE_SIZE;
@@ -254,7 +298,12 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_ti
     f32_accumulator accumulators[M_TILES][N_TILES];
 
     constexpr int DECODE_SLOTS = N_TILES * K;
-    constexpr int DECODE_PASSES = (DECODE_SLOTS + THREADS - 1) / THREADS;
+    // A wave-private stage is decoded by its own thirty-two lanes, so the
+    // producer and the consumer are the same wave and no barrier is needed.
+    constexpr int DECODE_THREADS = PRIVATE_TILES ? BACKWARD_WAVE_SIZE : THREADS;
+    constexpr int DECODE_PASSES =
+        (DECODE_SLOTS + DECODE_THREADS - 1) / DECODE_THREADS;
+    const int decode_lane = PRIVATE_TILES ? lane : threadIdx.x;
     const int a_row_base = wave_row_start + c_row(lane);
     // Waves whose first row is already past the task end still take part in the
     // shared decode, but they need no activation load, matrix work or store.
@@ -284,12 +333,21 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_ti
     auto decode_stage = [&](int iteration, tile_type & tile) {
 #pragma unroll
         for (int pass = 0; pass < DECODE_PASSES; ++pass) {
-            const int slot = threadIdx.x + pass * THREADS;
-            if constexpr (DECODE_SLOTS % THREADS == 0) {
+            const int slot = decode_lane + pass * DECODE_THREADS;
+            if constexpr (DECODE_SLOTS % DECODE_THREADS == 0) {
                 decode_slot(slot, iteration, tile);
             } else if (slot < DECODE_SLOTS) {
                 decode_slot(slot, iteration, tile);
             }
+        }
+    };
+    // The handoff between the decode and the fragment reads: a shared stage
+    // waits for the other waves, a private one only for its own LDS writes.
+    auto stage_ready = [&]() {
+        if constexpr (PRIVATE_TILES) {
+            __builtin_amdgcn_s_waitcnt(0);
+        } else {
+            __builtin_amdgcn_s_barrier();
         }
     };
 
@@ -351,22 +409,26 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_ti
     };
 
     bf16_fragment a[K / 16][M_TILES];
-    decode_stage(0, tiles[0]);
+    // A private stage is indexed by the wave, a shared one by the stage only.
+    auto stage_tile = [&](int index) -> tile_type & {
+        return tiles[index][PRIVATE_TILES ? wave : 0];
+    };
+    decode_stage(0, stage_tile(0));
     for (int iteration = 0; iteration < ITERATIONS; ++iteration) {
         // The gradient fragments are private to the wave, so their loads can be
-        // issued before the stage barrier and the barrier wait then covers the
+        // issued before the stage handoff and the wait then covers the
         // global-memory latency instead of following it.
         if constexpr (A_BEFORE_BARRIER) {
             load_a(iteration, a);
         }
-        __builtin_amdgcn_s_barrier();
+        stage_ready();
         if (iteration + 1 < ITERATIONS) {
-            decode_stage(iteration + 1, tiles[(iteration + 1) % STAGES]);
+            decode_stage(iteration + 1, stage_tile((iteration + 1) % STAGES));
         }
         if constexpr (!A_BEFORE_BARRIER) {
             load_a(iteration, a);
         }
-        multiply(tiles[iteration % STAGES], a);
+        multiply(stage_tile(iteration % STAGES), a);
     }
 
 #pragma unroll
@@ -398,7 +460,10 @@ template <
     int K_STAGE = GROUPED_BACKWARD_TILED_K,
     int N_TILES = GROUPED_BACKWARD_ROW_TASK_STAGED_N_TILES,
     bool A_BEFORE_BARRIER = false,
-    int THREADS = BACKWARD_THREADS>
+    int THREADS = BACKWARD_THREADS,
+    int PADDING = 0,
+    int M_TILES_PER_WAVE = GROUPED_BACKWARD_ROW_TASK_STAGED_M_TILES_PER_WAVE,
+    bool PRIVATE_TILES = false>
 static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_body(
         const __hip_bfloat16 * __restrict__ grad_output,
         const char * __restrict__ packed_weight,
@@ -422,9 +487,9 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_bo
     __shared__ backward_shared_b_tile<
         COLUMNS,
         K_STAGE,
-        0,
+        PADDING,
         Decoder::swizzle,
-        Decoder::swizzle_grain> tiles[STAGES];
+        Decoder::swizzle_grain> tiles[STAGES][PRIVATE_TILES ? BACKWARD_WAVES : 1];
     grouped_mmq_grad_input_row_task_staged_tile<
         Decoder,
         STAGES,
@@ -432,7 +497,10 @@ static __device__ __forceinline__ void grouped_mmq_grad_input_row_task_staged_bo
         K_STAGE,
         N_TILES,
         A_BEFORE_BARRIER,
-        THREADS>(
+        THREADS,
+        PADDING,
+        M_TILES_PER_WAVE,
+        PRIVATE_TILES>(
         grad_output,
         expert_weight,
         grad_input,

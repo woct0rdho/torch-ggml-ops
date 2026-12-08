@@ -20,6 +20,29 @@ Every shape uses the same device row-task body, so one workgroup owns one 128-ro
 
 The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `14.95` TF / `1.859x`, `24.04` TF / `1.919x`, `28.52` TF / `1.832x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
+### Padding, stage depth and the layout rule
+
+The same knobs that repaired the single-projection tiles were screened on the pair bodies with the paired-statistics protocol: `pad8` and `pad16` on the decoded tile, a 64-wide contraction stage, and the wide 256-row body with padding. Every candidate loses, and the reason is the layout the pair already has: its decoders use a four-value chunk with the row-fold grain, so the sixteen-value fragment reader never takes the same bank twice in a row and the unpadded stride that cost the single-projection Q4_K body `17-21 %` costs this body nothing.
+
+| candidate (reference = deployed body) | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| IQ2_S pair `pad8` | `+0.5 %` | `+0.3 %` | `+0.8 %` |
+| IQ2_S pair `pad16` | `+0.9 %` | `+2.1 %` | `+3.1 %` |
+| IQ2_S pair `ki64` | `+17.7 %` | `+19.3 %` | `+19.6 %` |
+| IQ2_S pair `ki64 pad8` | `+29.6 %` | `+30.9 %` | `+32.5 %` |
+| IQ2_S pair `mt256 pad8` | `+16.1 %` | `+10.7 %` | `+7.3 %` |
+| Q3_K pair `pad16` | `+5.7 %` | `+7.2 %` | `+8.1 %` |
+| Q3_K pair `ki64 pad16` | `+28.3 %` | `+27.9 %` | `+28.9 %` |
+| IQ2_XXS pair `pad8` (2048x4096) | `+1.9 %` | `+5.4 %` | `+7.8 %` |
+| IQ2_XXS pair `ki64 pad8` (2048x4096) | `+37.5 %` | `+39.5 %` | `+41.3 %` |
+| IQ2_XXS pair `pad8` (512x2048) | `+1.9 %` | `+3.5 %` | `+4.5 %` |
+| Q2_0 pair `pad8` | `+1.6 %` | `+0.8 %` | `-0.1 %` |
+| Q2_0 pair `ki64 pad8` | `+20.7 %` | `+18.9 %` | `+18.1 %` |
+
+The wide padded body is the one candidate that is not simply worse: on Q2_0 at `327680` rows it is `-0.1 %`, inside the indifference zone, and the deployed wide body there is `ki64`-free and unpadded (`-6.9 %` against the same reference), which is the configuration that stays.
+
+The pair family therefore carries no layout change from this pass. What it keeps is the layout rule: the grain helps a body whose decoder carries a sixteen-value chunk and is neutral-to-negative for one that carries four, so the knob follows the decoder rather than the family.
+
 ## Kernel implementation
 
 The retained pair bodies use an N64 x M128 tile, a 32-wide contraction stage, two projection weight tiles per stage, two LDS stages and one plain barrier per stage: four waves own 32 rows each, every thread decodes one 16-value grid segment per projection and stage, and activation rows are clamped so no load is predicated. Pair and single-down IQ2_S keep separate LDS swizzles. The decode and epilogue state must not be generalized from the single-down path.
@@ -129,6 +152,11 @@ The wide B16 body allocates 248 VGPR / 32768 B LDS.
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_pair_iq2s.json
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_pair_q3k.json
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_pair_iq2xxs.json
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_pair_iq2xxs_qwen4.json
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_pair_q20.json
 ~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_pair_bwd_v1.txt
 ~/tmp/torch-ggml-ops/retune_pairs/official/pair_qwen.json
 ~/tmp/torch-ggml-ops/qwen4_fwd/bwd_pair_law_qwen_v1.txt

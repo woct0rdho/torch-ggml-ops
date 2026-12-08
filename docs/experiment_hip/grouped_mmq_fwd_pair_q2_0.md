@@ -12,13 +12,25 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | ---: | ---: | --- |
-| 1 | `2 x (20480,640,2560)` | 17.71 | 1.759x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
-| 4 | `2 x (81920,640,2560)` | 21.57 | 1.179x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag` |
-| 16 | `2 x (327680,640,2560)` | 24.29 | 0.991x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag` |
+| 1 | `2 x (20480,640,2560)` | 19.32 | 1.926x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag_table` |
+| 4 | `2 x (81920,640,2560)` | 23.03 | 1.248x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag_table` |
+| 16 | `2 x (327680,640,2560)` | 24.86 | 0.993x | `grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag_table` |
 
 Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls as the control. Activation quantization stays outside the timed window.
 
 The fused body is `6.6-7.6 %` ahead of the per-projection composition it replaces - the largest gain of the four types, because this is the only serial (task-bank-free) pair body and it writes the narrowest result in the matrix, so two launches paid two full route walks and two tails. Against AITER it is `1.76x` ahead at B1, `1.18x` at B4 and `0.99x` at B16: at the largest route the fused kernel is at parity with the tuned BF16 gmm, which is the same place the previous revision of this record left it (its `2.16x` was against the `torch.mm` baseline this table no longer uses).
+
+### The decode level table
+
+The dense Q2_0 records carry a policy that the grouped bodies did not use: the 256 expansions of one payload byte live in `1,024 B` of LDS behind the weight tile, so the loader replaces the spread and the level offset with one lookup.  Wiring the same flag into the grouped body is worth a screen here because this geometry decodes ten 64-value blocks per weight row - three times the decode work per activation tile of the `(2560, 640)` transpose, where the same table was measured and does nothing.
+
+| candidate (reference = the deployed body) | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| level table, pair body | `-9.3 %` | `-6.8 %` | `-3.1 %` |
+| level table, transpose single body | `-9.8 %` | `-6.8 %` | `-3.4 %` |
+| level table, `(2560, 640)` single body | `+0.4 %` | `+0.1 %` | `-0.2 %` |
+
+Paired samples, indifference zone `0.5 %`, `z = 1.96`, adaptive top-up. The table is deployed on both `K = 2560` families and left off the `K = 640` body, and the rule it establishes is that a decode recipe pays in proportion to the decode work per staged tile rather than to the quant type: the same type, the same loader and the same table are worth `9 %` at ten blocks per row and nothing at three.
 
 ## Why the body looks like this
 

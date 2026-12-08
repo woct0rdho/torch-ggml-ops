@@ -12,13 +12,32 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/bf16 GMM | Kernel |
 | ---: | --- | ---: | ---: | --- |
-| 1 | `(20480,2560,640)` | 12.34 | 2.50x | `grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar` |
-| 4 | `(81920,2560,640)` | 24.07 | 2.74x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
-| 16 | `(327680,2560,640)` | 33.69 | 2.75x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
+| 1 | `(20480,2560,640)` | 14.46 | 1.495x | `grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar` |
+| 4 | `(81920,2560,640)` | 24.26 | 1.487x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
+| 16 | `(327680,2560,640)` | 33.92 | 1.635x | `grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar` |
 
 Banks come from the `qwen3.8-learned` law, one profile per size at the declared seed (`352 / 458 / 497` active experts, largest group `1261 / 4735 / 17896` rows). The baseline is the same routed product computed in BF16 over predecoded expert weights, expert by expert, with `torch.mm`: it is what an unquantized multiply-only grouped kernel reaches on this part, in the role the AITER GMM number plays in the plan. The quantized kernel is `2.50x` to `2.75x` ahead of it, and it is above every routed sibling at every shape (`Q4_K` `8.74 / 14.50 / 18.48`, `Q5_K` `10.43 / 16.31 / 21.35`, `IQ2_S` `10.81 / 16.77 / 20.74`, `Q2_K` `10.75 / 19.58 / 30.37` TFLOPS, all refreshed at the pin in this pass), which is what the smallest decode in the bundle should buy.
 
 The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `14.00` TF / `2.50x`, `25.63` TF / `2.74x`, `35.21` TF / `2.75x` for the three rows. The TFLOPS column is the refresh. The ratio column stays with its `torch.mm` control, which was not re-measured.
+
+### The small-group body and the decoded-tile knobs
+
+This family is the one where the small-route shape wants a finer task than the rest of the bundle. Swept on the same paired protocol (reference = the body this record deployed before the pass. Indifference zone `0.5 %`):
+
+| candidate | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| 64-row task, two waves | `-17.1 %` | `+7.0 %` | `+19.1 %` |
+| 64-row task with suppression | `-1.3 %` | `+26.6 %` | `+41.6 %` |
+| 32-column tile | `+21.4 %` | `+22.5 %` | `+21.6 %` |
+| 128-column tile | `+21.4 %` | `+22.0 %` | `+19.3 %` |
+| two LDS buffers | `+6.2 %` | `+4.1 %` | `+2.2 %` |
+| four LDS buffers | `+7.4 %` | `+5.4 %` | `+3.9 %` |
+| wide body without the 64-wide stage | `+75.3 %` | `+32.0 %` | `+9.2 %` |
+| wide body with the 64-wide stage | `+1.0 %` | `-6.8 %` | `-10.7 %` |
+
+The 64-row task is `17 %` faster at `20480` rows and loses from `81920` on, which is exactly the decode-amortisation trade at its cheapest point: this family contracts over only `640` values, so halving the rows per task halves what the decode covers without changing the number of stages, and at the smallest route the extra task granularity is worth more than the amortisation. The deployed rules therefore take one 64-row body at `20480` rows and the existing wide bodies above it, and the wide body without the 64-wide stage is the one candidate that is never competitive, which is why the `ki64` stage stays in the large-route body.
+
+The routing ratios move with the control as well: AITER's tuned entry for this key changed between revisions, so the ratio column reads `1.495/1.487/1.635` where the previous revision read `2.50/2.74/2.75` at a lower HIP rate.
 
 ## Kernel implementation
 

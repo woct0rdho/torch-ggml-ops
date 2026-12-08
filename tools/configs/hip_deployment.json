@@ -2623,12 +2623,12 @@
         {
           "when": "rows_at_least",
           "value": 262144,
-          "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2"
+          "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar_pad8"
         },
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar"
+          "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_iq2_s_abar_pad8_skip"
         }
       ],
       "experts": 256
@@ -2640,14 +2640,9 @@
       "k": 2048,
       "rules": [
         {
-          "when": "rows_at_least",
-          "value": 196608,
-          "symbol": "grouped_bwd_row_task_q2_k_n4096_k2048_mt256_nt64_s3_g4_ki64"
-        },
-        {
           "when": "always",
           "value": null,
-          "symbol": "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4_abar"
+          "symbol": "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip"
         }
       ],
       "experts": 256
@@ -2661,7 +2656,7 @@
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s3"
+          "symbol": "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s2_q4_k_g4_abar_pad8_skip"
         }
       ],
       "experts": 256
@@ -2680,7 +2675,7 @@
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_abar"
+          "symbol": "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_q5_k_g4_abar_pad8_skip"
         }
       ],
       "experts": 256
@@ -2776,12 +2771,12 @@
         {
           "when": "rows_eq",
           "value": 327680,
-          "symbol": "grouped_fwd_serial_q2_0_n640_k2560_j128_frag"
+          "symbol": "grouped_fwd_serial_q2_0_n640_k2560_j128_frag_table"
         },
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_fwd_serial_q2_0_n640_k2560_j64_j32_j16_frag"
+          "symbol": "grouped_fwd_serial_q2_0_n640_k2560_j64_j32_j16_frag_table"
         }
       ]
     },
@@ -2800,12 +2795,12 @@
         {
           "when": "rows_eq",
           "value": 327680,
-          "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag"
+          "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag_table"
         },
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag"
+          "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag_table"
         }
       ]
     },
@@ -2829,7 +2824,7 @@
         {
           "when": "always",
           "value": null,
-          "symbol": "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar"
+          "symbol": "grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar"
         }
       ]
     },
@@ -2852,10 +2847,16 @@
           "tile": 256
         },
         {
-          "when": "always",
-          "value": null,
+          "when": "rows_at_least",
+          "value": 81920,
           "symbol": "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar",
           "tile": 128
+        },
+        {
+          "when": "always",
+          "value": null,
+          "symbol": "grouped_bwd_pair_task_q2_0_n640_k2560_mt64_nt64_s2_skip_mb3_q2_0_sw4_g4_abar_pad8",
+          "tile": 64
         }
       ]
     },

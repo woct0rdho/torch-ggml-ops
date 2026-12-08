@@ -12,17 +12,70 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 
 | Batch | Logical shape `(R,N,K)` | HIP TFLOPS | HIP/AITER GMM | Kernel |
 | ---: | --- | --- | --- | --- |
-| 1 | `(12288,4096,2048)` | 10.75 | 1.553x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4_abar` |
-| 4 | `(49152,4096,2048)` | 19.58 | 1.259x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s3_g4_abar` |
-| 16 | `(196608,4096,2048)` | 30.37 | 1.434x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt256_nt64_s3_g4_ki64` |
+| 1 | `(12288,4096,2048)` | 11.64 | 1.756x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip` |
+| 4 | `(49152,4096,2048)` | 24.87 | 1.577x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip` |
+| 16 | `(196608,4096,2048)` | 31.34 | 1.449x | `grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip` |
 
-All three shapes are now ahead of predecoded BF16 AITER, including the smallest groups once inactive waves skip their consumer work.
+All three shapes are ahead of predecoded BF16 AITER, including the smallest groups once inactive waves skip their consumer work. The padded tile is worth `8.1 %` at B1, `20.0 %` at B4 and `24.8 %` at B16, which retires the `42`-wide depth-64 wide body from the large-route rule: one padded four-wave body now serves every row count.
 
 The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `12.87` TF / `1.388x`, `21.48` TF / `1.347x`, `26.01` TF / `1.440x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
+### LDS padding and layout grain
+
+The four single-projection decoders disagreed on which body is fastest, and the difference turned out to be the shared tile's row stride rather than the decode. With `N_TILES = 4` the decoded tile is 64 rows of 32 bf16 values, so an unpadded row is 64 bytes: every row starts on the same bank set, and the sixteen-value fragment reader then takes the same bank in every row of a stage. The decoders that already carry an eight- or four-chunk swizzle break that pattern. The ones with a sixteen-chunk swizzle only spread four chunks and do not. The forward bodies do not have the defect at all: their decoded-weight stride is `76` ints (`2 x 32 + 2 x 32 / 8 + 4`), so the bank phase already rotates by twelve per row, which is why the `sram_pad` knob that the forward config carries is unused in the catalog.
+
+`backward_shared_b_tile` has always taken a `PADDING` template parameter, and every grouped body passed `0`. It is now a catalog field (`lds_padding`) next to the stage depth, the contraction stage, the fragment hoist and the layout grain, and `tools/mmq_bundle_wrapper_source.py` renders the body from those fields (`GENERIC_ROW_TASK` / `GENERIC_PAIR_TASK`) instead of baking a combination into an enum member. The screens below promote on paired log-time statistics (`stats.paired`, indifference zone `0.5 %`, `z = 1.96`): an arm is promoted only when the confidence interval of its matched-sample ratio excludes the zone, and undecided pairs are topped up to the sample count their measured noise implies, so no fixed percentage gate is applied to a noisy case.
+
+Single-projection screen at the three deployed row counts, reference = the body that record deployed before this pass, paired, `n` samples per arm:
+
+| candidate | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| Q4_K `mt128 s2 g4 abar pad8` | `-16.6 %` | `-15.1 %` | `-15.1 %` |
+| Q4_K `mt128 s2 abar pad8` | `-12.3 %` | `-11.4 %` | `-11.4 %` |
+| Q4_K `mt128 s2 g4 abar pad8 ki64` | `-5.3 %` | `-3.6 %` | `-3.4 %` |
+| Q4_K `mt256 s2 g4 abar pad8` | `+0.9 %` | `-11.2 %` | `-16.6 %` |
+| Q5_K `mt128 s2 g4 abar pad8` | `-1.5 %` | `-2.0 %` | `-2.2 %` |
+| Q5_K `mt128 s2 abar pad8` (no grain) | `+4.3 %` | `+3.1 %` | `+2.5 %` |
+| Q5_K `mt128 s2 abar ki64` | `+21.1 %` | `+19.5 %` | `+31.1 %` |
+| IQ2_S `mt128 s2 abar pad8` | `+1.2 %` | `-6.3 %` | `-16.2 %` |
+| IQ2_S `mt128 s2 abar sw8` | `+6.2 %` | `-2.8 %` | `-11.2 %` |
+| IQ2_S `mt128 s2 g4 abar` (grain only) | `+17.1 %` | `+6.4 %` | `-1.1 %` |
+| Q2_K `mt128 s3 g4 abar pad8` | `-8.1 %` | `-20.0 %` | `-24.8 %` |
+| Q2_K `mt128 s3 g4 abar pad8 ki64` | `+27.6 %` | `+19.1 %` | `+16.1 %` |
+| Q2_K `mt256 s3 g4 ki64 pad8` | `+60.6 %` | `+28.9 %` | `+15.3 %` |
+| Q2_0 `mt128 s3 sw8 g4 abar pad8` | `+21.2 %` | `+18.6 %` | `+16.7 %` |
+
+Three rules follow, and they are what the deployment now encodes:
+- a sixteen-chunk decoder (Q4_K, Q2_K, IQ2_S) wants `pad8`, worth `11-25 %` beyond batch 4 and `8-17 %` at B1.
+- an eight- or four-chunk decoder (Q5_K, Q2_0) is already spread, so `pad8` alone costs `2-21 %`. The grain is what helps Q5_K (`-1.5` to `-2.2 %`), and Q2_0 is at its optimum and stays.
+- the wide 256-row body interacts with padding: on Q2_K and IQ2_S it substitutes for the pad (`30.14` and `20.97` TF against `30.53` and `23.18` TF padded at M128), and on Q4_K it wins only where the aggregate rows reach `262144` (`22.32` against `21.59` TF).
+
+`ki64` - the 64-wide contraction stage that every dense backward body deploys - is a loss on all four grouped singles (`+3.4` to `+31 %`) and on every grouped pair (`+18` to `+41 %`). The dense family runs a 32-row tile per stage there. The grouped bodies already amortise the decode over 128-256 rows, so a deeper stage doubles the shared footprint without buying decode reuse.
+
+The pair bodies were screened with the same protocol and the same knobs (`pad8`, `pad16`, `ki64`, `mt256` + `pad8`) on IQ2_S, Q3_K, IQ2_XXS at both geometries and Q2_0: every candidate loses, from `+0.3 %` (pad8 on the IQ2_S pair, inside the indifference zone) to `+41 %` (ki64 on the IQ2_XXS pair). The chunk-four pair layout plus its grain was already conflict-free, which is why the pair family needed none of this.
+
+### Stage depth: two buffers beat three
+
+The deep-contraction Q2_K body is the one family where the stage count was worth re-sweeping after the tile padding landed. Reference = the three-buffer padded body, paired statistics, indifference zone `0.5 %`:
+
+| candidate | B1 | B4 | B16 |
+| --- | ---: | ---: | ---: |
+| two LDS buffers | `-0.7 %` | `-1.0 %` | `-1.7 %` |
+| four LDS buffers | `+1.8 %` | `+2.6 %` | `+2.8 %` |
+| suppression removed | `0.0 %` | `-0.1 %` | `-0.1 %` |
+| 32-column tile | `+21.4 %` | `+26.0 %` | `+36.0 %` |
+| 128-column tile | `+40.4 %` | `+50.4 %` | `+58.7 %` |
+| 64-row task | `+32.6 %` | `+75.0 %` | `+82.8 %` |
+
+Two buffers win at every row count, so the deployed body carries two stages of `4,608 B`. Suppression is neutral on this family (it was already on, and removing it changes nothing measurable), and every tile-shape change is a loss, so the four-wave `M128/N64/K32` shape is the family's optimum once the tile is padded.
+
+### Barrier-free bodies
+
+The two barrier-free variants built for the Q4_K record were screened on that quant and IQ2_S and closed there, so this family was not re-screened: both replacements trade the stage barrier for a multiple of the decode or of the activation traffic, and this body already loses on every knob that raises either one. See `grouped_mmq_bwd_q4_k.md`. The deployed Q2_K bodies keep their stage barrier.
+
 ## Kernel implementation
 
-The retained Q2_K single-projection body uses an M128/N64 tile, a 32-wide contraction stage, three LDS buffers and one plain barrier per stage, with the packed two-bit segment loaded as one vector per thread and stage. Waves whose first row is past the task end skip their activation loads, matrix work and stores while still taking part in the shared decode, which is what lets one body serve every route size.
+The retained Q2_K single-projection body uses an M128/N64 tile, a 32-wide contraction stage, three LDS buffers of `4,608 B` each (64 rows of 72 bf16 values, the padded stride) and one plain barrier per stage, with the packed two-bit segment loaded as one vector per thread and stage. Waves whose first row is past the task end skip their activation loads, matrix work and stores while still taking part in the shared decode, which is what lets one body serve every route size.
 
 ## Optimization log
 
@@ -111,6 +164,7 @@ The wide B16 body allocates 240 VGPR / 24576 B LDS, twice the shared memory of t
 ## Evidence
 
 ```text
+~/tmp/torch-ggml-ops/qwen4_fwd/screen_q2k.json
 ~/tmp/torch-ggml-ops/qwen4_fwd/grouped_refresh_single_v1.txt
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_deepseek.json
 ~/tmp/torch-ggml-ops/retune/official/GroupedBackward_deepseek_q2k.json

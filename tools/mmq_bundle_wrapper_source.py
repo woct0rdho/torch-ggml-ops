@@ -97,6 +97,12 @@ class GroupedBackwardKind(str, Enum):
     Q2_0_PAIR_TASK_G4 = "q2_0_pair_task_g4"
 
     TUNED_FIXED_Q8_0 = "tuned_fixed_q8_0"
+    # A body whose skeleton is rendered from the config fields instead of a
+    # baked enum member: the decoder, the stage depth, the contraction stage,
+    # the LDS padding and the fragment hoist are data, so a screen adds a
+    # catalog record rather than an enum member per combination.
+    GENERIC_ROW_TASK = "generic_row_task"
+    GENERIC_PAIR_TASK = "generic_pair_task"
 
 
 @dataclass(frozen=True)
@@ -111,6 +117,13 @@ class ForwardConfig:
     rolled_q2: bool = False
     mixed_j32_tails: bool = False
     mixed_j16_tails: bool = False
+    # Row threshold of the single J32 tail: a tail tile of up to this many rows
+    # runs as one J32 tile instead of a masked J64 one. The tail runs exactly one
+    # tile, so the threshold cannot exceed `MMQ_J_TINY` (32).
+    mixed_j32_limit: int = 32
+    # Walk the tail in J32 tiles (plus a final J16 one where the type qualifies)
+    # so a tail longer than the threshold does not run as a masked J64 tile.
+    mixed_j32_loop: bool = False
     mixed_q2_k: bool = False
     mixed_j32_rows: tuple[int, int] = (0, 0)
     full_i: bool = False
@@ -154,8 +167,20 @@ class ForwardConfig:
             )
         if self.mixed_j16_tails and not self.mixed_j32_tails:
             raise ValueError("a J16 tail needs the J32 tail it hangs off")
-        if self.mixed_j16_tails and self.quant_type is not QuantType.Q2_0:
-            raise ValueError("the J16 tail is qualified for the routed Q2_0 shapes")
+        if self.mixed_j16_tails and self.quant_type not in (
+            QuantType.Q2_0,
+            QuantType.IQ2_S,
+            QuantType.Q4_K,
+            QuantType.Q5_K,
+        ):
+            raise ValueError("the J16 tail needs a qualified routed K/IQ shape")
+        if self.mixed_j32_limit < 16 or self.mixed_j32_limit > 32:
+            raise ValueError(
+                "the single J32 tail cannot exceed its own 32-row height. A "
+                "longer tail needs the J32 loop"
+            )
+        if self.mixed_j32_loop and not self.mixed_j32_tails:
+            raise ValueError("a J32 tail loop needs the mixed J32 tails")
         if self.mixed_j32_tails:
             if self.kind != ForwardKind.GROUPED_SERIAL or self.j != 64:
                 raise ValueError("mixed J32 tails require the grouped J64 shape")
@@ -163,6 +188,7 @@ class ForwardConfig:
                 QuantType.IQ2_S: ((2048, 2),),
                 QuantType.Q2_0: ((2560, 3), (640, 10)),
                 QuantType.Q4_K: ((2048, 2),),
+                QuantType.Q5_K: ((2048, 2),),
             }
             if (
                 self.quant_type not in qualified_shapes
@@ -174,14 +200,20 @@ class ForwardConfig:
                 raise ValueError("mixed J32 row bounds must both be zero or positive")
             if rows_a < 0 or rows_b < 0 or (rows_a > 0 and rows_a >= rows_b):
                 raise ValueError("mixed J32 row bounds must be ordered distinct values")
-            if self.quant_type == QuantType.Q4_K and self.mixed_j32_rows == (0, 0):
-                raise ValueError("Q4_K mixed J32 tails require bounded aggregate rows")
             if self.quant_type != QuantType.Q4_K and self.mixed_j32_rows != (0, 0):
                 raise ValueError(
                     "this type's mixed J32 tails do not accept aggregate bounds"
                 )
         elif self.mixed_j32_rows != (0, 0):
             raise ValueError("mixed J32 row bounds require mixed J32 tails")
+        if self.sram_pad and self.kind != ForwardKind.DENSE:
+            # The pad moves the decoded tile's row stride, and only the dense
+            # loader and fragment reader both price it. A routed body decodes
+            # against the unpadded stride and the two disagree, which the
+            # screened body showed as an error of 0.3 against the reference.
+            raise ValueError(
+                "an SRAM stride pad is only wired for the dense forward body"
+            )
         if self.pipeline_depth < 0 or self.pipeline_depth > 8:
             raise ValueError(
                 "a weight pipeline of more than eight stages is not staged"
@@ -215,21 +247,47 @@ class ForwardConfig:
                 raise ValueError(
                     "a tail stage needs a loader that can address a half stage"
                 )
-        if self.j_tiles < 1:
-            raise ValueError("a body needs at least one J tile")
-        if self.j_tiles > 1 and (
-            self.kind != ForwardKind.DENSE
-            or self.blocks_per_weight_row != 1
-            or not (self.full_i and self.full_j)
-            or self.wide_tile
-            or self.table_decode
-            or self.tail_values
-            or self.half_stage
-            or self.fragment_activation
+        # The hoisted targets for the sixteen-value layouts read the activation
+        # metadata straight out of the packed row. A fragment-activation
+        # workspace keeps only the four scales of each token on the LDS strip,
+        # so the hoisted form would decode the wrong scales. It is confined to
+        # the layouts whose hoisted target takes the metadata strip explicitly.
+        if (
+            self.hoisted_epilogue
+            and self.fragment_activation
+            and self.quant_type
+            in (
+                QuantType.Q3_K,
+                QuantType.Q6_K,
+                QuantType.IQ2_S,
+                QuantType.IQ2_XXS,
+            )
         ):
             raise ValueError(
-                "multi-J weight reuse needs the exact one-stage dense body"
+                "a hoisted dot target cannot read a fragment-activation workspace"
             )
+        if self.j_tiles < 1:
+            raise ValueError("a body needs at least one J tile")
+        # The multi-J loop decodes one weight stage and runs `j_tiles` row tiles
+        # against it. The dense family needs the exact one-stage body because a
+        # tailed or half stage addresses the weight row differently per stage.
+        # A routed serial body has no such restriction, since the loop reprograms
+        # `tile_j_index` per tile and the epilogue writes inside the loop.
+        if self.j_tiles > 1 and (
+            self.wide_tile
+            or self.half_stage
+            or (
+                self.kind == ForwardKind.DENSE
+                and (
+                    self.blocks_per_weight_row != 1
+                    or not (self.full_i and self.full_j)
+                    or self.table_decode
+                    or self.tail_values
+                    or self.fragment_activation
+                )
+            )
+        ):
+            raise ValueError("multi-J weight reuse is not expressible in this body")
         if self.wide_tile:
             if self.kind == ForwardKind.DENSE:
                 if self.j != 128 or not (self.full_i and self.full_j):
@@ -331,12 +389,69 @@ class GroupedBackwardConfig:
     # workgroup tiles more rows per task descriptor, which amortises the weight
     # decode over more rows and halves the barrier count for the same work.
     threads: int = 0
+    # Fields of the generic row-task and pair-task kinds. `decoder` names the
+    # decoder struct after the family prefix, so `q4_k_g4` selects
+    # `grouped_backward_row_task_decoder_q4_k_g4` in the single family and
+    # `grouped_backward_pair_decoder_q4_k_g4` in the pair family.
+    decoder: str = ""
+    stages: int = 0
+    k_stage: int = 0
+    m_tiles: int = 0
+    skip_inactive: bool = False
+    a_before_barrier: bool = False
+    lds_padding: int = 0
+    # Each wave decodes its own stage, so the stage handoff is the wave's own
+    # LDS completion instead of a workgroup barrier.
+    private_tiles: bool = False
+    # The column-private alternative: each wave owns sixteen output columns of
+    # the whole task row range instead of a row band of the shared column tile.
+    # The work is unchanged and the barrier disappears.
+    column_private: bool = False
 
     def __post_init__(self) -> None:
         tuned_kinds = {
             GroupedBackwardKind.TUNED_DEEPSEEK_PAIR,
             GroupedBackwardKind.TUNED_FIXED_Q8_0,
         }
+        if self.kind in (
+            GroupedBackwardKind.GENERIC_ROW_TASK,
+            GroupedBackwardKind.GENERIC_PAIR_TASK,
+        ):
+            if not self.decoder or self.stages <= 0 or self.k_stage <= 0:
+                raise ValueError(
+                    "a generic grouped backward body needs a decoder, stages "
+                    "and a contraction stage"
+                )
+            if self.n_tiles <= 0 or self.threads <= 0:
+                raise ValueError(
+                    "a generic grouped backward body needs n_tiles and threads"
+                )
+            if self.lds_padding < 0 or self.lds_padding % 8:
+                raise ValueError("LDS padding is a non-negative multiple of eight")
+            if self.kind is GroupedBackwardKind.GENERIC_PAIR_TASK and self.m_tiles <= 0:
+                raise ValueError("a generic pair body needs m_tiles")
+            if self.private_tiles:
+                if self.kind is not GroupedBackwardKind.GENERIC_ROW_TASK:
+                    raise ValueError("wave-private stages exist for the single body")
+                if self.a_before_barrier:
+                    raise ValueError("a private stage has no barrier to hoist past")
+                if self.threads % 32:
+                    raise ValueError("a private stage needs whole waves")
+                if self.stages > 2:
+                    raise ValueError("a private stage is screened at two buffers")
+            if self.column_private:
+                if self.kind is not GroupedBackwardKind.GENERIC_ROW_TASK:
+                    raise ValueError("the column-private body is a single body")
+                if self.private_tiles:
+                    raise ValueError("the column-private body is already wave-private")
+                if self.threads != 128 or self.m_tiles != 8:
+                    raise ValueError(
+                        "the column-private body serves 128 rows of 64 columns per "
+                        "workgroup: four waves, eight row tiles each"
+                    )
+                if self.a_before_barrier:
+                    raise ValueError("the column-private body has no barrier")
+            return
         geometry = (self.n_tiles, self.m_tiles_per_wave, self.reduction_unroll)
         if self.kind not in tuned_kinds:
             if geometry != (0, 0, 0):
@@ -561,7 +676,9 @@ void {symbol}(
         {_cpp_bool(config.rolled_q2)}{grouped_j32_rows},
         {config.tail_values},
         {_cpp_bool(config.mixed_j16_tails)},
-        {_cpp_bool(config.table_decode)}{_pair_fast_x_argument(config)}>(
+        {_cpp_bool(config.table_decode)},
+        {config.mixed_j32_limit},
+        {_cpp_bool(config.mixed_j32_loop)}{_pair_fast_x_argument(config)}>(
             {grouped_arguments}
             expert_indices,
             expert_offsets,
@@ -1155,6 +1272,10 @@ _ROW_TASK_KINDS = {
 # The kernel that wraps a body includes only the header that defines it, so the
 # generated translation units stay independent of each other.
 _GROUPED_HEADERS = {
+    GroupedBackwardKind.GENERIC_ROW_TASK: (
+        "ck/grouped_mmq_backward_tiled_row_task_staged.cuh"
+    ),
+    GroupedBackwardKind.GENERIC_PAIR_TASK: ("ck/grouped_mmq_backward_pair_staged.cuh"),
     GroupedBackwardKind.GENERIC_SINGLE: "ck/grouped_mmq_backward.cuh",
     GroupedBackwardKind.GENERIC_PAIR: "ck/grouped_mmq_backward.cuh",
     GroupedBackwardKind.FIXED_Q8_0_GENERIC: "ck/grouped_mmq_backward.cuh",
@@ -1423,6 +1544,58 @@ void {symbol}(
             _PAIR_VALUES,
             "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_deepseek_body<"
             f"GGML_TYPE_IQ2_XXS, 2048, 4096, 16, {config.m_tiles_per_wave}, true>",
+        )
+
+    if kind is GroupedBackwardKind.GENERIC_ROW_TASK:
+        if config.column_private:
+            call = (
+                "torch_ggml_ops::ck::grouped_mmq_grad_input_row_task_column_body<"
+                "torch_ggml_ops::ck::grouped_backward_row_task_decoder_"
+                f"{config.decoder}, {config.stages}, "
+                f"{_cpp_bool(config.skip_inactive)}, {config.k_stage}, "
+                f"{config.m_tiles}, {config.lds_padding}, {config.threads}>"
+            )
+            return prefix + _grouped_entry(
+                symbol,
+                _ROW_TASK_ARGUMENTS,
+                _ROW_TASK_VALUES,
+                call,
+                config.min_blocks,
+                config.threads,
+            )
+        call = (
+            "torch_ggml_ops::ck::grouped_mmq_grad_input_row_task_staged_body<"
+            "torch_ggml_ops::ck::grouped_backward_row_task_decoder_"
+            f"{config.decoder}, {config.stages}, "
+            f"{_cpp_bool(config.skip_inactive)}, {config.k_stage}, "
+            f"{config.n_tiles}, {_cpp_bool(config.a_before_barrier)}, "
+            f"{config.threads}, {config.lds_padding}, "
+            f"{config.m_tiles or 2}, {_cpp_bool(config.private_tiles)}>"
+        )
+        return prefix + _grouped_entry(
+            symbol,
+            _ROW_TASK_ARGUMENTS,
+            _ROW_TASK_VALUES,
+            call,
+            config.min_blocks,
+            config.threads,
+        )
+    if kind is GroupedBackwardKind.GENERIC_PAIR_TASK:
+        call = (
+            "torch_ggml_ops::ck::grouped_mmq_pair_grad_input_task_body<"
+            "torch_ggml_ops::ck::grouped_backward_pair_decoder_"
+            f"{config.decoder}, {config.m_tiles}, {config.stages}, "
+            f"{_cpp_bool(config.skip_inactive)}, {config.k_stage}, "
+            f"{config.n_tiles}, false, {_cpp_bool(config.a_before_barrier)}, "
+            f"false, {config.threads}, false, {config.lds_padding}>"
+        )
+        return prefix + _grouped_entry(
+            symbol,
+            _PAIR_ROW_TASK_ARGUMENTS,
+            _PAIR_ROW_TASK_VALUES,
+            call,
+            config.min_blocks,
+            config.threads,
         )
 
     call = _SPECIAL_GROUPED_CALLS.get(kind)

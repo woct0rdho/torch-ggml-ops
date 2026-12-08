@@ -20,6 +20,8 @@ Every shape uses the same device row-task body, so one workgroup owns one 128-ro
 
 The table was refreshed at the pin in this pass, because the previous revision was measured before the clock state was verified. It read `15.90` TF / `1.907x`, `25.08` TF / `2.013x`, `31.32` TF / `1.999x` for the three rows. The control is AITER's current tuned entry, so part of the movement in the ratio column is the control's table rather than this kernel.
 
+The padding, contraction-stage and wide-tile knobs were screened on this family with paired statistics and none was promoted. The table and the layout rule are in the IQ2_S pair record.
+
 ## Kernel implementation
 
 The deployed pair body consumes a device row-task bank and owns an N64 x M128 tile of one expert per workgroup, with a 32-wide contraction stage, two projection weight tiles per stage, two LDS stages, one plain barrier per stage and vectorised payload and mask loads feeding the Q3_K decode. Four waves own 32 rows each, activation rows are clamped so no load is predicated, and waves whose first row is past the task end skip their activation loads, matrix work and stores while still taking part in the shared decode.
@@ -58,7 +60,9 @@ The grouped backward campaign tested reduced-precision accumulation as a separat
 
 ### Balanced row-task ownership
 
-Learned route banks carry a large `max/mean` expert row spread, so the serial pair bodies kept column tiles of small experts idle while tall experts still walked rows. The deployed body now consumes a device row-task bank built once per route by `grouped_row_task_setup`: one task per 128-row tile of each active expert, so a small expert keeps one task and a tall expert splits into many, and each workgroup runs exactly one tile. Measured against the serial M128/N64 body on identical prepared inputs, kernel-only gains were `1.066x/1.074x/1.126x` at B1/B4/B16, and the official protocol moved `14.40/22.67/24.79` to `15.68/25.08/29.48` TFLOPS. The task body carries inactive-wave suppression because the last task of every expert is partial. Wide-M task bodies were rejected (`m4n4` tasks reached only `0.46-0.54x` of the serial body since a 128-row task cannot fill an M256 body), as were a third LDS stage and the projection-split decode. Reduction and projection splits were not pursued: the fused output is `rows x 512`, so a global f32 partial round trip costs more than the whole multiply.
+Learned route banks carry a large `max/mean` expert row spread, so the serial pair bodies kept column tiles of small experts idle while tall experts still walked rows. The deployed body now consumes a device row-task bank built once per route by `grouped_row_task_setup`: one task per 128-row tile of each active expert, so a small expert keeps one task and a tall expert splits into many, and each workgroup runs exactly one tile. Measured against the serial M128/N64 body on identical prepared inputs, kernel-only gains were `1.066x/1.074x/1.126x` at B1/B4/B16, and the official protocol moved `14.40/22.67/24.79` to `15.68/25.08/29.48` TFLOPS.
+
+The task body carries inactive-wave suppression because the last task of every expert is partial. Wide-M task bodies were rejected (`m4n4` tasks reached only `0.46-0.54x` of the serial body since a 128-row task cannot fill an M256 body), as were a third LDS stage and the projection-split decode. Reduction and projection splits were not pursued: the fused output is `rows x 512`, so a global f32 partial round trip costs more than the whole multiply.
 
 ### Occupancy and stage sweep
 

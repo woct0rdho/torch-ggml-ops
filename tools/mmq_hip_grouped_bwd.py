@@ -86,14 +86,6 @@ _SYMBOL_SPECS: dict[str, _KernelSpec] = {
             physical_experts=512,
         ),
         _KernelSpec(
-            "grouped_bwd_row_task_q2_0_n2560_k640_mt128_nt64_s3_sw8_g4_abar",
-            2560,
-            640,
-            180,
-            tiled_n=64,
-            physical_experts=512,
-        ),
-        _KernelSpec(
             "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar",
             2048,
             512,
@@ -129,11 +121,47 @@ _SYMBOL_SPECS: dict[str, _KernelSpec] = {
             tiled_n=64,
         ),
         _KernelSpec(
-            "grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2",
+            "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s2_q4_k_g4_abar_pad8_skip",
+            2048,
+            512,
+            288,
+            tiled_n=64,
+        ),
+        _KernelSpec(
+            "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_q5_k_g4_abar_pad8_skip",
+            2048,
+            512,
+            352,
+            tiled_n=64,
+        ),
+        _KernelSpec(
+            "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar_pad8",
             2048,
             512,
             164,
             tiled_n=64,
+        ),
+        _KernelSpec(
+            "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_iq2_s_abar_pad8_skip",
+            2048,
+            512,
+            164,
+            tiled_n=64,
+        ),
+        _KernelSpec(
+            "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip",
+            4096,
+            2048,
+            672,
+            tiled_n=64,
+        ),
+        _KernelSpec(
+            "grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar",
+            2560,
+            640,
+            180,
+            tiled_n=64,
+            physical_experts=512,
         ),
     )
 }
@@ -262,16 +290,14 @@ class InstalledGroupedBackwardRowTaskKernel(_HIPModule):
     # more rows per descriptor, so the bank must be built with the same height
     # and the launch with the same width.
     ROW_TILES: ClassVar[dict[str, int]] = {
-        "grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2": 256,
         "grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2": 256,
-        "grouped_bwd_row_task_q2_k_n4096_k2048_mt256_nt64_s3_g4_ki64": 256,
         "grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar": 256,
+        "grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar": 64,
     }
     THREADS: ClassVar[dict[str, int]] = {
-        "grouped_bwd_row_task_iq2_s_n2048_k512_mt256_nt64_s2": 256,
         "grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2": 256,
-        "grouped_bwd_row_task_q2_k_n4096_k2048_mt256_nt64_s3_g4_ki64": 256,
         "grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar": 256,
+        "grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar": 64,
     }
 
     @property

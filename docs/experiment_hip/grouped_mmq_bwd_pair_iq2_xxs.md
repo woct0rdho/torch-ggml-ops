@@ -23,6 +23,8 @@ The three DeepSeek rows were re-measured in this pass because the previous revis
 
 Every shape uses a device row-task body, so one workgroup owns one tile of one expert instead of walking a whole expert's rows, and partial tasks carry suppression. All six shapes beat two predecoded BF16 AITER GMM calls, by `1.56x` to `1.92x`.
 
+The padding, contraction-stage and wide-tile knobs were screened on this family with paired statistics and none was promoted. The table and the layout rule are in the IQ2_S pair record.
+
 ## Kernel implementation
 
 The retained pair body consumes a device row-task bank with an N64 x M128 tile, a 32-wide contraction stage, two projection weight tiles per stage, two LDS stages and one plain barrier per stage. Four waves own 32 rows each, every thread decodes one 16-value lookup/sign/scale segment per projection and stage from one adjacent-code-word read, and activation rows are clamped so no load is predicated.

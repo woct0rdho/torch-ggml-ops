@@ -432,6 +432,7 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
         return self.EXPERTS.get(self.family, self.PHYSICAL_EXPERTS)
 
     _SYMBOLS: ClassVar[tuple[str, ...]] = (
+        "grouped_bwd_pair_task_q2_0_n640_k2560_mt64_nt64_s2_skip_mb3_q2_0_sw4_g4_abar_pad8",
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip",
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt128_nt64_s2_skip",
         "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip",
@@ -461,12 +462,14 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
     # task than the deployed 128 rows must declare it here, because the task
     # bank it is launched with has to match.
     ROW_TILES: ClassVar[dict[str, int]] = {
+        "grouped_bwd_pair_task_q2_0_n640_k2560_mt64_nt64_s2_skip_mb3_q2_0_sw4_g4_abar_pad8": 64,
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip": 256,
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4": 256,
         "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 256,
         "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar": 256,
     }
     THREADS: ClassVar[dict[str, int]] = {
+        "grouped_bwd_pair_task_q2_0_n640_k2560_mt64_nt64_s2_skip_mb3_q2_0_sw4_g4_abar_pad8": 64,
         "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip": 256,
         "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4": 256,
         "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4": 256,
