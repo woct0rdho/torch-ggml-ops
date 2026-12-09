@@ -162,6 +162,10 @@ Every header under `csrc/` is self-contained, so include order never matters and
 
 `python -m tools.check_cpp_style` enforces the block convention that Composable Kernel and llama.cpp share on every checked-in C++/CUDA file: four spaces per block level, no tabs, no line shallower than its block level, and local includes before parent-directory includes. Line breaks, line width and vertical alignment are semantic choices and are not checked.
 
+`python -m tools.audit_doc_kernels` re-resolves the `Kernel` column of every `docs/experiment_hip/` record through the deployment - exact key, routed rules, or the MMB category - and reports where a record's claim and the deployment disagree. `--strict` exits nonzero. A record can cover several operations, in which case a direction column picks the one per row, which is how the MMB record carries both directions in one table.
+
+Both checkers are driven from `tests/`: `tests/test_mmq_headers.py`, `tests/test_cpp_style.py` and `tests/test_doc_kernels.py` assert the same functions their commands call, so the gates below are one session rather than a separate script run.
+
 The inventory itself is data. `tools/configs/hip_deployment.json` names the body each exact key selects and lists the bodies the direct launchers use outside a key under `helpers`. `tools/configs/hip_kernel_catalog.json` holds the build parameters of exactly those bodies, one record per symbol. `tools/mmq_hip_kernel_spec.py` loads the two files and renders each wrapper. A candidate that no key selects is not built - the experiment records hold its screen - so adding a candidate means adding its record, and dropping a screen means deleting it.
 
 A successful build atomically installs one bare-symbol file per kernel in that inventory under `build/mmq_hip_kernels/gfx1151/` and writes a freshness stamp there. The current launchers expect names such as `grouped_fwd_serial_q2_k_n4096_k2048_j32.hsaco`. Older prefixed files such as `torch_ggml_ops_mmq_gfx1151_v1_<symbol>.hsaco` do not satisfy lookup and are replaced by a current rebuild. `--check` exits nonzero when the inventory, stamp, compiler, or source inputs are stale.
@@ -303,8 +307,9 @@ Routed cases declare the workload families that ask them (`qwen`, `qwen3.8`, `qw
 
 Changes to selected keys, bundle generation, launch packing, or public wrappers require:
 - strict catalog and deployment-inventory tests.
-- a self-contained header layout (`python -m tools.check_mmq_headers`).
-- the shared block indentation and include order (`python -m tools.check_cpp_style`).
+- a self-contained header layout (`tests/test_mmq_headers.py`).
+- the shared block indentation and include order (`tests/test_cpp_style.py`).
+- the record kernel columns against the deployment (`tests/test_doc_kernels.py`).
 - typed launch-metadata derivation checks.
 - exact artifact-count and unique-symbol checks.
 - one complete regeneration of the selected bundle from the typed inventory.

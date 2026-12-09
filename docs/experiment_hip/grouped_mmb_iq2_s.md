@@ -8,14 +8,14 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 ## Final kernel result
 
-| Batch | Logical shape `(R,N,K)` | MMB direction | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (same session) | mmb/MMQ time |
-| ---: | --- | --- | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | forward | 13.84 | 1.384x | - | - |
-| 4 | `(65536,2048,512)` | forward | 22.20 | 1.425x | - | - |
-| 16 | `(262144,2048,512)` | forward | 26.53 | 1.438x | - | - |
-| 1 | `(16384,2048,512)` | input gradient | 11.75 | 1.117x | 12.12 | 1.011x |
-| 4 | `(65536,2048,512)` | input gradient | 18.35 | 1.155x | 19.08 | 1.044x |
-| 16 | `(262144,2048,512)` | input gradient | 22.14 | 1.186x | 23.58 | 1.072x |
+| Batch | Logical shape `(R,N,K)` | MMB direction | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (same session) | mmb/MMQ time | Kernel |
+| ---: | --- | --- | --- | --- | --- | --- | --- |
+| 1 | `(16384,2048,512)` | forward | 13.84 | 1.384x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 4 | `(65536,2048,512)` | forward | 22.20 | 1.425x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | forward | 26.53 | 1.438x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 11.75 | 1.117x | 12.12 | 1.011x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 4 | `(65536,2048,512)` | input gradient | 18.35 | 1.155x | 19.08 | 1.044x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 22.14 | 1.186x | 23.58 | 1.072x | `grouped_mmb_backward_iq2_s_n2048_k512` |
 
 Measured at the pinned clock with the `qwen-learned` law, ten route partitions per case, ten repeats over two blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER GMM calls. The prepacked bank is built once per case before the timed region and the kernels read it unchanged. Every row reproduces the dequantized reference to `1.65-1.66e-3` NRMSE, the same value the MMQ IQ2_S records report, which is the arithmetic identity the permutation is supposed to preserve.
 
@@ -218,8 +218,8 @@ Kept because the next attempt should not repeat them. Every one was verified aga
 | four stages on the gradient | +1.3 % | - | loses at thirty-two paired samples, so the earlier `+0.8 %` at sixteen was a real loss, not noise |
 | `s_setprio 1` over the decode region | +0.9 % | +0.01 % | no effect on the forward, slightly negative on the gradient |
 | decode pointer cursors as loop induction variables | `NRMSE 1.31` | `NRMSE 1.38` | wrong (the restore dropped the row-within-tile offset) and register-negative (`192 -> 198` and `198 -> 248`), so it was reverted rather than repaired: recomputing the tile index is cheaper than keeping two pointers live |
-| register-image decode commit (decode to registers, store after the multiply) | +22.5 % | +0.35 % | the forward's result is inside the noise floor and costs `197 -> 256` VGPR and two waves; the gradient loses four waves. The image spans the multiply, so it competes with the accumulators and the allocator pays far more than the eight registers it holds |
-| one shared fragment read in flight (`#pragma unroll 1` on the tile loop) | +554 % | +549 % | the compiler's hoist of the whole iteration's reads is the machinery that hides shared-memory latency; serialising it drops the body to ten resident waves and is `5.5x` slower. The fragment hoist depth is also not expressible from the source, because unrolling the tile loop makes the accumulator index dynamic |
+| register-image decode commit (decode to registers, store after the multiply) | +22.5 % | +0.35 % | the forward's result is inside the noise floor and costs `197 -> 256` VGPR and two waves. The gradient loses four waves. The image spans the multiply, so it competes with the accumulators and the allocator pays far more than the eight registers it holds |
+| one shared fragment read in flight (`#pragma unroll 1` on the tile loop) | +554 % | +549 % | the compiler's hoist of the whole iteration's reads is the machinery that hides shared-memory latency. Serialising it drops the body to ten resident waves and is `5.5x` slower. The fragment hoist depth is also not expressible from the source, because unrolling the tile loop makes the accumulator index dynamic |
 
 Two of these were in the plan and both were wrong for reasons the measurements gave. The plan's first item was a register diet to eight waves by halving the accumulators, and halving the accumulators was the one thing that lost everywhere: the A fragments are shared by the n-tiles, so an m-tile is the cheapest reuse in the body and cutting it doubles the barriers per unit of output. The eight waves were worth having, but they had to come from the addresses, not the accumulators. The plan's second item, the packed decode, is still on the table and still needs the tile store addressed through the tile's own index function.
 

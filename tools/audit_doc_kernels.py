@@ -1,22 +1,29 @@
 """Audit the kernel column of every experiment record against the deployment.
 
-Each `docs/experiment_hip/*.md` record ends with a results table whose `Kernel`
-column names the body that produced each row. That symbol is a claim: the
-record says this problem is served by this kernel. The audit re-resolves every
-row through the deployment - exact key for the dense and fixed-grouped
-families, the ordered routed rules for the grouped ones - and reports where the
-claim and the deployment disagree.
+Each `docs/experiment_hip/*.md` record carries a results table whose `Kernel`
+column names the body that produced each row. That symbol is a claim: the record
+says this problem is served by this kernel. The audit re-resolves every row
+through the deployment - the exact key for the dense and fixed-grouped families,
+the ordered routed rules for the grouped ones, and the MMB category for the
+prepacked records - and reports where the claim and the deployment disagree.
+
+A record also names an operation, and one record can cover several: the MMB
+record carries both directions in one table and a `MMB direction` column says
+which, so the row's direction cell picks the operation.
 
 A record is written while its campaign runs, so a disagreement is not
 automatically a defect: a row can be measured before the deployment is
 re-pointed. The audit exists to make the difference visible in one run, and
-`--strict` turns it into a failing check for a post-campaign pass.
+`--strict` turns it into a failing check for a post-campaign pass. The pytest
+wrapper is `tests/test_doc_kernels.py`.
 """
 
 import argparse
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
+from tools.mmb_kernels import select_mmb_kernel
 from tools.mmq_deployment_cases import public_deployment_cases
 from tools.mmq_hip_deployment import select_hip_kernel, select_routed_kernel
 
@@ -40,25 +47,83 @@ ROUTED = {
     "GroupedBackward",
     "GroupedBackwardPair",
 }
+# The MMB record covers both directions in one table.
+MMB_STEM = "grouped_mmb"
+MMB_OPERATIONS = {
+    "forward": "GroupedForward",
+    "input gradient": "GroupedBackward",
+}
+DIRECTION_HEADER = "direction"
 QUANT_RE = re.compile(r"_(q\d+_\w+|iq\d+_\w+)$")
-ROW_RE = re.compile(r"^\| ([^|]*)\| ([^|]*)\| ([\d.]+) \|")
 
 
-def record_identity(name: str) -> tuple[str, str]:
-    """Return the operation and quant type a record file covers."""
+@dataclass(frozen=True)
+class DocumentedRow:
+    """One row of a record's results table."""
+
+    kernel: str | None
+    numbers: tuple[int, ...]
+    operation: str | None
+
+
+@dataclass(frozen=True)
+class Audit:
+    """The audit of every record, as data."""
+
+    records: tuple[str, ...]
+    same: int
+    problems: tuple["Disagreement", ...]
+
+
+@dataclass(frozen=True)
+class Disagreement:
+    """One documented claim the deployment does not reproduce."""
+
+    record: str
+    numbers: tuple[int, ...]
+    documented: str | None
+    deployed: str | None
+
+    def __str__(self) -> str:
+        if self.deployed is None:
+            return f"   {self.numbers}: no deployed kernel"
+        if self.documented is None:
+            return f"   {self.numbers}: no documented kernel"
+        return f"   {self.numbers}: doc={self.documented} deployed={self.deployed}"
+
+
+def record_identity(name: str) -> tuple[str, str | None, str]:
+    """Return the category, operation and quant type a record file covers.
+
+    The operation is `None` when the record's table names it per row.
+    """
 
     stem = name[: -len(".md")]
     quant = QUANT_RE.search(stem)
     if quant is None:
         raise ValueError(f"{name} does not end in a quant type")
-    operation = OPERATIONS.get(stem[: quant.start()])
+    family = stem[: quant.start()]
+    if family == MMB_STEM:
+        return "mmb", None, quant.group(1).upper()
+    operation = OPERATIONS.get(family)
     if operation is None:
         raise ValueError(f"{name} has no known operation")
-    return operation, quant.group(1).upper()
+    return "hip", operation, quant.group(1).upper()
 
 
-def result_rows(path: Path) -> list[tuple[str | None, tuple[int, ...]]]:
-    """Return `(kernel, numbers)` for every row of the results table."""
+def _shape(cells: list[str]) -> tuple[int, ...] | None:
+    # A row label can carry parentheses of its own ("q_proj (output gate
+    # fused)"), so the shape cell is the one whose parenthesis opens on a digit.
+    for cell in cells:
+        if re.search(r"\(\s*\d", cell):
+            return tuple(
+                int(value) for value in re.findall(r"\d+", cell.split("(", 1)[1])
+            )
+    return None
+
+
+def result_rows(path: Path) -> list[DocumentedRow]:
+    """Return one entry per row of the record's results table."""
 
     lines = path.read_text(encoding="utf-8").splitlines()
     header = next(
@@ -71,31 +136,43 @@ def result_rows(path: Path) -> list[tuple[str | None, tuple[int, ...]]]:
     )
     if header is None:
         return []
-    kernel_column = "Kernel" in lines[header]
+    columns = [
+        column.strip().lower() for column in lines[header].strip().strip("|").split("|")
+    ]
+    has_kernel = any("kernel" in column for column in columns)
+    direction_column = next(
+        (index for index, column in enumerate(columns) if DIRECTION_HEADER in column),
+        None,
+    )
     rows = []
     for line in lines[header + 2 :]:
         if not line.startswith("|"):
             break
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        # A row label can carry parentheses of its own ("q_proj (output gate
-        # fused)"), so the shape cell is the one whose parenthesis opens on a
-        # digit.
-        shape = next((cell for cell in cells if re.search(r"\(\s*\d", cell)), None)
-        if shape is None:
+        numbers = _shape(cells)
+        if numbers is None:
             continue
-        numbers = tuple(
-            int(value) for value in re.findall(r"\d+", shape.split("(", 1)[1])
-        )
-        kernel = None
-        if kernel_column:
-            kernel = cells[-1].strip("`").strip()
-        rows.append((kernel, numbers))
+        kernel = cells[-1].strip("`").strip() if has_kernel else None
+        operation = None
+        if direction_column is not None:
+            operation = MMB_OPERATIONS.get(cells[direction_column].lower())
+        rows.append(DocumentedRow(kernel, numbers, operation))
     return rows
 
 
-def deployed_symbol(operation: str, quant: str, numbers: tuple[int, ...]) -> str | None:
-    """Return the HIP body the deployment selects for one documented row."""
+def deployed_symbol(
+    category: str, operation: str | None, quant: str, numbers: tuple[int, ...]
+) -> str | None:
+    """Return the kernel the deployment selects for one documented row."""
 
+    if operation is None:
+        return None
+    if category == "mmb":
+        _, out_features, in_features = numbers[-3:]
+        try:
+            return select_mmb_kernel(operation, quant, out_features, in_features).symbol
+        except ValueError:
+            return None
     if operation in ROUTED:
         rows, out_features, in_features = numbers[-3:]
         candidates = [
@@ -126,6 +203,36 @@ def deployed_symbol(operation: str, quant: str, numbers: tuple[int, ...]) -> str
         return None
 
 
+def audit() -> Audit:
+    """Return the audited records, the agreements and the disagreements."""
+
+    records = []
+    problems = []
+    same = 0
+    for path in sorted(DOCS.glob("*.md")):
+        try:
+            category, operation, quant = record_identity(path.name)
+        except ValueError:
+            continue
+        rows = result_rows(path)
+        if not rows:
+            continue
+        records.append(path.name)
+        for row in rows:
+            if len(row.numbers) < 3:
+                continue
+            symbol = deployed_symbol(
+                category, row.operation or operation, quant, row.numbers
+            )
+            if symbol is not None and row.kernel is not None and row.kernel == symbol:
+                same += 1
+            else:
+                problems.append(
+                    Disagreement(path.name, row.numbers, row.kernel, symbol)
+                )
+    return Audit(tuple(records), same, tuple(problems))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -134,34 +241,17 @@ def main() -> int:
         help="exit non-zero when a documented kernel is not the deployed one",
     )
     args = parser.parse_args()
-    same = different = unknown = skipped = 0
-    for path in sorted(DOCS.glob("*.md")):
-        try:
-            operation, quant = record_identity(path.name)
-        except ValueError:
-            continue
-        problems = []
-        for kernel, numbers in result_rows(path):
-            if len(numbers) < 3:
-                skipped += 1
-                continue
-            symbol = deployed_symbol(operation, quant, numbers)
-            if symbol is None:
-                problems.append(f"   {numbers}: no deployed kernel")
-                unknown += 1
-            elif kernel is None:
-                problems.append(f"   {numbers}: no documented kernel")
-                unknown += 1
-            elif kernel == symbol:
-                same += 1
-            else:
-                problems.append(f"   {numbers}: doc={kernel} deployed={symbol}")
-                different += 1
-        if problems:
-            print(f"== {path.name} ({operation} {quant})")
-            print("\n".join(problems))
-    print(f"same={same} different={different} unknown={unknown} skipped={skipped}")
-    if args.strict and (different or unknown):
+
+    result = audit()
+    for record in sorted({problem.record for problem in result.problems}):
+        print(f"== {record}")
+        for problem in result.problems:
+            if problem.record == record:
+                print(problem)
+    print(
+        f"records={len(result.records)} same={result.same} problems={len(result.problems)}"
+    )
+    if args.strict and result.problems:
         return 1
     return 0
 

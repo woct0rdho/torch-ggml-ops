@@ -5,6 +5,9 @@ missing `#pragma once`, or a dependency on an earlier include in the same
 translation unit fails the check. Include order therefore never matters for the
 headers that pass, and any translation unit may include them freely.
 
+The pure checks - include guards and resolvable quoted includes - and this
+compile check are both driven by `tests/test_mmq_headers.py`.
+
 Three vendored llama.cpp files are configuration fragments rather than headers:
 `mmq-load-targets.cuh`, `mmq-vec-dot-targets.cuh`, and
 `mmq-vec-dot-q2-k-rolled.cuh` expand against the `MMQ_*` settings and helpers
@@ -47,7 +50,7 @@ CONFIGURATION_FRAGMENTS = (
 INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
 
 
-def _sources() -> list[Path]:
+def sources() -> list[Path]:
     paths = [
         path
         for pattern in ("*.h", "*.cuh", "*.cu", "*.cpp")
@@ -56,7 +59,7 @@ def _sources() -> list[Path]:
     return [path for path in paths if path.name != "mmq_bundle_table.cuh"]
 
 
-def _relative(path: Path) -> str:
+def relative(path: Path) -> str:
     return path.relative_to(CSRC).as_posix()
 
 
@@ -64,12 +67,42 @@ def _is_device(relative: str) -> bool:
     return relative.startswith(DEVICE_PREFIXES) or relative in DEVICE_HEADERS
 
 
+def _hipcxx_includes(hipcc: Path) -> list[str]:
+    """Return the libhipcxx include root, which host-mode headers need.
+
+    A host-mode translation unit reaches thrust through the torch headers, and
+    thrust requires `<hip/std/version>`. That resolves only when `hipccl`, which
+    sits beside the HIP runtime headers, is on the include path. The runtime
+    header search reports its roots, so the tree is found rather than assumed.
+    """
+
+    result = subprocess.run(
+        [str(hipcc), "-x", "hip", "-E", "-Wp,-v", "-"],
+        input="",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    starts = False
+    for line in result.stderr.splitlines():
+        if "search starts here:" in line:
+            starts = True
+            continue
+        if "End of search list" in line:
+            break
+        if starts:
+            candidate = Path(line.strip()) / "hipccl"
+            if (candidate / "hip" / "std" / "version").is_file():
+                return [f"-I{candidate}"]
+    return []
+
+
 def _torch_includes() -> list[str]:
     include_dir = Path(sysconfig.get_paths()["include"])
     return [*torch.utils.cpp_extension.include_paths(), str(include_dir)]
 
 
-def _command(relative: str, source: Path, hipcc: Path) -> list[str]:
+def _command(relative: str, source: Path, hipcc: Path, hipcxx: list[str]) -> list[str]:
     if _is_device(relative):
         flags = [
             "-x",
@@ -78,7 +111,12 @@ def _command(relative: str, source: Path, hipcc: Path) -> list[str]:
             f"--offload-arch={ARCH}",
         ]
     else:
-        flags = ["-x", "hip", *(f"-I{path}" for path in _torch_includes())]
+        flags = [
+            "-x",
+            "hip",
+            *(f"-I{path}" for path in _torch_includes()),
+            *hipcxx,
+        ]
     return [
         str(hipcc),
         "-fsyntax-only",
@@ -91,34 +129,71 @@ def _command(relative: str, source: Path, hipcc: Path) -> list[str]:
     ]
 
 
-def _compile(path: Path, hipcc: Path, staging: Path) -> tuple[str, str | None]:
-    relative = _relative(path)
+def _compile(
+    path: Path, hipcc: Path, staging: Path, hipcxx: list[str]
+) -> tuple[str, str | None]:
+    name = relative(path)
     text = (
         path.read_text(encoding="utf-8")
         if path.suffix in (".cu", ".cpp")
-        else f'#include "{relative}"\n'
+        else f'#include "{name}"\n'
     )
     source = staging / (path.stem + "_standalone.cpp")
     source.write_text(text, encoding="utf-8")
     result = subprocess.run(
-        _command(relative, source, hipcc), capture_output=True, text=True, check=False
+        _command(name, source, hipcc, hipcxx),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if result.returncode == 0:
-        return relative, None
+        return name, None
     errors = [
         line
         for line in result.stderr.splitlines()
         if " error: " in line or line.startswith("fatal error")
     ]
-    return relative, "\n".join(errors[:8]) or result.stderr[-400:]
+    return name, "\n".join(errors[:8]) or result.stderr[-400:]
 
 
-def _unresolved_includes() -> list[str]:
+def compile_problems(hipcc: Path, jobs: int) -> list[str]:
+    """Return every source that is not a self-contained translation unit."""
+
+    checked = [
+        path for path in sources() if relative(path) not in CONFIGURATION_FRAGMENTS
+    ]
+    hipcxx = _hipcxx_includes(hipcc)
     problems = []
-    for path in _sources():
+    with tempfile.TemporaryDirectory() as directory:
+        staging = Path(directory)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            for name, error in pool.map(
+                lambda path: _compile(path, hipcc, staging, hipcxx), checked
+            ):
+                if error:
+                    problems.append(f"{name}:\n{error}")
+    return problems
+
+
+def find_problems(hipcc: Path | None = None, jobs: int | None = None) -> list[str]:
+    """Return every header layout problem, compiling each source on its own."""
+
+    resolved = (hipcc or Path(shutil.which("hipcc") or "")).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError("hipcc is required to check the headers")
+    return [
+        *unresolved_includes(),
+        *missing_include_guard(),
+        *compile_problems(resolved, jobs or os.cpu_count() or 1),
+    ]
+
+
+def unresolved_includes() -> list[str]:
+    problems = []
+    for path in sources():
         for name in INCLUDE_PATTERN.findall(path.read_text(encoding="utf-8")):
             if not (path.parent / name).is_file() and not (CSRC / name).is_file():
-                problems.append(f"{_relative(path)}: missing include {name}")
+                problems.append(f"{relative(path)}: missing include {name}")
     return problems
 
 
@@ -132,10 +207,10 @@ def _guarded(path: Path) -> bool:
     return False
 
 
-def _missing_include_guard() -> list[str]:
+def missing_include_guard() -> list[str]:
     return [
-        _relative(path)
-        for path in _sources()
+        relative(path)
+        for path in sources()
         if path.suffix in (".h", ".cuh") and not _guarded(path)
     ]
 
@@ -148,27 +223,12 @@ def main() -> None:
     if args.jobs < 1:
         parser.error("--jobs must be positive")
 
-    hipcc = (args.hipcc or Path(shutil.which("hipcc") or "")).resolve()
-    if not hipcc.is_file():
-        raise SystemExit("hipcc is required to check the headers")
-
-    problems = [*_unresolved_includes(), *_missing_include_guard()]
-    checked = [
-        path for path in _sources() if _relative(path) not in CONFIGURATION_FRAGMENTS
-    ]
-    with tempfile.TemporaryDirectory() as directory:
-        staging = Path(directory)
-        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for relative, error in pool.map(
-                lambda path: _compile(path, hipcc, staging), checked
-            ):
-                if error:
-                    problems.append(f"{relative}:\n{error}")
-
+    problems = find_problems(args.hipcc, args.jobs)
     if problems:
         raise SystemExit("header layout problems:\n" + "\n".join(problems))
+    checked = len(sources()) - len(CONFIGURATION_FRAGMENTS)
     print(
-        f"{len(checked)} self-contained translation units, "
+        f"{checked} self-contained translation units, "
         f"{len(CONFIGURATION_FRAGMENTS)} configuration fragments skipped"
     )
 
