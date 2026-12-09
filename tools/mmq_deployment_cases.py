@@ -2,8 +2,10 @@
 
 This module intentionally has no dependency on `bench`. The selected keys come
 from the checked-in catalogs and deployment inventory. Each case declares the
-workload family it belongs to, which selects the expert-prior law for routed
-operations and is reported with every result. No checkpoint is referenced,
+workload families that ask it, and a family selects the expert-prior law that
+routed operations run under. A key can serve more than one family - `qwen` and
+`qwen4-35b` share their expert geometry and their routed shapes - so the caller
+names the family it is measuring and the registry never ranks them. No checkpoint is referenced,
 because test and benchmark weights are derived from the case identity.
 """
 
@@ -38,9 +40,10 @@ class DeploymentCase:
     rows: int
     out_features: int
     in_features: int
-    # The workload family the key belongs to. It selects the expert-prior law
-    # for routed operations and is reported with every result.
-    family: str
+    # Every workload family that asks this key, sorted. A shared key carries
+    # more than one and no member is privileged: the caller names the family it
+    # measures, and `sole_family` refuses to guess one.
+    families: tuple[str, ...]
     instance: KernelInstance | None
     # Which implementation the public launch selects for this key. GGTensile
     # wins whenever its catalog carries the key. The HIP kernel serves the
@@ -51,6 +54,22 @@ class DeploymentCase:
     # code object, the argument contract and the geometry, so a caller can
     # launch the case without consulting a GGTensile kernel specification.
     plan: LaunchPlan | None = None
+
+    @property
+    def sole_family(self) -> str:
+        """Return the only family that asks this key.
+
+        A shared key has several, and picking one of them would silently choose
+        that family's law, so this raises instead and the caller passes the
+        family or the law explicitly.
+        """
+
+        if len(self.families) != 1:
+            raise ValueError(
+                f"{self.identity} serves {list(self.families)}. Name the workload "
+                "family or the expert-prior law explicitly"
+            )
+        return self.families[0]
 
     def __post_init__(self) -> None:
         """A HIP case launches its plan, so the two cannot name different bodies."""
@@ -71,89 +90,93 @@ class DeploymentCase:
             "M": self.rows,
             "N": self.out_features,
             "K": self.in_features,
-            "ModelFamily": self.family,
+            "ModelFamilies": list(self.families),
         }
 
 
-_DENSE_WORKLOADS: dict[tuple[str, int, int], str] = {
-    ("IQ4_NL", 2560, 640): "qwen3.8",
-    ("IQ4_XS", 512, 2560): "qwen3.8",
-    ("IQ4_XS", 640, 2560): "qwen3.8",
-    ("IQ4_XS", 2560, 2560): "qwen3.8",
-    ("IQ4_XS", 2560, 6144): "qwen3.8",
-    ("IQ4_XS", 6144, 2560): "qwen3.8",
-    ("IQ4_XS", 10240, 2560): "qwen3.8",
-    ("IQ4_XS", 12288, 2560): "qwen3.8",
-    ("Q2_0", 640, 2560): "qwen3.8",
-    ("Q2_0", 2560, 640): "qwen3.8",
-    ("Q2_0", 6144, 2560): "qwen3.8",
-    ("Q2_0", 10240, 2560): "qwen3.8",
-    ("Q2_0", 12288, 2560): "qwen3.8",
-    ("Q3_K", 512, 2048): "qwen",
-    ("Q3_K", 512, 2560): "qwen3.8",
-    ("Q3_K", 640, 2560): "qwen3.8",
-    ("Q3_K", 2048, 4096): "qwen",
-    ("Q3_K", 2560, 6144): "qwen3.8",
-    ("Q3_K", 4096, 2048): "qwen",
-    ("Q3_K", 6144, 2560): "qwen3.8",
-    ("Q3_K", 8192, 2048): "qwen",
-    ("Q3_K", 10240, 2560): "qwen3.8",
-    ("Q3_K", 12288, 2560): "qwen3.8",
-    ("Q4_0", 2560, 640): "qwen3.8",
-    ("Q4_K", 512, 2048): "qwen",
-    ("Q4_K", 512, 2560): "qwen3.8",
-    ("Q4_K", 640, 2560): "qwen3.8",
-    ("Q4_K", 2048, 512): "qwen",
-    ("Q4_K", 2048, 4096): "qwen",
-    ("Q4_K", 2560, 6144): "qwen3.8",
-    ("Q4_K", 4096, 2048): "qwen",
-    ("Q4_K", 6144, 2560): "qwen3.8",
-    ("Q4_K", 8192, 256): "qwen4-35b",
-    ("Q4_K", 8192, 2048): "qwen",
-    ("Q4_K", 10240, 2560): "qwen3.8",
-    ("Q5_0", 2560, 640): "qwen3.8",
-    ("Q5_K", 512, 2048): "qwen",
-    ("Q5_K", 512, 2560): "qwen3.8",
-    ("Q5_K", 640, 2560): "qwen3.8",
-    ("Q5_K", 2048, 512): "qwen",
-    ("Q5_K", 2560, 6144): "qwen3.8",
-    ("Q5_K", 8192, 2048): "qwen",
-    ("Q5_K", 248320, 2048): "qwen4-35b",
-    ("Q5_K", 248320, 2560): "qwen3.8",
-    ("Q6_K", 512, 2560): "qwen3.8",
-    ("Q6_K", 640, 2560): "qwen3.8",
-    ("Q6_K", 2560, 6144): "qwen3.8",
-    ("Q6_K", 512, 2048): "qwen4-35b",
-    ("Q6_K", 2048, 4096): "qwen4-35b",
-    ("Q6_K", 8192, 2048): "qwen4-35b",
-    ("Q6_K", 248320, 2048): "qwen",
-    ("Q8_0", 512, 4096): "deepseek",
-    ("Q8_0", 1024, 4096): "deepseek",
-    ("Q8_0", 256, 8192): "qwen4-35b",
-    ("Q8_0", 512, 2048): "qwen4-35b",
-    ("Q8_0", 2048, 512): "qwen4-35b",
-    ("Q8_0", 8192, 256): "qwen4-35b",
-    ("Q8_0", 2048, 4096): "deepseek",
-    ("Q8_0", 2560, 640): "qwen3.8",
-    ("Q8_0", 4096, 2048): "deepseek",
-    ("Q8_0", 4096, 8192): "deepseek",
-    ("Q8_0", 32768, 1024): "deepseek",
-    ("Q8_0", 129280, 4096): "deepseek",
+_DENSE_WORKLOADS: dict[tuple[str, int, int], tuple[str, ...]] = {
+    ("IQ4_NL", 2560, 640): ("qwen3.8",),
+    ("IQ4_XS", 512, 2560): ("qwen3.8",),
+    ("IQ4_XS", 640, 2560): ("qwen3.8",),
+    ("IQ4_XS", 2560, 2560): ("qwen3.8",),
+    ("IQ4_XS", 2560, 6144): ("qwen3.8",),
+    ("IQ4_XS", 6144, 2560): ("qwen3.8",),
+    ("IQ4_XS", 10240, 2560): ("qwen3.8",),
+    ("IQ4_XS", 12288, 2560): ("qwen3.8",),
+    ("Q2_0", 640, 2560): ("qwen3.8",),
+    ("Q2_0", 2560, 640): ("qwen3.8",),
+    ("Q2_0", 6144, 2560): ("qwen3.8",),
+    ("Q2_0", 10240, 2560): ("qwen3.8",),
+    ("Q2_0", 12288, 2560): ("qwen3.8",),
+    ("Q3_K", 512, 2048): ("qwen",),
+    ("Q3_K", 512, 2560): ("qwen3.8",),
+    ("Q3_K", 640, 2560): ("qwen3.8",),
+    ("Q3_K", 2048, 4096): ("qwen",),
+    ("Q3_K", 2560, 6144): ("qwen3.8",),
+    ("Q3_K", 4096, 2048): ("qwen",),
+    ("Q3_K", 6144, 2560): ("qwen3.8",),
+    ("Q3_K", 8192, 2048): ("qwen",),
+    ("Q3_K", 10240, 2560): ("qwen3.8",),
+    ("Q3_K", 12288, 2560): ("qwen3.8",),
+    ("Q4_0", 2560, 640): ("qwen3.8",),
+    ("Q4_K", 512, 2048): ("qwen",),
+    ("Q4_K", 512, 2560): ("qwen3.8",),
+    ("Q4_K", 640, 2560): ("qwen3.8",),
+    ("Q4_K", 2048, 512): ("qwen",),
+    ("Q4_K", 2048, 4096): ("qwen",),
+    ("Q4_K", 2560, 6144): ("qwen3.8",),
+    ("Q4_K", 4096, 2048): ("qwen",),
+    ("Q4_K", 6144, 2560): ("qwen3.8",),
+    ("Q4_K", 8192, 256): ("qwen4-35b",),
+    ("Q4_K", 8192, 2048): ("qwen",),
+    ("Q4_K", 10240, 2560): ("qwen3.8",),
+    ("Q5_0", 2560, 640): ("qwen3.8",),
+    ("Q5_K", 512, 2048): ("qwen",),
+    ("Q5_K", 512, 2560): ("qwen3.8",),
+    ("Q5_K", 640, 2560): ("qwen3.8",),
+    ("Q5_K", 2048, 512): ("qwen",),
+    ("Q5_K", 2560, 6144): ("qwen3.8",),
+    ("Q5_K", 8192, 2048): ("qwen",),
+    ("Q5_K", 248320, 2048): ("qwen4-35b",),
+    ("Q5_K", 248320, 2560): ("qwen3.8",),
+    ("Q6_K", 512, 2560): ("qwen3.8",),
+    ("Q6_K", 640, 2560): ("qwen3.8",),
+    ("Q6_K", 2560, 6144): ("qwen3.8",),
+    ("Q6_K", 512, 2048): ("qwen4-35b",),
+    ("Q6_K", 2048, 4096): ("qwen4-35b",),
+    ("Q6_K", 8192, 2048): ("qwen4-35b",),
+    ("Q6_K", 248320, 2048): ("qwen",),
+    ("Q8_0", 512, 4096): ("deepseek",),
+    ("Q8_0", 1024, 4096): ("deepseek",),
+    ("Q8_0", 256, 8192): ("qwen4-35b",),
+    ("Q8_0", 512, 2048): ("qwen4-35b",),
+    ("Q8_0", 2048, 512): ("qwen4-35b",),
+    ("Q8_0", 8192, 256): ("qwen4-35b",),
+    ("Q8_0", 2048, 4096): ("deepseek",),
+    ("Q8_0", 2560, 640): ("qwen3.8",),
+    ("Q8_0", 4096, 2048): ("deepseek",),
+    ("Q8_0", 4096, 8192): ("deepseek",),
+    ("Q8_0", 32768, 1024): ("deepseek",),
+    ("Q8_0", 129280, 4096): ("deepseek",),
 }
 
-_GROUPED_WORKLOADS: dict[tuple[str, str, int, int], str] = {
-    ("single", "Q4_K", 2048, 512): "qwen",
-    ("single", "Q5_K", 2048, 512): "qwen",
-    ("single", "IQ2_S", 2048, 512): "qwen",
-    ("single", "Q2_K", 4096, 2048): "deepseek",
-    ("single", "Q2_0", 2560, 640): "qwen3.8",
-    ("single", "Q2_0", 640, 2560): "qwen3.8",
-    ("pair", "Q3_K", 512, 2048): "qwen",
-    ("pair", "IQ2_S", 512, 2048): "qwen",
-    ("pair", "IQ2_XXS", 512, 2048): "qwen",
-    ("pair", "IQ2_XXS", 2048, 4096): "deepseek",
-    ("pair", "Q2_0", 640, 2560): "qwen3.8",
-    ("fixed", "Q8_0", 1024, 4096): "deepseek",
+# Every workload family that asks a routed shape, not the family that named it
+# first. `qwen` and `qwen4-35b` have the same 256-expert, top-8, 512-wide
+# expert geometry, so their gate/up and down shapes are the same keys. The
+# membership below follows each checkpoint's expert inventory.
+_GROUPED_WORKLOADS: dict[tuple[str, str, int, int], tuple[str, ...]] = {
+    ("single", "Q4_K", 2048, 512): ("qwen",),
+    ("single", "Q5_K", 2048, 512): ("qwen",),
+    ("single", "IQ2_S", 2048, 512): ("qwen", "qwen4-35b"),
+    ("single", "Q2_K", 4096, 2048): ("deepseek",),
+    ("single", "Q2_0", 2560, 640): ("qwen3.8",),
+    ("single", "Q2_0", 640, 2560): ("qwen3.8",),
+    ("pair", "Q3_K", 512, 2048): ("qwen",),
+    ("pair", "IQ2_S", 512, 2048): ("qwen", "qwen4-35b"),
+    ("pair", "IQ2_XXS", 512, 2048): ("qwen4-35b",),
+    ("pair", "IQ2_XXS", 2048, 4096): ("deepseek",),
+    ("pair", "Q2_0", 640, 2560): ("qwen3.8",),
+    ("fixed", "Q8_0", 1024, 4096): ("deepseek",),
 }
 
 
@@ -167,8 +190,8 @@ def _geometry(item) -> tuple[str, int, int, int]:
 
 def grouped_workload(
     operation: str, quant_type: str, out_features: int, in_features: int
-) -> str:
-    """Return the workload family of a routed deployment key."""
+) -> tuple[str, ...]:
+    """Return every workload family that asks a routed deployment key."""
 
     kind = (
         "fixed"
@@ -177,13 +200,13 @@ def grouped_workload(
         if operation.endswith("Pair")
         else "single"
     )
-    family = _GROUPED_WORKLOADS.get((kind, quant_type, out_features, in_features))
-    if family is None:
+    families = _GROUPED_WORKLOADS.get((kind, quant_type, out_features, in_features))
+    if families is None:
         raise ValueError(
             f"no workload family for {operation} {quant_type} "
             f"N={out_features} K={in_features}"
         )
-    return family
+    return families
 
 
 @cache
@@ -212,7 +235,7 @@ def public_deployment_cases() -> tuple[DeploymentCase, ...]:
             entry.m,
             entry.n,
             entry.k,
-            _family_for(entry.operation, entry.quant_type, entry.n, entry.k),
+            _families_for(entry.operation, entry.quant_type, entry.n, entry.k),
             kernel.instance,
             implementation,
         )
@@ -260,18 +283,72 @@ def case_for_key(
     )
 
 
-def _family_for(
+def _families_for(
     operation: str, quant_type: str, out_features: int, in_features: int
-) -> str:
+) -> tuple[str, ...]:
     if operation in {"OrdinaryForward", "OrdinaryBackward"}:
-        family = _DENSE_WORKLOADS.get((quant_type, out_features, in_features))
-        if family is None:
+        families = _DENSE_WORKLOADS.get((quant_type, out_features, in_features))
+        if families is None:
             raise ValueError(
                 f"no workload family for {operation} {quant_type} "
                 f"N={out_features} K={in_features}"
             )
-        return family
+        return families
     return grouped_workload(operation, quant_type, out_features, in_features)
+
+
+def resolve_family(case: DeploymentCase, family: str | None) -> str:
+    """Return the workload family one case is measured under.
+
+    A shared key carries several families and no member is privileged, so an
+    unnamed shared case raises instead of ranking them. Naming a family the key
+    does not serve is an error rather than a silent fallback.
+    """
+
+    if family is None:
+        return case.sole_family
+    if family not in case.families:
+        raise ValueError(
+            f"{case.identity} is not asked by workload family {family!r}. "
+            f"It serves {list(case.families)}"
+        )
+    return family
+
+
+def resolve_prior(
+    case: DeploymentCase,
+    family: str | None,
+    expert_prior: str | None,
+) -> tuple[str, str]:
+    """Return `(family, law)` for one routed case.
+
+    The law is either named by the caller or is the named family's own law, and
+    a law whose family the key does not serve is rejected: two families share
+    their routed shapes, so the law has to match the family explicitly rather
+    than by name prefix.
+    """
+
+    from tools.workload_prior import (
+        LEARNED_PRIOR_FOR_FAMILY,
+        PRIOR_FAMILIES,
+        parse_expert_prior,
+    )
+
+    chosen = resolve_family(case, family)
+    if expert_prior is None:
+        return chosen, LEARNED_PRIOR_FOR_FAMILY[chosen]
+    law_family = PRIOR_FAMILIES[parse_expert_prior(expert_prior)]
+    if law_family not in case.families:
+        raise ValueError(
+            f"{case.identity} is not asked by workload family {law_family!r}. "
+            f"It serves {list(case.families)}"
+        )
+    if law_family != chosen:
+        raise ValueError(
+            f"{case.identity} was asked for family {chosen!r} with the law of "
+            f"{law_family!r}"
+        )
+    return chosen, expert_prior
 
 
 def public_artifact_path(case: DeploymentCase, root: Path | None = None) -> Path:

@@ -19,7 +19,6 @@ from tools.mmq_deployment_cases import (
 )
 from tools.mmq_deployment_runner import run_implementation
 from tools.mmq_hip_paths import kernel_root
-from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 CASES = public_deployment_cases()
 CASE_IDS = tuple(
@@ -30,7 +29,11 @@ CASE_IDS = tuple(
 # compared with the external oracle. Determinism, operand dependence, autograd
 # and validation are public-API contracts and live in `test_public_api.py`.
 _REFERENCE = torch.Tensor | tuple[torch.Tensor, ...]
-_CASE_STATE: dict[str, tuple[PreparedCase, _REFERENCE]] = {}
+_CASE_STATE: dict[tuple[str, str], tuple[PreparedCase, _REFERENCE]] = {}
+# A key two families ask is exercised under each of them: the law shapes the
+# synthetic route bank, so both are real workloads of the same kernel.
+CASE_FAMILIES = tuple((case, family) for case in CASES for family in case.families)
+CASE_FAMILY_IDS = tuple(f"{case.identity}-{family}" for case, family in CASE_FAMILIES)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -42,24 +45,21 @@ def release_deployment_cuda_memory() -> Iterator[None]:
     torch.cuda.empty_cache()
 
 
-def _case_state(case: DeploymentCase) -> tuple[PreparedCase, _REFERENCE]:
+def _case_state(case: DeploymentCase, family: str) -> tuple[PreparedCase, _REFERENCE]:
     """Prepare one case and its external reference, shared by every route.
 
     The route items are collected case-major, so only the case in flight is
     kept. The previous case is released when the next one is prepared.
     """
 
-    state = _CASE_STATE.get(case.identity)
+    key = (case.identity, family)
+    state = _CASE_STATE.get(key)
     if state is None:
         _CASE_STATE.clear()
         torch.cuda.empty_cache()
-        prepared = prepare_case(
-            case,
-            device=torch.device("cuda"),
-            expert_prior=LEARNED_PRIOR_FOR_FAMILY[case.family],
-        )
+        prepared = prepare_case(case, device=torch.device("cuda"), family=family)
         state = (prepared, external_reference(prepared))
-        _CASE_STATE[case.identity] = state
+        _CASE_STATE[key] = state
     return state
 
 
@@ -105,10 +105,12 @@ def test_public_inventory_has_the_complete_numerical_matrix() -> None:
     assert all(case.symbol for case in CASES)
 
 
-@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
-def test_deployed_kernel_matches_external_oracle(case: DeploymentCase) -> None:
+@pytest.mark.parametrize(("case", "family"), CASE_FAMILIES, ids=CASE_FAMILY_IDS)
+def test_deployed_kernel_matches_external_oracle(
+    case: DeploymentCase, family: str
+) -> None:
     """The kernel the deployment selects reproduces the external oracle."""
 
-    prepared, expected = _case_state(case)
+    prepared, expected = _case_state(case, family)
     actual = _run(case, "public", prepared)
     _assert_reference(actual, expected, f"public/{case.identity}")

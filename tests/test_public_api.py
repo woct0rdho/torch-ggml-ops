@@ -16,7 +16,6 @@ from tools.mmq_correctness import (
     prepare_case,
 )
 from tools.mmq_deployment_cases import case_for_key
-from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 # One key per operation family, at its smallest row count.
 _KEYS = (
@@ -31,11 +30,9 @@ _KEYS = (
 def case(request):
     operation, quant_type, rows, n, k = request.param
     case = case_for_key(operation, quant_type, rows, n, k)
-    return prepare_case(
-        case,
-        device=torch.device("cuda"),
-        expert_prior=LEARNED_PRIOR_FOR_FAMILY[case.family],
-    )
+    # Every key below is asked by one workload family. The case names it rather
+    # than letting the preparation rank a shared key's families.
+    return prepare_case(case, device=torch.device("cuda"), family=case.sole_family)
 
 
 def _run(prepared):

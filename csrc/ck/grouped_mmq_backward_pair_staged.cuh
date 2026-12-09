@@ -168,22 +168,6 @@ struct grouped_backward_pair_decoder_iq2_xxs_g4
     static constexpr int swizzle_grain = 4;
 };
 
-// Qwen4-35B-A3B asks this decoder at 512 outputs over a 2048-wide contraction,
-// which is the IQ2_S pair geometry. The DeepSeek decoder bakes its own geometry
-// into the contraction count, the activation strides and the packed row stride,
-// so the shape has to be a decoder of its own rather than a runtime argument.
-struct grouped_backward_pair_decoder_iq2_xxs_qwen4
-    : grouped_backward_pair_decoder_iq2_xxs {
-    static constexpr int out_features = 512;
-    static constexpr int in_features = 2048;
-    static constexpr int blocks_per_weight_row = 8;
-};
-
-struct grouped_backward_pair_decoder_iq2_xxs_qwen4_g4
-    : grouped_backward_pair_decoder_iq2_xxs_qwen4 {
-    static constexpr int swizzle_grain = 4;
-};
-
 static constexpr int GROUPED_BACKWARD_PAIR_STAGED_N_TILES = 4;
 static constexpr int GROUPED_BACKWARD_PAIR_STAGED_N =
     GROUPED_BACKWARD_PAIR_STAGED_N_TILES * BACKWARD_N_PER_TILE;
@@ -196,6 +180,11 @@ static constexpr int GROUPED_BACKWARD_PAIR_STAGED_N =
 // projection). Rotating toward a deeper stage at fewer columns keeps the
 // footprint and the decode calls per thread, and buys a halved barrier count,
 // a wider swizzle for the decoded tile and half the accumulator state.
+//
+// `OUT_FEATURES`, `IN_FEATURES` and `BLOCK_VALUES` are the problem geometry.
+// They default to the decoder's, so every body written before them keeps its
+// shape, and a kind that needs a second geometry of the same quant type states
+// the three numbers explicitly instead of needing a decoder of its own.
 template <
     typename Decoder,
     int M_TILES,
@@ -208,7 +197,10 @@ template <
     bool BOTH_A_BEFORE_BARRIER = false,
     int THREADS = BACKWARD_THREADS,
     bool SECOND_HEAD_BEFORE_BARRIER = false,
-    int PADDING = -1>
+    int PADDING = -1,
+    int OUT_FEATURES = Decoder::out_features,
+    int IN_FEATURES = Decoder::in_features,
+    int BLOCK_VALUES = IN_FEATURES / Decoder::blocks_per_weight_row>
 static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
         const __hip_bfloat16 * __restrict__ first_grad_output,
         const __hip_bfloat16 * __restrict__ second_grad_output,
@@ -225,12 +217,13 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
         int row_end,
         int input_column_start) {
     constexpr int K = K_STAGE;
-    constexpr int OUT_FEATURES = Decoder::out_features;
-    constexpr int IN_FEATURES = Decoder::in_features;
     constexpr int ITERATIONS = OUT_FEATURES / K;
     constexpr int COLUMNS = N_TILES * BACKWARD_N_PER_TILE;
+    static_assert(
+        IN_FEATURES % BLOCK_VALUES == 0,
+        "the packed row must hold whole quantization blocks");
     constexpr int packed_row_bytes =
-        Decoder::blocks_per_weight_row * gguf_block_bytes<Decoder::type>();
+        (IN_FEATURES / BLOCK_VALUES) * gguf_block_bytes<Decoder::type>();
     using tile_type = backward_shared_b_tile<
         COLUMNS,
         K,
@@ -258,10 +251,8 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
         const int k_index = slot / N_TILES;
         const int local_input_column = BACKWARD_N_PER_TILE * column_group;
         const int input_column = input_column_start + local_input_column;
-        // The packed block width is the decoder's own geometry: 256 values for
-        // the K-quant layouts and 64 for Q2_0.
-        constexpr int BLOCK_VALUES =
-            IN_FEATURES / Decoder::blocks_per_weight_row;
+        // The packed block width is the geometry's own: 256 values for the
+        // K-quant layouts and 64 for Q2_0.
         const int block_index = input_column / BLOCK_VALUES;
         const int value_index = input_column % BLOCK_VALUES;
         const int64_t offset = static_cast<int64_t>(iteration * K + k_index) *
@@ -589,7 +580,10 @@ template <
     bool BOTH_A_BEFORE_BARRIER = false,
     int THREADS = BACKWARD_THREADS,
     bool SECOND_HEAD_BEFORE_BARRIER = false,
-    int PADDING = -1>
+    int PADDING = -1,
+    int OUT_FEATURES = Decoder::out_features,
+    int IN_FEATURES = Decoder::in_features,
+    int BLOCK_VALUES = IN_FEATURES / Decoder::blocks_per_weight_row>
 static __device__ __forceinline__ void grouped_mmq_pair_grad_input_task_body(
         const __hip_bfloat16 * __restrict__ first_grad_output,
         const __hip_bfloat16 * __restrict__ second_grad_output,
@@ -635,7 +629,10 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_task_body(
         BOTH_A_BEFORE_BARRIER,
         THREADS,
         SECOND_HEAD_BEFORE_BARRIER,
-        PADDING>(
+        PADDING,
+        OUT_FEATURES,
+        IN_FEATURES,
+        BLOCK_VALUES>(
         first_grad_output,
         second_grad_output,
         first_packed_weight + expert * bytes_per_expert,

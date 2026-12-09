@@ -62,6 +62,7 @@ def run() -> None:
             benchmark_input = prepare_input(
                 case,
                 expert_prior=args.expert_prior,
+                family=args.model_family,
                 seed=args.seed,
                 route_vectors=args.route_vectors,
                 materialize_baseline="baseline" in names,

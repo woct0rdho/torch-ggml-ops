@@ -297,7 +297,7 @@ The two are treated the same way where the surface is the same. `bench/` times p
 
 Splitting the layers is also what keeps the suite fast: enumerating 395 kernels matches the arithmetic (about 145 TFLOP, `7.3 s` at `20 TFLOPS`), while re-running those kernels for API invariants multiplies the launch count for no extra coverage.
 
-Routed cases declare a workload family (`qwen`, `qwen3.8`, `qwen4-35b`, `deepseek`), which selects the expert-prior law. The family is a property of the deployment key and carries no checkpoint path.
+Routed cases declare the workload families that ask them (`qwen`, `qwen3.8`, `qwen4-35b`, `deepseek`), and a family selects the expert-prior law. The family set is a property of the deployment key and carries no checkpoint path. A key can serve more than one family - `qwen` and `qwen4-35b` share their expert geometry, their routed shapes and their `IQ2_S` experts - so a shared key privileges no member: `DeploymentCase.sole_family` refuses to pick one, `prepare_case` and `prepare_input` take an explicit `family`, and a law whose family the key does not serve is rejected. `bench` selects a case when the requested `--model-family` is one of its families, so the same record is timed under either law without a side harness.
 
 ## Validation gates
 

@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from tools.mmq_bundle_wrapper_source import render_wrapper
-from tools.mmq_hip_deployment import select_routed_kernel
+from tools.mmq_hip_deployment import routed_table, select_routed_kernel
 from tools.mmq_hip_grouped_bwd import (
     _SYMBOL_SPECS,
     InstalledGroupedBackwardKernel,
@@ -185,20 +185,32 @@ def test_generated_kernels_include_the_header_that_defines_their_body() -> None:
         )
 
 
-def test_row_task_column_tiles_cover_their_family_width() -> None:
-    """Every declared column tile must divide the width the body is launched over."""
+def test_row_task_column_tiles_cover_their_deployed_width() -> None:
+    """Every declared column tile must divide the width it is launched over.
 
-    pair_tiles = InstalledGroupedBackwardPairRowTaskKernel.COLUMN_TILES
-    pair_widths = InstalledGroupedBackwardPairRowTaskKernel.IN_FEATURES
-    for symbol, tile in pair_tiles.items():
-        family = next(
-            name
-            for name in InstalledGroupedBackwardPairRowTaskKernel.EXPERTS
-            if f"_{name}_" in symbol
-        )
-        assert tile > 0
-        assert pair_widths[family] % tile == 0, (symbol, tile, pair_widths[family])
+    The width comes from the routed deployment rather than from a class
+    constant: one quant type can be deployed at two geometries (IQ2_XXS is a
+    2048x4096 DeepSeek pair and a 512x2048 Qwen pair), and the grid is
+    `in_features / column_tile` at launch time.
+    """
 
+    widths = {
+        rule.symbol: rule.in_features
+        for rule in routed_table()
+        if rule.operation == "GroupedBackwardPair"
+    }
+    for symbol, tile in InstalledGroupedBackwardPairRowTaskKernel.COLUMN_TILES.items():
+        assert symbol in widths, f"{symbol} is not a deployed paired-backward body"
+        assert tile > 0, symbol
+        assert widths[symbol] % tile == 0, (symbol, tile, widths[symbol])
+
+    single_widths = {
+        rule.symbol: rule.in_features
+        for rule in routed_table()
+        if rule.operation == "GroupedBackward"
+    }
     single_tiles = getattr(InstalledGroupedBackwardRowTaskKernel, "COLUMN_TILES", {})
     for symbol, tile in single_tiles.items():
         assert tile > 0, symbol
+        if symbol in single_widths:
+            assert single_widths[symbol] % tile == 0, (symbol, tile)

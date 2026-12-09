@@ -11,9 +11,9 @@ from bench.benchmark_routes import (
 )
 from tools.gguf_dequant_compat import dequantize_logical
 from tools.mmq_correctness import PreparedCase, RouteData, synthetic_packed
-from tools.mmq_deployment_cases import DeploymentCase
+from tools.mmq_deployment_cases import DeploymentCase, resolve_prior
 from tools.mmq_quant_formats import packed_row_bytes
-from tools.workload_prior import expert_prior_experts, routed_prior
+from tools.workload_prior import expert_prior_experts, parse_expert_prior
 
 
 @dataclass
@@ -104,6 +104,7 @@ def prepare_input(
     case: DeploymentCase,
     *,
     expert_prior: str | None,
+    family: str | None = None,
     seed: int,
     route_vectors: int = 1,
     materialize_baseline: bool = False,
@@ -113,11 +114,10 @@ def prepare_input(
     # generators (torch CUDA for inputs, numpy for routes).
     case_seed = (seed ^ int(case.identity[-8:], 16)) & 0xFFFFFFFF
 
-    prior = (
-        routed_prior(case.family, expert_prior)
-        if case.operation.startswith("Grouped")
-        else None
-    )
+    prior = None
+    if case.operation.startswith("Grouped"):
+        _, law = resolve_prior(case, family, expert_prior)
+        prior = parse_expert_prior(law)
     expected_shape = _packed_shape(
         case, None if prior is None else expert_prior_experts(prior)
     )
@@ -205,6 +205,7 @@ def prepare_input(
         input_tensor,
         grad_outputs,
         route,
+        family if case.operation.startswith("Grouped") else case.sole_family,
         None if prior is None else prior.value,
     )
     return BenchmarkInput(

@@ -15,9 +15,9 @@ from aiter.ops.triton.gemm.grouped.gmm import gmm
 from tools.aiter_gmm_heuristics import gmm_config
 from tools.ggtensile.grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec
 from tools.gguf_dequant_compat import dequantize_logical
-from tools.mmq_deployment_cases import DeploymentCase
+from tools.mmq_deployment_cases import DeploymentCase, resolve_prior
 from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, packed_row_bytes
-from tools.workload_prior import ExpertPrior, routed_prior
+from tools.workload_prior import ExpertPrior, expert_prior_top_k, routed_prior
 
 CONTROL_NRMSE_LIMIT = 5e-4
 REFERENCE_NRMSE_LIMIT = 0.04
@@ -62,8 +62,10 @@ class PreparedCase:
     input: torch.Tensor | None
     grad_outputs: tuple[torch.Tensor, ...]
     route: RouteData | None
-    # The routed law this case is measured under. Declared by the caller, never derived from the case's
-    # quantization type or shape. A grouped case without one fails closed.
+    # The workload family and the routed law this case is measured under. A
+    # shared key serves several families, so both are declared by the caller or
+    # resolved from a single-family key. Neither is inferred from the shape.
+    family: str | None
     expert_prior: str | None
 
 
@@ -420,10 +422,15 @@ def load_case_weights(
     )
 
 
-def _route(case: DeploymentCase, device: torch.device) -> RouteData | None:
+def _route(
+    case: DeploymentCase, device: torch.device, prior: ExpertPrior | None
+) -> RouteData | None:
     if not case.operation.startswith("Grouped"):
         return None
-    entries = 8 if case.family == "qwen" else 6
+    assert prior is not None
+    # The law carries how many experts one token routes to, so the synthetic
+    # bank follows the law rather than a family name.
+    entries = expert_prior_top_k(prior)
     # The installed paired-backward Q3 kernel dispatches M64 only when the
     # aggregate rows are below 128 rows per active route. Keep the neutral
     # route large enough to exercise that exact selected kernel.
@@ -460,19 +467,27 @@ def prepare_case(
     *,
     device: torch.device,
     expert_prior: str | ExpertPrior | None = None,
+    family: str | None = None,
 ) -> PreparedCase:
     packed, cached_logical = load_case_weights(case, device=device)
     types = tuple(_QUANT_TYPES[case.quant_type] for _ in packed)
-    route = _route(case, device)
     grouped = case.operation.startswith("Grouped")
-    # A routed case resolves its family's law instead of demanding one from the
-    # caller: the deployment record names the workload, and the workload names
-    # the law. The argument is an override for the hash-law campaigns.
-    prior = routed_prior(case.family, expert_prior) if grouped else None
+    # A routed case is measured under one of the families that ask it. Naming it
+    # is the caller's job when the key is shared, and the law follows from that
+    # family or is named alongside it.
+    prior = None
+    # A dense key serves exactly one family. A routed key is resolved from the
+    # caller's choice below, because it can serve several.
+    resolved_family = None if grouped else case.sole_family
+    if grouped:
+        resolved_family, law = resolve_prior(
+            case, family, None if expert_prior is None else str(expert_prior)
+        )
+        prior = routed_prior(resolved_family, law)
+    route = _route(case, device, prior)
     if grouped:
         # Routed references only consume active banks, so only those experts are
-        # decoded. The cached decode covers the whole bank for the other
-        # families.
+        # decoded. The cached decode covers the whole bank for the other families.
         assert route is not None
         logical_shape = (
             len(route.expert_indices_cpu),
@@ -525,6 +540,7 @@ def prepare_case(
         input_tensor,
         grads,
         route,
+        resolved_family,
         None if prior is None else prior.value,
     )
 

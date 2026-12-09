@@ -172,6 +172,8 @@ Resources are comfortable: the body is `200 VGPR / 48 SGPR`, spill-free, at `28,
 
 One defect surfaced while deploying it, and it is fixed in the tree. The public paired row-task launch carried the GGTensile artifact's argument list unconditionally, while a HIP kernel's row-task section takes the task bank, the activation row count and the stride - eleven arguments against fourteen, with the expert count, the weight rows and the block count in between. The kernarg buffer is positional, so the HIP body read the expert count as its activation rows and the weight rows as its expert stride, and the launch violated the memory aperture. The fix is a branch on the record's implementation, the same convention `launch_dense_backward` already uses for its block count. The three GGTensile pair keys this path also serves were the ones that crashed once the list was shortened, which is how the two contracts were told apart.
 
+These rows are reproducible with the repository's own bench. The grouped workload registry now lists every family that asks a routed shape, so `--model-family qwen4-35b` selects the IQ2_XXS and IQ2_S 512x2048 pair keys and applies the Qwen4 law. An earlier revision attributed each shape to the family that named it first, which left `qwen4-35b` with no grouped cases and the rows on a side harness.
+
 ## Evidence
 
 Current measurement evidence for the table above, at the pinned `2500 MHz` clock:

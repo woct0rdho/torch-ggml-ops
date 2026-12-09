@@ -110,10 +110,11 @@ def parse_args() -> argparse.Namespace:
         parser.error(
             "--implementation must be given exactly twice with distinct values"
         )
-    if args.expert_prior is not None and not args.expert_prior.startswith(
-        f"{args.model_family}-"
-    ):
-        parser.error("--expert-prior must match --model-family")
+    # A routed key can serve more than one workload family, so the law is
+    # matched against the families the case actually serves when the case is
+    # prepared, not against the spelling of --model-family.
+    if args.expert_prior is not None and args.expert_prior not in EXPERT_PRIOR_NAMES:
+        parser.error(f"--expert-prior must be one of {EXPERT_PRIOR_NAMES}")
     if args.warmup < 0 or args.warmup_seconds < 0 or args.launches_per_sample <= 0:
         parser.error(
             "warmup and warmup-seconds must be nonnegative, and launches must be positive"
@@ -140,7 +141,7 @@ def select_cases(
     cases = tuple(
         case
         for case in public_deployment_cases()
-        if case.operation == operation and case.family == family
+        if case.operation == operation and family in case.families
     )
     if not selectors:
         return cases

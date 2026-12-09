@@ -112,6 +112,8 @@ With the new decoders in place the old geometry was re-checked against the 256-r
 
 The three new rows read `14.55 / 23.05 / 28.06` TFLOPS at `1.682x / 1.834x / 1.921x` against the two AITER calls, and the public launch reproduces the external oracle for all three in `tests/test_public_deployment_correctness.py`.
 
+The rows above are reproducible with the repository's own bench: the grouped workload registry now lists every family that asks a routed shape, so `bench/benchmark.py --operation GroupedBackwardPair --model-family qwen4-35b` selects both the IQ2_S and the IQ2_XXS 512x2048 keys and applies that family's law. An earlier revision attributed each shape to the family that named it first, which left `qwen4-35b` with no grouped cases at all and forced these rows onto a side harness.
+
 ## Resources
 
 The deployed row-task pair body uses 208 VGPR / 28 SGPR / 16384 B LDS and runs one 128-row task per workgroup. The Qwen4 128-row body reads 211 VGPR / 54 SGPR and the Qwen4 256-row body 205 VGPR / 26 SGPR, both spill-free at 16384 B of LDS. The deployed staged pair bodies use 208 (B1/B4) and 247 (B16) VGPR / 28 SGPR / 16384 B LDS. The retired M128/N64 body used 239 / 54 / 8192. The deployed hoisted body allocates 216 VGPR / 16384 B LDS.

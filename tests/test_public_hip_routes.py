@@ -26,7 +26,6 @@ from tools.mmq_deployment_spec import (
     kernels,
 )
 from tools.mmq_hip_deployment import select_hip_kernel
-from tools.workload_prior import LEARNED_PRIOR_FOR_FAMILY
 
 ITEMS = kernels()
 ENTRIES = deployments(ITEMS)
@@ -65,10 +64,10 @@ def _case(entry) -> DeploymentCase:
         f"{entry.operation}|{entry.quant_type}|{entry.m}|{entry.n}|{entry.k}".encode()
     ).hexdigest()[:16]
     routed = entry.operation not in {"OrdinaryForward", "OrdinaryBackward"}
-    workload = (
+    families = (
         grouped_workload(entry.operation, entry.quant_type, entry.n, entry.k)
         if routed
-        else "synthetic"
+        else ("synthetic",)
     )
     return DeploymentCase(
         operation=entry.operation,
@@ -78,11 +77,16 @@ def _case(entry) -> DeploymentCase:
         rows=entry.m,
         out_features=entry.n,
         in_features=entry.k,
-        # A routed case declares its workload family, because the reference and
-        # the kernel share the same sampled routes.
-        family=workload,
+        # A routed case declares every workload family that asks it, because
+        # the reference and the kernel share the same sampled routes.
+        families=families,
         instance=None,
     )
+
+
+REPRESENTATIVE_FAMILIES = tuple(
+    (entry, family) for entry in REPRESENTATIVES for family in _case(entry).families
+)
 
 
 def test_resolution_prefers_ggtensile_and_falls_back_to_hip() -> None:
@@ -135,26 +139,18 @@ def test_every_hip_artifact_is_a_selected_kernel() -> None:
         assert bool(entry.reduce_kernel) == bool(split)
 
 
-@pytest.mark.parametrize("entry", REPRESENTATIVES, ids=_case_id)
-def test_hip_selected_public_route_matches_the_external_oracle(entry) -> None:
+@pytest.mark.parametrize(
+    ("entry", "family"),
+    REPRESENTATIVE_FAMILIES,
+    ids=lambda value: _case_id(value) if hasattr(value, "operation") else value,
+)
+def test_hip_selected_public_route_matches_the_external_oracle(entry, family) -> None:
     case = _case(entry)
-    prepared = prepare_case(
-        case,
-        device=torch.device("cuda"),
-        expert_prior=(
-            None
-            if case.family == "synthetic"
-            else LEARNED_PRIOR_FOR_FAMILY[case.family]
-        ),
-    )
-    try:
-        expected = external_reference(prepared)
-    except ValueError as error:
-        # The routed reference is a tuned AITER GMM call, and the synthetic
-        # Qwen4 row count has no tuned config for these projections yet.
-        if "No tuned gfx1151 AITER GMM config" not in str(error):
-            raise
-        pytest.skip(f"routed reference is unavailable: {error}")
+    prepared = prepare_case(case, device=torch.device("cuda"), family=family)
+    # The routed reference is a tuned AITER GMM call, so a key without a tuned
+    # configuration fails here rather than skipping: a silently skipped oracle
+    # check is a key nobody is verifying.
+    expected = external_reference(prepared)
     actual = run_implementation(case, prepared, "public", hip_root=None)
     if isinstance(expected, tuple):
         assert isinstance(actual, tuple)

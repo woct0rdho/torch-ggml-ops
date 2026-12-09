@@ -218,11 +218,13 @@ def test_every_routed_deployment_case_is_in_the_inventory(case):
     `test_the_table_holds_exactly_the_routed_inventory` pins instead.
     """
 
-    family = case.family
     rows, k, n, transposed = _gmm_key(case)
-    assert rows in {routed_rows(family, batch) for batch in PHYSICAL_BATCHES}
-    gmm, _ = installed(LEARNED_PRIOR_FOR_FAMILY[family])
-    assert (rows, k, n, transposed) in gmm, (family, rows, k, n, transposed)
+    # A shared key is in the inventory of every family that asks it, so each of
+    # them is checked rather than one of them being picked.
+    for family in case.families:
+        assert rows in {routed_rows(family, batch) for batch in PHYSICAL_BATCHES}
+        gmm, _ = installed(LEARNED_PRIOR_FOR_FAMILY[family])
+        assert (rows, k, n, transposed) in gmm, (family, rows, k, n, transposed)
 
 
 def test_families_with_the_same_geometry_are_measured_separately():

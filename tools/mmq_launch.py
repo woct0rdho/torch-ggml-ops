@@ -444,12 +444,14 @@ def build_launcher(
                 case.in_features,
                 route_entries=entries or 0,
             )
+        # The physical expert count is the measured family's, so it comes from
+        # the preparation that named that family rather than from the key.
         geometry = case_geometry(
             case.quant_type,
             case.rows,
             case.out_features,
             case.in_features,
-            family=case.family,
+            family=prepared.family,
         )
     # A HIP launch is plan driven, a GGTensile launch instance driven.
     assert not hip or (plan is not None and geometry is not None)
