@@ -28,10 +28,12 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, get_args, get_type_hints
 
+from tools.mmb_kernels import mmb_catalog
 from tools.mmq_bundle_wrapper_source import (
     DenseBackwardConfig,
     ForwardConfig,
     GroupedBackwardConfig,
+    MmbConfig,
     SplitKReduceConfig,
     render_wrapper,
 )
@@ -52,7 +54,11 @@ _CONFIG_TYPES: dict[str, Any] = {
 class HIPKernelSpec:
     symbol: str
     config: (
-        ForwardConfig | DenseBackwardConfig | GroupedBackwardConfig | SplitKReduceConfig
+        ForwardConfig
+        | DenseBackwardConfig
+        | GroupedBackwardConfig
+        | SplitKReduceConfig
+        | MmbConfig
     )
 
     @property
@@ -120,6 +126,39 @@ def _config(record: dict[str, Any]) -> Any:
             if enumeration is not None and values[field.name] is not None:
                 values[field.name] = enumeration[values[field.name]]
     return config_type(**values)
+
+
+@lru_cache(maxsize=1)
+def mmb_kernel_specs() -> tuple[HIPKernelSpec, ...]:
+    """Return the MMB prepacked kernels, from the MMB category's own table.
+
+    MMB is a separate category with a separate source of truth. It shares the
+    code-object builder and the installed kernel directory, so a launch looks the
+    same from outside, but none of these rows is registered in the HIP catalog and
+    the HIP bundle's `catalog == deployed` invariant does not see them.
+    """
+
+    return tuple(
+        HIPKernelSpec(
+            symbol=kernel.symbol,
+            config=MmbConfig(
+                body=kernel.body,
+                out_features=kernel.out_features,
+                in_features=kernel.in_features,
+                threads=kernel.threads,
+                n_tiles=kernel.n_tiles,
+                k_stage=kernel.k_stage,
+                stages=kernel.stages,
+                m_tiles_per_wave=kernel.m_tiles_per_wave,
+                swizzle=kernel.swizzle,
+                grain=kernel.grain,
+                padding=kernel.padding,
+                a_all_k=kernel.a_all_k,
+                waves_per_eu=kernel.waves_per_eu,
+            ),
+        )
+        for kernel in mmb_catalog()
+    )
 
 
 @lru_cache(maxsize=1)

@@ -21,6 +21,7 @@ from tools.mmq_hip_kernel_spec import (
     HIPKernelSpec,
     hip_kernel_specs,
     kernel_filename,
+    mmb_kernel_specs,
     render_kernel,
 )
 
@@ -57,6 +58,10 @@ def _build_input_digest(
         ROOT / "tools/mmq_bundle_wrapper_source.py",
         ROOT / "tools/configs/hip_kernel_catalog.json",
         ROOT / "tools/configs/hip_deployment.json",
+        ROOT / "tools/mmb_prepack.py",
+        ROOT / "tools/mmb_kernels.py",
+        ROOT / "tools/configs/mmb_catalog.json",
+        *sorted((ROOT / "csrc/mmb").rglob("*.cuh")),
         ROOT / "csrc/mmq_core.cuh",
         *sorted((ROOT / "csrc/ck").rglob("*.cuh")),
         *sorted((ROOT / "csrc/vendor/llama_cpp").rglob("*.cuh")),
@@ -168,7 +173,7 @@ def _install(staging: Path, build_input_digest: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--hipcc", type=Path)
-    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--verify-reproducible", action="store_true")
@@ -177,7 +182,7 @@ def main() -> None:
         parser.error("--jobs must be positive")
     hipcc = _hipcc(args.hipcc)
     toolchain = Toolchain.discover()
-    specs = hip_kernel_specs()
+    specs = hip_kernel_specs() + mmb_kernel_specs()
     build_input_digest = _build_input_digest(specs, hipcc, toolchain)
     if args.check:
         if not _current(specs, build_input_digest):

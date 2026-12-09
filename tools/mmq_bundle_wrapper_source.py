@@ -469,8 +469,43 @@ class SplitKReduceConfig:
     """Deterministic reduction over split-contraction partial tiles."""
 
 
+@dataclass(frozen=True)
+class MmbConfig:
+    """One MMB prepacked kernel: a body name and its task geometry.
+
+    It renders through this module only because the source generator and the
+    build tooling are shared. `tools/mmb_kernels.py` owns the category.
+    """
+
+    body: str
+    out_features: int
+    in_features: int
+    threads: int = 128
+    # Written-axis columns one workgroup owns, in sixteen-column tiles.
+    n_tiles: int = 4
+    # Contraction values decoded per barrier, and the shared stages that rotate.
+    k_stage: int = 32
+    stages: int = 2
+    # Rows of the written axis one wave owns, in sixteen-row tiles.
+    m_tiles_per_wave: int = 2
+    # Shared-tile layout: the swizzle chunk in values, its row hash width, and
+    # the unused values at the end of each tile row.
+    swizzle: int = 4
+    grain: int = 0
+    padding: int = 0
+    # Hold every k-tile's A fragments, or one at a time.
+    a_all_k: bool = True
+    # HIP's second `__launch_bounds__` argument: the minimum waves per SIMD the
+    # register allocator has to leave room for.
+    waves_per_eu: int = 2
+
+
 KernelConfig = (
-    ForwardConfig | DenseBackwardConfig | GroupedBackwardConfig | SplitKReduceConfig
+    ForwardConfig
+    | DenseBackwardConfig
+    | GroupedBackwardConfig
+    | SplitKReduceConfig
+    | MmbConfig
 )
 
 
@@ -1628,8 +1663,54 @@ void {symbol}(
     )
 
 
+def _render_mmb(symbol: str, config: MmbConfig) -> str:
+    """Return the source of one MMB prepacked kernel."""
+
+    if config.out_features % 2048 or config.in_features % 512:
+        raise ValueError(
+            f"{symbol}: the MMB bodies are built for the IQ2_S down projection"
+        )
+    return f"""{_PREAMBLE}
+#include "mmb/grouped_mmb.cuh"
+
+// `min_blocks` is inert in this toolchain: the register allocator
+// ignores it, so occupancy here is a property of the body, not the wrapper.
+extern "C" __launch_bounds__({config.threads}, {config.waves_per_eu})
+__global__ void {symbol}(
+        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {{
+    torch_ggml_ops::mmb::{config.body}<
+        {config.stages},
+        {config.k_stage},
+        {config.n_tiles},
+        {config.threads},
+        {config.padding},
+        {config.m_tiles_per_wave},
+        {config.swizzle},
+        {config.grain},
+        {_cpp_bool(config.a_all_k)}>(
+            activations,
+            prepacked,
+            output,
+            task_count,
+            task_experts,
+            task_row_starts,
+            task_row_ends,
+            bytes_per_expert);
+}}
+"""
+
+
 def render_wrapper(symbol: str, config: KernelConfig) -> str:
     """Return one concrete source file with no build-selector macros."""
+    if isinstance(config, MmbConfig):
+        return _render_mmb(symbol, config)
     if isinstance(config, ForwardConfig):
         return _render_forward(symbol, config)
     if isinstance(config, SplitKReduceConfig):

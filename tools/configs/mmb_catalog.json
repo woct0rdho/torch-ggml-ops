@@ -1,0 +1,30 @@
+{
+  "entries": [
+    {
+      "operation": "GroupedForward",
+      "quant_type": "IQ2_S",
+      "out_features": 2048,
+      "in_features": 512,
+      "symbol": "grouped_mmb_forward_iq2_s_n2048_k512",
+      "body": "grouped_mmb_forward_iq2_s_body",
+      "stages": 2,
+      "k_stage": 64,
+      "n_tiles": 4,
+      "swizzle": 16,
+      "grain": 3
+    },
+    {
+      "operation": "GroupedBackward",
+      "quant_type": "IQ2_S",
+      "out_features": 2048,
+      "in_features": 512,
+      "symbol": "grouped_mmb_backward_iq2_s_n2048_k512",
+      "body": "grouped_mmb_backward_iq2_s_body",
+      "stages": 3,
+      "k_stage": 32,
+      "n_tiles": 4,
+      "swizzle": 8,
+      "grain": 4
+    }
+  ]
+}

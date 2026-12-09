@@ -140,7 +140,7 @@ def _install(staging: Path, items: tuple[BundleKernel, ...]) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--hipcc", type=Path)
-    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1))
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("--jobs must be positive")
