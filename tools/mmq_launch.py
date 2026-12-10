@@ -62,8 +62,8 @@ from tools.mmq_hip_plan import (
 )
 from tools.mmq_hip_row_task import (
     GroupedForwardPairRowTaskWorkspace,
-    InstalledGroupedRowTaskSetup,
     RowTaskWorkspace,
+    build_task_bank,
 )
 from tools.mmq_launch_plan import case_geometry, hip_plan
 from tools.mmq_ownership import Ownership
@@ -180,21 +180,13 @@ class Launcher:
             return Launch(self._call(None, None))
         if self.row_tile is None:
             return Launch(self._call(route, None))
-        setup = stack.enter_context(InstalledGroupedRowTaskSetup())
-        tasks = self.tasks_factory.allocate(
+        tasks = build_task_bank(
             self.reference,
-            route_entries=int(route.expert_indices.numel()),
-            # The bound is the deployed bank's expert count, not the route's
-            # group count: the setup kernel rejects every group id at or above
-            # it, and a route names a subset of the bank.
+            route,
             expert_bound=int(self.weights[0].shape[0]),
             row_tile=self.row_tile,
-        )
-        setup.launch(
-            route.expert_indices,
-            route.expert_offsets,
-            tasks,
-            stream=torch.cuda.current_stream().cuda_stream,
+            workspace_type=self.tasks_factory,
+            stack=stack,
         )
         return Launch(self._call(route, tasks), tasks)
 

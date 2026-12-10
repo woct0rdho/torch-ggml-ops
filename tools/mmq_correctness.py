@@ -293,7 +293,7 @@ def _block_rms(quant_type: str, block: bytes) -> float:
     return float(np.sqrt(np.mean(np.square(values.astype(np.float64)))))
 
 
-def _identity_seed(case: DeploymentCase, salt: int = 0) -> int:
+def _identity_seed(case: DeploymentCase, salt) -> int:
     """Identity-derived seed, kept inside int32.
 
     pytest-xdist serializes every test report through execnet, which encodes
@@ -505,7 +505,7 @@ def prepare_case(
         )
     else:
         logical = cached_logical
-    seed = _identity_seed(case, 0x4D4D5100)
+    seed = _identity_seed(case, 0)
     if case.operation in {
         "OrdinaryForward",
         "GroupedForward",

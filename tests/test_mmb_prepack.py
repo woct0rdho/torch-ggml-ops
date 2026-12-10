@@ -1,21 +1,29 @@
-"""The MMB prepack is a byte permutation: no extra bytes and no extra error."""
+"""The MMB prepack is a byte permutation: no extra bytes and no extra error.
+
+Every format the category deploys is checked the same way: the same bytes, the
+exact inverse, and one contiguous tile span per direction.
+"""
 
 import torch
 
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
 from tools.mmb_prepack import (
     IQ2_S_BLOCK_BYTES,
+    IQ2_XXS_BLOCK_BYTES,
+    IQ2_XXS_TILE_ROW_BYTES,
     MMB_TILE_BYTES,
     QK_IQ2_S,
     backward_rows,
     d_plane_bytes,
     forward_rows,
+    iq2_s_prepacked_shape,
     prepack_experts,
     prepack_iq2_s,
+    prepack_iq2_xxs,
     prepacked_bytes,
-    prepacked_shape,
     tile,
     unpack_iq2_s,
+    unpack_iq2_xxs,
 )
 from tools.mmq_bundle_wrapper_source import render_wrapper
 from tools.mmq_hip_kernel_spec import mmb_config
@@ -36,7 +44,7 @@ def test_prepack_preserves_every_byte() -> None:
     canonical = _random_blocks(1, out_features, in_features)[0]
     packed = prepack_iq2_s(canonical, out_features, in_features)
     assert packed.numel() == canonical.numel()
-    assert packed.numel() == prepacked_bytes(1, out_features, in_features)
+    assert packed.numel() == prepacked_bytes(1, out_features, in_features, "IQ2_S")
     assert not torch.equal(packed, canonical)
 
 
@@ -51,8 +59,11 @@ def test_prepack_round_trips_exactly() -> None:
 def test_prepack_is_its_own_permutation_per_expert() -> None:
     out_features, in_features = 2048, 512
     bank = _random_blocks(4, out_features, in_features)
-    packed = prepack_experts(bank, out_features, in_features)
-    assert tuple(packed.shape) == (4, prepacked_bytes(1, out_features, in_features))
+    packed = prepack_experts(bank, out_features, in_features, "IQ2_S")
+    assert tuple(packed.shape) == (
+        4,
+        prepacked_bytes(1, out_features, in_features, "IQ2_S"),
+    )
     for expert in range(4):
         assert torch.equal(
             unpack_iq2_s(packed[expert], out_features, in_features), bank[expert]
@@ -60,22 +71,83 @@ def test_prepack_is_its_own_permutation_per_expert() -> None:
     assert not torch.equal(packed[0], packed[1])
 
 
+def _random_xxs_blocks(experts: int, out_features: int, in_features: int):
+    blocks = out_features * in_features // QK_IQ2_S
+    return torch.randint(
+        0, 256, (experts, blocks * IQ2_XXS_BLOCK_BYTES), dtype=torch.uint8
+    )
+
+
+def test_the_iq2_xxs_prepack_preserves_every_byte_and_round_trips() -> None:
+    out_features, in_features = 512, 2048
+    canonical = _random_xxs_blocks(1, out_features, in_features)[0]
+    packed = prepack_iq2_xxs(canonical, out_features, in_features)
+    assert packed.numel() == canonical.numel()
+    assert packed.numel() == prepacked_bytes(1, out_features, in_features, "IQ2_XXS")
+    assert torch.equal(unpack_iq2_xxs(packed, out_features, in_features), canonical)
+    # A group of thirty-two values is eight contiguous bytes in this format, so
+    # the tile row is a copy of one and the prepack is smaller than IQ2_S's.
+    assert IQ2_XXS_TILE_ROW_BYTES == 8
+    assert prepacked_bytes(1, out_features, in_features, "IQ2_XXS") < (
+        prepacked_bytes(1, out_features, in_features, "IQ2_S")
+    )
+
+
+def test_the_prepack_dispatches_on_the_quantization_type() -> None:
+    out_features, in_features = 512, 2048
+    for quant_type, restore in (
+        ("IQ2_S", unpack_iq2_s),
+        ("IQ2_XXS", unpack_iq2_xxs),
+    ):
+        block_bytes = (
+            IQ2_S_BLOCK_BYTES if quant_type == "IQ2_S" else IQ2_XXS_BLOCK_BYTES
+        )
+        bank = torch.randint(
+            0,
+            256,
+            (3, out_features * in_features // QK_IQ2_S * block_bytes),
+            dtype=torch.uint8,
+        )
+        packed = prepack_experts(bank, out_features, in_features, quant_type)
+        assert tuple(packed.shape) == (
+            3,
+            prepacked_bytes(1, out_features, in_features, quant_type),
+        )
+        for expert in range(3):
+            assert torch.equal(
+                restore(packed[expert], out_features, in_features), bank[expert]
+            )
+
+
+def test_a_key_splits_its_batch_range_between_two_rows() -> None:
+    """The forward's narrow tile serves the small batch and the wide one the rest."""
+
+    small = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 16384)
+    large = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 65536)
+    widest = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 262144)
+    shape_wide = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048)
+    assert small.row_tile == 64
+    assert (large.symbol, widest.symbol) == (shape_wide.symbol, shape_wide.symbol)
+    assert shape_wide.shape_wide
+    assert not small.serves(65536)
+
+
 def test_tile_is_one_contiguous_span_for_both_directions() -> None:
     out_features, in_features = 2048, 512
     canonical = _random_blocks(1, out_features, in_features)[0]
     packed = prepack_iq2_s(canonical, out_features, in_features)
-    assert tuple(prepacked_shape(out_features, in_features)) == (
+    assert tuple(iq2_s_prepacked_shape(out_features, in_features)) == (
         out_features // 16,
         in_features // 32,
         16,
         10,
     )
-    span = tile(packed, out_features, in_features, 16, 32)
+    span = tile(packed, out_features, in_features, 16, 32, "IQ2_S")
     assert span.numel() == MMB_TILE_BYTES == 160
     # Both directions read the same bytes.
     assert torch.equal(
-        forward_rows(packed, out_features, in_features, 16, 32),
-        backward_rows(packed, out_features, in_features, 16, 32),
+        forward_rows(packed, out_features, in_features, 16, 32, "IQ2_S"),
+        backward_rows(packed, out_features, in_features, 16, 32, "IQ2_S"),
     )
     # The span is adjacent in the buffer, not gathered.
     offset = span.data_ptr() - packed.data_ptr()
@@ -88,7 +160,7 @@ def test_tile_is_one_contiguous_span_for_both_directions() -> None:
 def test_a_shape_that_does_not_tile_fails_closed() -> None:
     for out_features, in_features in ((2040, 512), (2048, 480)):
         try:
-            prepacked_bytes(1, out_features, in_features)
+            prepacked_bytes(1, out_features, in_features, "IQ2_S")
         except ValueError:
             continue
         raise AssertionError(f"({out_features}, {in_features}) should not tile")
@@ -101,6 +173,9 @@ def test_the_category_names_the_deployed_bodies() -> None:
         "grouped_mmb_backward_iq2_s_n2048_k512",
         "grouped_mmb_pair_forward_iq2_s_n512_k2048",
         "grouped_mmb_pair_backward_iq2_s_n512_k2048",
+        "grouped_mmb_pair_forward_iq2_xxs_n512_k2048",
+        "grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1",
+        "grouped_mmb_pair_backward_iq2_xxs_n512_k2048",
     }
     for operation, out_features, in_features in (
         ("GroupedForward", 2048, 512),

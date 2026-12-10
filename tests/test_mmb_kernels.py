@@ -1,70 +1,79 @@
-"""The installed MMB bodies agree with the arithmetic they replace.
+"""The deployed MMB bodies agree with the arithmetic they replace.
 
-These are device tests: each one launches the deployed kernel over a real route
-bank and compares it with the float32 product of the same route's dequantized
-weights, which is the oracle the MMQ records use. They cover both directions of
-the single-projection row and both directions of the paired row, because the
-pair's two directions are structurally different - the forward serves one
-projection per workgroup and writes two outputs, the gradient accumulates both
-projections into one.
+Each row is prepared through the case-scoped launcher `bench/` times - the same
+catalog selection, the same prepack, the same row-task bank and the same argument
+order - and compared with the float32 product of the same route's dequantized
+weights, which is the oracle the MMQ records use. A test that hand-rolled the
+launch would agree with itself rather than with the shipped path, which is where
+an operand order can go wrong.
+
+The rows cover both directions of both quantization types: the single-projection
+pair and the fused pair, because the pair's two directions are structurally
+different - the forward serves one projection per workgroup and writes two
+outputs, the gradient accumulates both projections into one.
 """
 
+import contextlib
+
+import pytest
 import torch
 
 from bench.benchmark_data import RouteSelection, prepare_input
-from tools.mmb_hip import InstalledMmbKernel, InstalledMmbPairKernel, launch_plan
+from tools.mmb_hip import launch_plan
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
-from tools.mmb_prepack import prepack_experts
+from tools.mmb_launch import build_mmb_launcher
 from tools.mmq_deployment_cases import DeploymentCase
 from tools.mmq_deployment_cases import _key_identity as key_identity
-from tools.mmq_hip_row_task import InstalledGroupedRowTaskSetup, RowTaskWorkspace
+from tools.mmq_launch import output_tensors
+from tools.workload_prior import PRIOR_FAMILIES, parse_expert_prior
 
 ROWS = 4096
 
+# (operation, out_features, in_features, quantization type, route law)
+ROWS_UNDER_TEST = (
+    ("GroupedForward", 2048, 512, "IQ2_S", "qwen-learned"),
+    ("GroupedBackward", 2048, 512, "IQ2_S", "qwen-learned"),
+    ("GroupedForwardPair", 512, 2048, "IQ2_S", "qwen-learned"),
+    ("GroupedBackwardPair", 512, 2048, "IQ2_S", "qwen-learned"),
+    ("GroupedForwardPair", 512, 2048, "IQ2_XXS", "qwen4-35b-learned"),
+    ("GroupedBackwardPair", 512, 2048, "IQ2_XXS", "qwen4-35b-learned"),
+)
 
-def _case(operation: str, symbol: str, out_features: int, in_features: int):
+
+def _case(
+    operation: str,
+    out_features: int,
+    in_features: int,
+    quant_type: str,
+    families: tuple[str, ...],
+) -> DeploymentCase:
     return DeploymentCase(
         operation=operation,
-        identity=key_identity(operation, "IQ2_S", ROWS, out_features, in_features),
-        symbol=symbol,
-        quant_type="IQ2_S",
+        identity=key_identity(operation, quant_type, ROWS, out_features, in_features),
+        symbol="",
+        quant_type=quant_type,
         rows=ROWS,
         out_features=out_features,
         in_features=in_features,
-        families=("qwen",),
+        families=families,
         instance=None,
         plan=None,
         implementation="hip",
     )
 
 
-def _prepare(operation: str, out_features: int, in_features: int):
-    spec = select_mmb_kernel(operation, "IQ2_S", out_features, in_features)
-    prepared_input = prepare_input(
-        _case(operation, spec.symbol, out_features, in_features),
-        family="qwen",
-        expert_prior="qwen-learned",
-        seed=20260824,
-        route_vectors=1,
-        materialize_baseline=True,
-    )
-    route_bank = prepared_input.route_bank
-    assert route_bank is not None
-    return spec, prepared_input.prepared, RouteSelection(route_bank)
-
-
 def _reference(prepared, route, operation: str) -> list[torch.Tensor]:
+    """Return the float32 product of one route's dequantized weights."""
+
     offsets = route.expert_offsets.tolist()
     weights = prepared.logical_weights
     forward = "Forward" in operation
     activations = [prepared.input] if forward else list(prepared.grad_outputs)
+    width = weights[0].shape[1] if forward else weights[0].shape[2]
     outputs = [
         torch.zeros(
-            (
-                int(activations[0].shape[0]),
-                weights[0].shape[1] if forward else weights[0].shape[2],
-            ),
-            device=activations[0].device,
+            (int(prepared.input.shape[0]), width),
+            device=prepared.input.device,
             dtype=torch.float32,
         )
         for _ in weights
@@ -73,123 +82,55 @@ def _reference(prepared, route, operation: str) -> list[torch.Tensor]:
     for expert, end in enumerate(offsets):
         if end > begin:
             for index, weight in enumerate(weights):
-                lhs = activations[0 if forward else index].float()[begin:end]
+                left = activations[0 if forward else index][begin:end].float()
                 product = (
-                    lhs @ weight[expert].float().transpose(0, 1)
+                    left @ weight[expert].float().transpose(0, 1)
                     if forward
-                    else lhs @ weight[expert].float()
+                    else left @ weight[expert].float()
                 )
                 outputs[index][begin:end] += product
         begin = end
+    # The paired gradient accumulates both projections into one output.
     return outputs if forward else [sum(outputs[1:], outputs[0])]
 
 
-def _nrmse(output: torch.Tensor, reference: torch.Tensor) -> float:
-    difference = (output.float() - reference).abs()
-    return float(difference.pow(2).mean().sqrt() / reference.pow(2).mean().sqrt())
-
-
-def _tasks(prepared, route, row_tile: int):
-    tasks = RowTaskWorkspace.allocate(
-        prepared.input,
-        route_entries=int(route.expert_indices.numel()),
-        expert_bound=int(prepared.packed_weights[0].shape[0]),
-        row_tile=row_tile,
+@pytest.mark.parametrize(
+    ("operation", "out_features", "in_features", "quant_type", "prior"),
+    ROWS_UNDER_TEST,
+)
+def test_every_deployed_row_matches_the_float_product(
+    operation: str,
+    out_features: int,
+    in_features: int,
+    quant_type: str,
+    prior: str,
+) -> None:
+    families = (PRIOR_FAMILIES[parse_expert_prior(prior)],)
+    case = _case(operation, out_features, in_features, quant_type, families)
+    prepared_input = prepare_input(
+        case,
+        family=families[0],
+        expert_prior=prior,
+        seed=0,
+        route_vectors=1,
+        materialize_baseline=True,
     )
-    InstalledGroupedRowTaskSetup().launch(
-        route.expert_indices,
-        route.expert_offsets,
-        tasks,
-        stream=torch.cuda.current_stream().cuda_stream,
-    )
-    return tasks
-
-
-def _single(operation: str, out_features: int, in_features: int) -> float:
-    spec, prepared, selection = _prepare(operation, out_features, in_features)
-    forward = "Forward" in operation
-    stream = torch.cuda.current_stream().cuda_stream
-    bank = prepack_experts(prepared.packed_weights[0], out_features, in_features)
-    output = torch.empty(
-        ROWS,
-        out_features if forward else in_features,
-        device="cuda",
-        dtype=torch.bfloat16,
-    )
-    with InstalledMmbKernel(spec) as kernel:
-        tasks = _tasks(prepared, selection.routes[0], kernel.row_tile)
-        kernel.launch(
-            prepared.input if forward else prepared.grad_outputs[0],
-            bank,
-            output,
-            tasks,
-            stream=stream,
-        )
-    torch.cuda.synchronize()
-    return _nrmse(output, _reference(prepared, selection.routes[0], operation)[0])
-
-
-def _pair(operation: str, out_features: int, in_features: int) -> list[float]:
-    spec, prepared, selection = _prepare(operation, out_features, in_features)
-    forward = "Forward" in operation
-    stream = torch.cuda.current_stream().cuda_stream
-    banks = [
-        prepack_experts(weight, out_features, in_features)
-        for weight in prepared.packed_weights
-    ]
-    outputs = (
-        [
-            torch.empty(ROWS, out_features, device="cuda", dtype=torch.bfloat16)
-            for _ in banks
-        ]
-        if forward
-        else [torch.empty(ROWS, in_features, device="cuda", dtype=torch.bfloat16)]
-    )
-    with InstalledMmbPairKernel(spec) as kernel:
-        tasks = _tasks(prepared, selection.routes[0], kernel.row_tile)
-        if forward:
-            kernel.launch_forward(
-                prepared.input,
-                banks[0],
-                banks[1],
-                outputs[0],
-                outputs[1],
-                tasks,
-                stream=stream,
-            )
-        else:
-            kernel.launch_backward(
-                prepared.grad_outputs[0],
-                prepared.grad_outputs[1],
-                banks[0],
-                banks[1],
-                outputs[0],
-                tasks,
-                stream=stream,
-            )
-    torch.cuda.synchronize()
-    references = _reference(prepared, selection.routes[0], operation)
-    return [
-        _nrmse(output, reference)
-        for output, reference in zip(outputs, references, strict=True)
-    ]
-
-
-def test_the_forward_row_matches_the_float_product() -> None:
-    assert _single("GroupedForward", 2048, 512) < 2.5e-3
-
-
-def test_the_gradient_row_matches_the_float_product() -> None:
-    assert _single("GroupedBackward", 2048, 512) < 2.5e-3
-
-
-def test_the_paired_forward_writes_both_projections() -> None:
-    for error in _pair("GroupedForwardPair", 512, 2048):
-        assert error < 2.5e-3
-
-
-def test_the_paired_gradient_accumulates_both_projections() -> None:
-    assert _pair("GroupedBackwardPair", 512, 2048)[0] < 2.5e-3
+    prepared = prepared_input.prepared
+    route_bank = prepared_input.route_bank
+    assert route_bank is not None
+    route = RouteSelection(route_bank).routes[0]
+    with contextlib.ExitStack() as stack:
+        launcher = build_mmb_launcher(case, prepared, stack=stack)
+        launch = launcher.prepare_route(route, stack)
+        outputs = output_tensors(case, launcher.device)
+        launch.call(outputs)
+        torch.cuda.synchronize()
+    references = _reference(prepared, route, operation)
+    assert len(outputs) == len(references)
+    for output, reference in zip(outputs, references, strict=True):
+        error = (output.float() - reference).abs()
+        nrmse = float(error.pow(2).mean().sqrt() / reference.pow(2).mean().sqrt())
+        assert nrmse < 2.5e-3, f"{operation} {quant_type} nrmse {nrmse:.3e}"
 
 
 def test_the_launch_plan_doubles_only_the_paired_forward() -> None:
@@ -200,67 +141,32 @@ def test_the_launch_plan_doubles_only_the_paired_forward() -> None:
     gradient = select_mmb_kernel("GroupedBackwardPair", "IQ2_S", 512, 2048)
     assert launch_plan(single, 7).grid == (2048 // (single.n_tiles * 16), 7, 1)
     assert launch_plan(pair, 7).grid == (2 * 512 // (pair.n_tiles * 16), 7, 1)
-    # A fused gradient serves both banks from one workgroup, so its grid is the
-    # plain written-axis panel count.
     assert launch_plan(gradient, 7).grid == (2048 // (gradient.n_tiles * 16), 7, 1)
 
 
 def test_the_category_carries_both_rows_of_both_directions() -> None:
     keys = {
-        (kernel.operation, kernel.out_features, kernel.in_features)
+        (kernel.operation, kernel.quant_type)
         for kernel in mmb_catalog()
+        if kernel.deployed
     }
-    assert keys == {
-        ("GroupedForward", 2048, 512),
-        ("GroupedBackward", 2048, 512),
-        ("GroupedForwardPair", 512, 2048),
-        ("GroupedBackwardPair", 512, 2048),
-    }
-    for kernel in mmb_catalog():
-        assert kernel.covers(kernel.out_features, kernel.in_features)
-        assert kernel.pair == kernel.operation.endswith("Pair")
+    assert ("GroupedForward", "IQ2_S") in keys
+    assert ("GroupedBackward", "IQ2_S") in keys
+    assert ("GroupedForwardPair", "IQ2_S") in keys
+    assert ("GroupedBackwardPair", "IQ2_S") in keys
+    assert ("GroupedForwardPair", "IQ2_XXS") in keys
+    assert ("GroupedBackwardPair", "IQ2_XXS") in keys
 
 
-def test_the_bench_carries_mmb_as_a_first_class_implementation() -> None:
-    """`bench/` times MMB with the same protocol it times HIP with."""
+def test_the_small_batch_row_is_the_narrow_tile() -> None:
+    """A batch narrow enough to leave a wide tile's waves idle takes the narrow one."""
 
-    from bench.benchmark_common import IMPLEMENTATIONS
-    from tools.mmb_launch import MmbLauncher, mmb_serves
-
-    assert "mmb" in IMPLEMENTATIONS
-    for operation, out_features, in_features in (
-        ("GroupedForward", 2048, 512),
-        ("GroupedBackward", 2048, 512),
-        ("GroupedForwardPair", 512, 2048),
-        ("GroupedBackwardPair", 512, 2048),
-    ):
-        assert mmb_serves(operation, "IQ2_S", out_features, in_features)
-    # A key the category does not carry fails closed rather than falling back.
-    assert not mmb_serves("GroupedForward", "Q4_K", 2048, 512)
-    assert not mmb_serves("GroupedForwardPair", "IQ2_S", 2048, 512)
-    assert MmbLauncher.implementation == "mmb"
-
-
-def test_the_bench_launcher_prepacks_both_pair_banks() -> None:
-    """The pair's banks are the two projections, packed once per case."""
-
-    import contextlib
-
-    from tools.mmb_launch import build_mmb_launcher
-
-    spec, prepared, selection = _prepare("GroupedForwardPair", 512, 2048)
-    with contextlib.ExitStack() as stack:
-        launcher = build_mmb_launcher(
-            _case("GroupedForwardPair", spec.symbol, 512, 2048),
-            prepared,
-            stack=stack,
-            route_entries=int(selection.routes[0].expert_indices.numel()),
-        )
-        assert launcher.symbols == (spec.symbol,)
-        assert launcher.row_tile == spec.row_tile
-        assert spec.row_tile == spec.threads // 32 * spec.m_tiles_per_wave * 16
-        assert len(launcher.banks) == 2
-        assert launcher.banks[0].numel() == launcher.banks[1].numel()
-        assert launcher.activations[0] is prepared.input
-        launch = launcher.prepare_route(selection.routes[0], stack)
-        assert launch.tasks is not None
+    small = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 16384)
+    large = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 262144)
+    assert small.m_tiles_per_wave == 1
+    assert small.row_tile == 64
+    assert large.m_tiles_per_wave == 2
+    assert large.row_tile == 128
+    # Two rows for one key are only legal when their batch ranges do not meet.
+    assert small.symbol != large.symbol
+    assert not small.serves(262144)

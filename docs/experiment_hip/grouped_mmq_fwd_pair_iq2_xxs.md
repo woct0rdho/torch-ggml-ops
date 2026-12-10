@@ -13,8 +13,11 @@ Every row below is measured at the clock state required by `~/ComfyUI-FeatherOps
 | 1 | `2 x (12288,2048,4096)` | 11.48 | 2.119x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j64` |
 | 4 | `2 x (49152,2048,4096)` | 19.17 | 1.613x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j80` |
 | 16 | `2 x (196608,2048,4096)` | 23.17 | 1.470x | `grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j80` |
+| 1 (Qwen4-35B) | `2 x (16384,512,2048)` | 14.86 | 2.282x | `grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64` |
+| 4 (Qwen4-35B) | `2 x (65536,512,2048)` | 20.20 | 1.713x | `grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64` |
+| 16 (Qwen4-35B) | `2 x (262144,512,2048)` | 22.84 | 1.337x | `grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64` |
 
-Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: the `deepseek-learned` law, 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls. Activation quantization stays outside the timed window.
+Measured at the pinned `2500 MHz` clock with `bench/`'s current protocol: 60 route partitions per case, `30` repeats over `2` blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER gmm calls. Activation quantization stays outside the timed window. The first three rows carry the `deepseek-learned` law at the DeepSeek gate/up shape `2 x (R,2048,4096)`. The three Qwen4-35B rows carry the `qwen4-35b-learned` law at the Qwen decoder gate/up shape `2 x (R,512,2048)`, and they are the same three shapes the paired gradient record carries.
 
 The fused body is `1.4-5.0 %` ahead of the per-projection composition on the same partitions and `1.47-2.12x` ahead of AITER. The tile split also moved: screening the fused bodies at every route puts the J80 tile ahead from `49152` rows on (`86.36` against `89.34 ms` at B4, `284.6` against `306.7 ms` at B16) and J64 ahead at `12288` (`36.51` against `38.63 ms`), so the routed rule now takes J80 at both larger routes instead of only the largest.
 

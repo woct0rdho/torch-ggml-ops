@@ -7,10 +7,11 @@ walking. The workspace is the only allocation the row-task path needs. Its
 capacity covers every valid expert partition of the aggregate row count.
 """
 
+import contextlib
 import ctypes
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Self
+from typing import Any, Self
 
 import torch
 
@@ -85,6 +86,41 @@ class RowTaskWorkspace:
             aggregate_rows,
             expert_bound,
         )
+
+
+def build_task_bank(
+    reference: torch.Tensor,
+    route: Any,
+    *,
+    expert_bound: int,
+    row_tile: int,
+    workspace_type: type[RowTaskWorkspace],
+    stack: contextlib.ExitStack,
+) -> RowTaskWorkspace:
+    """Return the device row-task bank for one route, in the caller's stack.
+
+    Every family that reads a task bank - the HIP bodies and the prepacked ones -
+    allocates it here, so the expert bound and the row tile cannot drift between
+    them. The bound is the deployed bank's expert count, not the route's group
+    count: the setup kernel drops every group whose id is at or above it, and a
+    route names a subset of the bank. `workspace_type` stays the caller's choice
+    because a paired kernel caps its tile lower than the general one.
+    """
+
+    setup = stack.enter_context(InstalledGroupedRowTaskSetup())
+    tasks = workspace_type.allocate(
+        reference,
+        route_entries=int(route.expert_indices.numel()),
+        expert_bound=expert_bound,
+        row_tile=row_tile,
+    )
+    setup.launch(
+        route.expert_indices,
+        route.expert_offsets,
+        tasks,
+        stream=torch.cuda.current_stream().cuda_stream,
+    )
+    return tasks
 
 
 class InstalledGroupedRowTaskSetup(_HIPModule):

@@ -138,7 +138,7 @@ def mmb_config(kernel) -> MmbConfig:
     return MmbConfig(
         body=kernel.body,
         pair=kernel.pair,
-        forward="Forward" in kernel.operation,
+        forward=kernel.forward,
         out_features=kernel.out_features,
         in_features=kernel.in_features,
         threads=kernel.threads,

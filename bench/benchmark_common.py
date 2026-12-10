@@ -14,7 +14,7 @@ from typing import cast
 import torch
 
 from tools.mmq_deployment_cases import DeploymentCase, public_deployment_cases
-from tools.workload_prior import EXPERT_PRIOR_NAMES
+from tools.workload_prior import EXPERT_PRIOR_NAMES, PRIOR_FAMILIES
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,8 @@ OPERATIONS = {
 # The direct implementations `bench/` can time beside the control.
 # `mmb` is the prepacked family: a separate catalog, the same protocol.
 IMPLEMENTATIONS = ("baseline", "hip", "ggtensile", "mmb")
+# The routed workload families, in the order the registry declares their laws.
+MODEL_FAMILIES = tuple(dict.fromkeys(PRIOR_FAMILIES.values()))
 
 
 @dataclass(frozen=True)
@@ -68,7 +70,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model-family",
-        choices=("qwen", "qwen3.8", "qwen4-35b", "deepseek"),
+        # The workload registry owns the families, because each one carries a
+        # fitted law and a set of deployed keys. A copy here would refuse a family
+        # the registry knows.
+        choices=MODEL_FAMILIES,
         required=True,
     )
     parser.add_argument("--output", type=Path, required=True)
@@ -105,7 +110,7 @@ def parse_args() -> argparse.Namespace:
         help="repeat the sample loop, flipping the starting order per block",
     )
     parser.add_argument("--launches-per-sample", type=int, default=1)
-    parser.add_argument("--seed", type=int, default=20260824)
+    parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
     spec = OPERATIONS[args.operation]
     if len(args.implementations) != 2 or len(set(args.implementations)) != 2:

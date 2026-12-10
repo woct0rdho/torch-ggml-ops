@@ -1,6 +1,8 @@
-// MMB: bf16 WMMA in both directions over the prepacked IQ2_S layout. The
-// forward and the input gradient differ only in which weight axis the loop
-// walks, so one body covers both. The format is `tools/mmb_prepack.py`.
+// MMB: bf16 WMMA in both directions over a prepacked IQ2 layout. The forward
+// and the input gradient differ only in which weight axis the loop walks, so one
+// body covers both, and the quantization type is a format trait of the same
+// body: IQ2_S needs ten bytes per thirty-two values and IQ2_XXS needs eight. The
+// formats are `tools/mmb_prepack.py`.
 
 #pragma once
 
@@ -9,6 +11,7 @@
 #include "ck/bf16_wmma.cuh"
 #include "ck/mmq_backward.cuh"
 #include "vendor/llama_cpp/iq2_s_grid.cuh"
+#include "vendor/llama_cpp/iq2_xxs_grid.cuh"
 
 namespace torch_ggml_ops::mmb {
 
@@ -19,25 +22,27 @@ using torch_ggml_ops::ck::f32_accumulator;
 using torch_ggml_ops::ck::fragment_data;
 using torch_ggml_ops::ck::wmma_f32_16x16x16_bf16;
 
-// One prepacked tile is 16 weight rows by 32 weight columns of one IQ2_S row,
-// ten bytes per row: four grid indices, four sign bytes, one high-bit byte and
-// one scale-nibble byte.
+// One prepacked tile is 16 weight rows by 32 weight columns, which is one
+// thirty-two value group of each row. The group's bytes are what differ between
+// the quantization types: IQ2_S gathers them from three fields of its block into
+// ten bytes, IQ2_XXS keeps them in eight contiguous bytes.
 static constexpr int MMB_TILE_ROWS = 16;
 static constexpr int MMB_TILE_VALUES = 32;
-static constexpr int MMB_TILE_ROW_BYTES = 10;
-static constexpr int MMB_TILE_BYTES = MMB_TILE_ROWS * MMB_TILE_ROW_BYTES;
+static constexpr int MMB_IQ2_S = 0;
+static constexpr int MMB_IQ2_XXS = 1;
 
-// Sixteen values of one prepacked tile row. This is `decode_iq2_s_group_16`
-// applied to permuted bytes, so the values are bit-identical to the canonical
-// decode of the same weights.
-static __device__ __forceinline__ void mmb_decode_row_half(
+// Sixteen values of one prepacked IQ2_S tile row, ten bytes per row: four grid
+// indices, four sign bytes, one high-bit byte and one scale-nibble byte. This is
+// `decode_iq2_s_group_16` applied to permuted bytes, so the values are
+// bit-identical to the canonical decode of the same weights.
+static __device__ __forceinline__ void mmb_decode_iq2_s_row_half(
         const char * __restrict__ tile,
         int row_in_tile,
         uint16_t d_bits,
         int half,
         __hip_bfloat16 * values) {
     const auto * bytes = reinterpret_cast<const uint8_t *>(tile) +
-        row_in_tile * MMB_TILE_ROW_BYTES;
+        row_in_tile * 10;
     const uint32_t qh = bytes[8];
     const uint32_t scales = bytes[9];
     const float d = __half2float(__ushort_as_half(d_bits));
@@ -71,6 +76,77 @@ static __device__ __forceinline__ void mmb_decode_row_half(
     }
 }
 
+// Sixteen values of one prepacked IQ2_XXS tile row, eight bytes per row: four
+// grid indices and one thirty-two bit word holding four seven-bit sign codes and
+// the scale nibble. A group's eight bytes are contiguous in the canonical block,
+// so this row is a copy rather than a gather. This is `decode_iq2_xxs_group_16`
+// applied to permuted bytes, so the values are bit-identical to the canonical
+// decode of the same weights.
+static __device__ __forceinline__ void mmb_decode_iq2_xxs_row_half(
+        const char * __restrict__ tile,
+        int row_in_tile,
+        uint16_t d_bits,
+        int half,
+        __hip_bfloat16 * values) {
+    const auto * bytes = reinterpret_cast<const uint8_t *>(tile) +
+        row_in_tile * 8;
+    const uint64_t row = *reinterpret_cast<const uint64_t *>(bytes);
+    const uint32_t sign_word = static_cast<uint32_t>(row >> 32);
+    const float d = __half2float(__ushort_as_half(d_bits));
+    // The scale nibble covers thirty-two values, so both halves read the same
+    // one, and the four sign codes are seven bits each in the word above.
+    const float db = d *
+        (0.5f + static_cast<float>(sign_word >> 28)) * 0.25f;
+#pragma unroll
+    for (int part = 0; part < 2; ++part) {
+        const int group = 2 * half + part;
+        // A seven-bit code is a sign pattern, and the eighth sign is its parity:
+        // `unpack_ksigns`, which is what the canonical decode of this type does.
+        const uint32_t code = (sign_word >> (7 * group)) & 0x7fu;
+        const uint32_t signs = code ^ ((__popc(code) & 1u) << 7);
+        const int grid_index =
+            static_cast<int>((row >> (8 * group)) & 0xffu);
+        const uint64_t grid = iq2xxs_grid[grid_index];
+        // Split so an extraction from the upper half is a 32-bit shift.
+        const uint32_t grid_low = static_cast<uint32_t>(grid);
+        const uint32_t grid_high = static_cast<uint32_t>(grid >> 32);
+#pragma unroll
+        for (int index = 0; index < 8; ++index) {
+            const uint32_t word = index < 4 ? grid_low : grid_high;
+            const uint32_t magnitude =
+                (word >> (8 * (index & 3))) & 0xffu;
+            // Negation is exact, so this is the same value as multiplying the
+            // magnitude by a signed one, without the integer multiply.
+            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
+            values[8 * part + index] =
+                __float2bfloat16(scaled * static_cast<float>(magnitude));
+        }
+    }
+}
+
+// The format the body decodes. A tile row is one thirty-two value group.
+template <int QUANT> struct mmb_format;
+
+template <> struct mmb_format<MMB_IQ2_S> {
+    static constexpr int TILE_ROW_BYTES = 10;
+
+    static __device__ __forceinline__ void decode_row_half(
+            const char * __restrict__ tile, int row_in_tile, uint16_t d_bits,
+            int half, __hip_bfloat16 * values) {
+        mmb_decode_iq2_s_row_half(tile, row_in_tile, d_bits, half, values);
+    }
+};
+
+template <> struct mmb_format<MMB_IQ2_XXS> {
+    static constexpr int TILE_ROW_BYTES = 8;
+
+    static __device__ __forceinline__ void decode_row_half(
+            const char * __restrict__ tile, int row_in_tile, uint16_t d_bits,
+            int half, __hip_bfloat16 * values) {
+        mmb_decode_iq2_xxs_row_half(tile, row_in_tile, d_bits, half, values);
+    }
+};
+
 // The tile's parameters are `(ROWS, COLUMNS)`, so these arguments hand the
 // body's written extent to the tile's row count and its stage depth to the tile
 // row. Swapping them still compiles and still reads back for the forward, and
@@ -79,7 +155,10 @@ template <int COLUMNS, int K_STAGE, int PADDING, int SWIZZLE, int GRAIN>
 using mmb_tile = torch_ggml_ops::ck::backward_shared_b_tile<
     COLUMNS, K_STAGE, PADDING, SWIZZLE, GRAIN>;
 
-struct mmb_geometry {
+template <int QUANT> struct mmb_geometry {
+    static constexpr int TILE_ROW_BYTES = mmb_format<QUANT>::TILE_ROW_BYTES;
+    static constexpr int TILE_BYTES = MMB_TILE_ROWS * TILE_ROW_BYTES;
+
     // One expert's buffer is the `d` plane then the `q` plane.
     int out_features;
     int in_features;
@@ -101,11 +180,15 @@ struct mmb_geometry {
         const int columns = in_features / MMB_TILE_VALUES;
         const int index = (row / MMB_TILE_ROWS) * columns +
             (column / MMB_TILE_VALUES);
-        return expert + d_plane_bytes() + index * MMB_TILE_BYTES;
+        return expert + d_plane_bytes() + index * TILE_BYTES;
     }
 };
 
-// The MMB body. `FORWARD` selects the direction. Everything else is shared.
+// The MMB body. `FORWARD` selects the direction and `QUANT` the prepacked
+// format. Everything else is the geometry, and every parameter is named by the
+// wrapper that instantiates the body - none of them is defaulted, because a
+// body built with the wrong geometry or format is a different kernel and not a
+// quieter one.
 //
 // forward:  out[rows, out_features] = x[rows, in_features] @ w^T
 // backward: out[rows, in_features] = grad[rows, out_features] @ w
@@ -116,19 +199,20 @@ template <
     bool FORWARD,
     int OUT_FEATURES,
     int IN_FEATURES,
-    int STAGES = 2,
-    bool SKIP_INACTIVE_M = true,
-    int K_STAGE = 32,
-    int N_TILES = 4,
-    int THREADS = 128,
-    int PADDING = 0,
-    int M_TILES_PER_WAVE = 2,
-    int SWIZZLE = 16,
-    int GRAIN = 4,
-    bool A_ALL_K = true,
-    int BANKS = 1,
-    bool BANK_IN_GRID = false,
-    bool SEQUENTIAL = false>
+    int STAGES,
+    bool SKIP_INACTIVE_M,
+    int K_STAGE,
+    int N_TILES,
+    int THREADS,
+    int PADDING,
+    int M_TILES_PER_WAVE,
+    int SWIZZLE,
+    int GRAIN,
+    bool A_ALL_K,
+    int BANKS,
+    bool BANK_IN_GRID,
+    bool SEQUENTIAL,
+    int QUANT>
 static __device__ __forceinline__ void grouped_mmb_body(
         const __hip_bfloat16 * __restrict__ activations_first,
         const __hip_bfloat16 * __restrict__ activations_second,
@@ -164,7 +248,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
     const int expert = task_experts[task];
     const int row_start = task_row_starts[task];
     const int row_end = task_row_ends[task];
-    const mmb_geometry geometry{OUT_FEATURES, IN_FEATURES};
+    const mmb_geometry<QUANT> geometry{OUT_FEATURES, IN_FEATURES};
 
     // A pair either serves one projection per workgroup, with the bank in the
     // fastest grid axis so the two banks are co-scheduled tile by tile, or
@@ -284,7 +368,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
         }
         const char * expert = bank_weight[decode_bank];
         __hip_bfloat16 values[16];
-        mmb_decode_row_half(
+        mmb_format<QUANT>::decode_row_half(
             geometry.tile(expert, weight_row, weight_column),
             weight_row % MMB_TILE_ROWS,
             geometry.d_bits(expert, weight_row, weight_column), half, values);
@@ -326,7 +410,8 @@ static __device__ __forceinline__ void grouped_mmb_body(
         __hip_bfloat16 values[16];
 #pragma unroll
         for (int half = 0; half < HALVES_PER_SLOT; ++half) {
-            mmb_decode_row_half(source, row_in_tile, d_bits, half, values);
+            mmb_format<QUANT>::decode_row_half(
+                source, row_in_tile, d_bits, half, values);
             store_values(
                 slot * HALVES_PER_SLOT + half, values,
                 tiles[decode_bank][stage]);
@@ -528,7 +613,8 @@ static __device__ __forceinline__ void grouped_mmb_forward_iq2_s_body(
         int64_t bytes_per_expert) {
     grouped_mmb_body<
         true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
-        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ2_S>(
             activations, activations, prepacked, prepacked, output, output,
             task_count, task_experts, task_row_starts, task_row_ends,
             bytes_per_expert);
@@ -549,7 +635,8 @@ static __device__ __forceinline__ void grouped_mmb_backward_iq2_s_body(
         int64_t bytes_per_expert) {
     grouped_mmb_body<
         false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
-        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ2_S>(
             activations, activations, prepacked, prepacked, output, output,
             task_count, task_experts, task_row_starts, task_row_ends,
             bytes_per_expert);
@@ -575,7 +662,8 @@ static __device__ __forceinline__ void grouped_mmb_pair_forward_iq2_s_body(
         int64_t bytes_per_expert) {
     grouped_mmb_body<
         true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
-        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, true>(
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, true,
+        false, MMB_IQ2_S>(
             activations, activations, prepacked_first, prepacked_second,
             output_first, output_second, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);
@@ -601,7 +689,8 @@ static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_s_body(
         int64_t bytes_per_expert) {
     grouped_mmb_body<
         false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
-        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false>(
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false,
+        false, MMB_IQ2_S>(
             first_grad_output, second_grad_output, prepacked_first,
             prepacked_second, output, output, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);
@@ -631,6 +720,101 @@ static __device__ __forceinline__ void
         false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
         THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false,
         true>(
+            first_grad_output, second_grad_output, prepacked_first,
+            prepacked_second, output, output, task_count, task_experts,
+            task_row_starts, task_row_ends, bytes_per_expert);
+}
+
+// The IQ2_XXS instantiations. The format is a template argument of the body and
+// the catalog row names the body, so the rendered kernel and the prepack the
+// row declares cannot disagree about the byte layout.
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_forward_iq2_xxs_body(
+        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ2_XXS>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
+}
+
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_backward_iq2_xxs_body(
+        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ2_XXS>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
+}
+
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_pair_forward_iq2_xxs_body(
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        const __hip_bfloat16 * __restrict__ activations,
+        __hip_bfloat16 * __restrict__ output_first,
+        __hip_bfloat16 * __restrict__ output_second,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, true,
+        false, MMB_IQ2_XXS>(
+            activations, activations, prepacked_first, prepacked_second,
+            output_first, output_second, task_count, task_experts,
+            task_row_starts, task_row_ends, bytes_per_expert);
+}
+
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_xxs_body(
+        const __hip_bfloat16 * __restrict__ first_grad_output,
+        const __hip_bfloat16 * __restrict__ second_grad_output,
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false,
+        false, MMB_IQ2_XXS>(
             first_grad_output, second_grad_output, prepacked_first,
             prepacked_second, output, output, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);

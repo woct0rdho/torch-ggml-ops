@@ -19,18 +19,8 @@ import torch
 from tools.mmb_hip import InstalledMmbKernel, InstalledMmbPairKernel
 from tools.mmb_kernels import MmbKernel, mmb_catalog, select_mmb_kernel
 from tools.mmb_prepack import prepack_experts
-from tools.mmq_hip_row_task import InstalledGroupedRowTaskSetup, RowTaskWorkspace
+from tools.mmq_hip_row_task import RowTaskWorkspace, build_task_bank
 from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object
-
-
-def _forward(operation: str) -> bool:
-    """Return whether an operation is a forward projection.
-
-    `GroupedForwardPair` ends with "Pair", so the direction is a substring test
-    rather than a suffix one - the same rule the launcher and the renderer use.
-    """
-
-    return "Forward" in operation
 
 
 @dataclass(frozen=True)
@@ -58,7 +48,11 @@ class MmbLauncher:
     activations: tuple
     reference: Any
     device: Any
-    workspace: Any = None
+    # The task workspace the launch allocates, beside the HIP family's choice of
+    # the same field. Every deployed MMB body reads one route's task bank, so the
+    # prepacked family always uses the general workspace.
+    workspace_type: type[RowTaskWorkspace]
+    workspace: Any
 
     @property
     def operation(self) -> str:
@@ -83,18 +77,13 @@ class MmbLauncher:
     def prepare_route(self, route: Any, stack: contextlib.ExitStack) -> MmbLaunch:
         """Return the launch for one route bank, building its task bank."""
 
-        setup = stack.enter_context(InstalledGroupedRowTaskSetup())
-        tasks = RowTaskWorkspace.allocate(
+        tasks = build_task_bank(
             self.reference,
-            route_entries=int(route.expert_indices.numel()),
+            route,
             expert_bound=int(self.banks[0].shape[0]),
             row_tile=self.row_tile,
-        )
-        setup.launch(
-            route.expert_indices,
-            route.expert_offsets,
-            tasks,
-            stream=self._stream(),
+            workspace_type=self.workspace_type,
+            stack=stack,
         )
         return MmbLaunch(self._call(tasks), tasks)
 
@@ -106,7 +95,7 @@ class MmbLauncher:
 
         stream = self._stream()
         module = self.module
-        if self.case.operation == "GroupedForwardPair":
+        if self.spec.pair and self.spec.forward:
 
             def call(outputs: tuple) -> None:
                 module.launch_forward(
@@ -119,7 +108,7 @@ class MmbLauncher:
                     stream=stream,
                 )
 
-        elif self.case.operation == "GroupedBackwardPair":
+        elif self.spec.pair:
 
             def call(outputs: tuple) -> None:
                 module.launch_backward(
@@ -146,18 +135,6 @@ class MmbLauncher:
         return call
 
 
-def mmb_serves(
-    operation: str, quant_type: str, out_features: int, in_features: int
-) -> bool:
-    """Return whether the MMB category carries a row for one key."""
-
-    try:
-        select_mmb_kernel(operation, quant_type, out_features, in_features)
-    except ValueError:
-        return False
-    return True
-
-
 def build_mmb_launcher(
     case: Any,
     prepared: Any,
@@ -170,13 +147,18 @@ def build_mmb_launcher(
     """Build the case-scoped launch plan for the MMB implementation.
 
     `route_entries` is accepted for signature compatibility with the HIP builder
-    and unused: the MMB row is selected by the shape key alone, and the task bank
+    and unused: the MMB row is selected by the shape key and the case's row count,
+    because a key can split its batch range across two bodies, and the task bank
     is sized per route in `prepare_route`.
     """
 
     try:
         spec = select_mmb_kernel(
-            case.operation, case.quant_type, case.out_features, case.in_features
+            case.operation,
+            case.quant_type,
+            case.out_features,
+            case.in_features,
+            case.rows,
         )
     except ValueError as error:
         served = ", ".join(
@@ -189,16 +171,14 @@ def build_mmb_launcher(
             f"Its rows are {served}"
         ) from error
     code_object = _resolve_code_object(root, spec.symbol) if root is not None else None
-    forward = _forward(case.operation)
-    paired = case.operation.endswith("Pair")
-    module_type = InstalledMmbPairKernel if paired else InstalledMmbKernel
+    module_type = InstalledMmbPairKernel if spec.pair else InstalledMmbKernel
     module = stack.enter_context(module_type(spec, code_object))
     banks = tuple(
-        prepack_experts(weight, case.out_features, case.in_features)
+        prepack_experts(weight, case.out_features, case.in_features, case.quant_type)
         for weight in prepared.packed_weights
     )
-    activations = (prepared.input,) if forward else tuple(prepared.grad_outputs)
-    reference = prepared.input if forward else prepared.grad_outputs[0]
+    activations = (prepared.input,) if spec.forward else tuple(prepared.grad_outputs)
+    reference = prepared.input if spec.forward else prepared.grad_outputs[0]
     return MmbLauncher(
         case=case,
         spec=spec,
@@ -207,5 +187,6 @@ def build_mmb_launcher(
         activations=activations,
         reference=reference,
         device=reference.device,
+        workspace_type=RowTaskWorkspace,
         workspace=workspace,
     )

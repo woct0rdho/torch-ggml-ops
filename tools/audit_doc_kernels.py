@@ -181,9 +181,13 @@ def deployed_symbol(
     if operation is None:
         return None
     if category == "mmb":
-        _, out_features, in_features = numbers[-3:]
+        rows, out_features, in_features = numbers[-3:]
         try:
-            return select_mmb_kernel(operation, quant, out_features, in_features).symbol
+            # The MMB category splits a key's batch range across rows, so the
+            # documented row count picks the row exactly as the launch does.
+            return select_mmb_kernel(
+                operation, quant, out_features, in_features, rows
+            ).symbol
         except ValueError:
             return None
     if operation in ROUTED:

@@ -560,7 +560,6 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_body(
     }
 }
 
-
 // Device row-task body for the paired backward. One workgroup owns one
 // (column tile, task) pair, where the task list is built by
 // `grouped_row_task_setup` from the same route offsets the serial bodies

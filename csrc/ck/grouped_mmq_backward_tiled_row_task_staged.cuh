@@ -136,7 +136,6 @@ struct grouped_backward_row_task_decoder_q2_0_sw8 {
     }
 };
 
-
 struct grouped_backward_row_task_decoder_q2_0_sw4 {
     static constexpr ggml_type type = GGML_TYPE_Q2_0;
     static constexpr int out_features = 2560;

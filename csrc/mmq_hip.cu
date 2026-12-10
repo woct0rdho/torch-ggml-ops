@@ -30,7 +30,6 @@
 
 #include <cstdint>
 
-
 STABLE_TORCH_LIBRARY(torch_ggml_ops, m) {
     m.def("_mmq_launch(Tensor input, Tensor packed_weight, int quant_type, int out_features, "
           "Tensor(a!) output, Tensor(b!) workspace) -> ()");

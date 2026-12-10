@@ -40,9 +40,7 @@ def launch_plan(kernel: MmbKernel, tasks: int) -> MmbLaunch:
 
     # `GroupedForwardPair` ends with "Pair", so the direction is a substring
     # test rather than a suffix one.
-    written = (
-        kernel.out_features if "Forward" in kernel.operation else kernel.in_features
-    )
+    written = kernel.out_features if kernel.forward else kernel.in_features
     column_tile = kernel.n_tiles * COLUMN_VALUES
     if written % column_tile:
         raise HIPRuntimeError(
@@ -94,7 +92,10 @@ class InstalledMmbKernel(_HIPModule):
         if any(not tensor.is_cuda or not tensor.is_contiguous() for tensor in tensors):
             raise HIPRuntimeError("an MMB launch requires contiguous HIP tensors")
         expected = prepacked_bytes(
-            int(prepacked.shape[0]), self.spec.out_features, self.spec.in_features
+            int(prepacked.shape[0]),
+            self.spec.out_features,
+            self.spec.in_features,
+            self.spec.quant_type,
         )
         if prepacked.numel() != expected:
             raise HIPRuntimeError(
@@ -156,7 +157,10 @@ class InstalledMmbPairKernel(_HIPModule):
 
     def _expected(self, bank: torch.Tensor) -> int:
         return prepacked_bytes(
-            int(bank.shape[0]), self.spec.out_features, self.spec.in_features
+            int(bank.shape[0]),
+            self.spec.out_features,
+            self.spec.in_features,
+            self.spec.quant_type,
         )
 
     def _validate(self, *banks: torch.Tensor) -> int:
