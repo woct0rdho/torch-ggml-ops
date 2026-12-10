@@ -184,6 +184,10 @@ class Launcher:
         tasks = self.tasks_factory.allocate(
             self.reference,
             route_entries=int(route.expert_indices.numel()),
+            # The bound is the deployed bank's expert count, not the route's
+            # group count: the setup kernel rejects every group id at or above
+            # it, and a route names a subset of the bank.
+            expert_bound=int(self.weights[0].shape[0]),
             row_tile=self.row_tile,
         )
         setup.launch(
@@ -191,11 +195,6 @@ class Launcher:
             route.expert_offsets,
             tasks,
             stream=torch.cuda.current_stream().cuda_stream,
-            # The production contract carries one offset per physical expert, so
-            # the route metadata's own length is the expert bound. The setup
-            # kernel drops every group whose id is above it, which is why it has
-            # no default.
-            num_experts=int(route.expert_offsets.numel()),
         )
         return Launch(self._call(route, tasks), tasks)
 
@@ -247,7 +246,7 @@ class Launcher:
                 )
             else:
                 modules[0].launch(
-                    inputs[0], weights[0], outputs[0], tasks, stream=stream
+                    inputs[0], weights[0], outputs[0], tasks=tasks, stream=stream
                 )
 
         # The standalone kernels launch one projection each. The exact
@@ -274,7 +273,7 @@ class Launcher:
                         workspace,
                         outputs[0],
                         outputs[1],
-                        tasks,
+                        tasks=tasks,
                         stream=stream,
                     )
                 return
@@ -289,7 +288,7 @@ class Launcher:
                         stream=stream,
                     )
                 else:
-                    module.launch(weight, workspace, output, tasks, stream=stream)
+                    module.launch(weight, workspace, output, tasks=tasks, stream=stream)
 
         def grouped_backward_pair(outputs: Outputs) -> None:
             if tasks is None:
@@ -310,7 +309,7 @@ class Launcher:
                     weights[0],
                     weights[1],
                     outputs[0],
-                    tasks,
+                    tasks=tasks,
                     stream=stream,
                 )
 
@@ -619,14 +618,19 @@ def build_launcher(
     elif operation == "GroupedForwardPair":
         if hip:
             assert plan is not None
+            device_row_tasks = plan.ownership is Ownership.DEVICE_ROW_TASKS
             modules.append(
                 stack.enter_context(
                     build_forward_pair_kernel(
-                        plan.symbol, case.out_features, case.in_features, root
+                        plan.symbol,
+                        case.out_features,
+                        case.in_features,
+                        device_row_tasks,
+                        root,
                     )
                 )
             )
-            if plan.ownership is Ownership.DEVICE_ROW_TASKS:
+            if device_row_tasks:
                 row_tile, tasks_factory = (
                     plan.row_task_rows,
                     GroupedForwardPairRowTaskWorkspace,

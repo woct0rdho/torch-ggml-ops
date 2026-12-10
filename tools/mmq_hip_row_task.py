@@ -32,6 +32,11 @@ class RowTaskWorkspace:
     route_entries: int
     row_task_rows: int
     aggregate_rows: int
+    # The physical expert count of the deployed weight bank. The setup kernel
+    # drops any group whose id is at or above it, and the two Python launch
+    # paths that build task banks used to pass the group count here instead,
+    # which silently dropped every group named above it.
+    expert_bound: int
 
     @classmethod
     def allocate(
@@ -39,18 +44,24 @@ class RowTaskWorkspace:
         reference: torch.Tensor,
         *,
         route_entries: int,
+        expert_bound: int,
         row_tile: int = 64,
     ) -> Self:
         """Size a task bank for the routed rows of `reference`.
 
         The reference is the routed activation or gradient tensor, so its row
         count is the aggregate row count the consumer bodies and the setup
-        kernel both report.
+        kernel both report. `expert_bound` is the deployed weight bank's expert
+        count, which is the bound the setup kernel validates group ids against.
+        It is not the group count and the two differ on any route that names a
+        subset of the bank.
         """
 
         aggregate_rows = int(reference.shape[0])
         if route_entries <= 0 or route_entries > 512:
             raise HIPRuntimeError("row-task route entry count is outside the contract")
+        if expert_bound <= 0 or expert_bound < route_entries:
+            raise HIPRuntimeError("row-task expert bound is outside the contract")
         if aggregate_rows <= 0 or not 0 < row_tile <= 256:
             raise HIPRuntimeError(
                 "row-task workspace requires positive rows and at most M128 tiles"
@@ -72,6 +83,7 @@ class RowTaskWorkspace:
             route_entries,
             row_tile,
             aggregate_rows,
+            expert_bound,
         )
 
 
@@ -98,7 +110,6 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
         workspace: RowTaskWorkspace,
         *,
         stream: int,
-        num_experts: int,
     ) -> None:
         tensors = (
             expert_indices,
@@ -127,6 +138,17 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
             raise HIPRuntimeError("row-task workspace capacity does not match")
         if len({tensor.device for tensor in tensors}) != 1:
             raise HIPRuntimeError("row-task setup tensors must share one device")
+        # The setup kernel drops every group whose id is at or above the expert
+        # bound, which is how a route naming a subset of a 256-expert bank lost
+        # half its rows to a bound of eight. The route is in hand here, so the
+        # drop becomes an error instead. This runs once per route bank, before
+        # any timed region.
+        highest = int(expert_indices.max()) if route_entries else -1
+        if highest >= workspace.expert_bound:
+            raise HIPRuntimeError(
+                f"row-task route names expert {highest} but the workspace expert "
+                f"bound is {workspace.expert_bound}"
+            )
         packed_arguments = GROUPED_ROW_TASK_SETUP_ABI.pack(
             {
                 "expert_indices": expert_indices.data_ptr(),
@@ -135,7 +157,7 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
                 "task_experts": workspace.task_experts.data_ptr(),
                 "task_row_starts": workspace.task_row_starts.data_ptr(),
                 "task_row_ends": workspace.task_row_ends.data_ptr(),
-                "num_experts": num_experts,
+                "num_experts": workspace.expert_bound,
                 "num_groups": route_entries,
                 "nrows_activation": workspace.aggregate_rows,
                 "row_tile": workspace.row_task_rows,
@@ -168,6 +190,7 @@ class GroupedForwardPairRowTaskWorkspace(RowTaskWorkspace):
         reference: torch.Tensor,
         *,
         route_entries: int,
+        expert_bound: int,
         row_tile: int = 64,
     ) -> Self:
         if not 0 < row_tile <= 64:
@@ -175,7 +198,10 @@ class GroupedForwardPairRowTaskWorkspace(RowTaskWorkspace):
                 "paired row-task workspace requires positive rows and at most J64"
             )
         return super().allocate(
-            reference, route_entries=route_entries, row_tile=row_tile
+            reference,
+            route_entries=route_entries,
+            expert_bound=expert_bound,
+            row_tile=row_tile,
         )
 
 

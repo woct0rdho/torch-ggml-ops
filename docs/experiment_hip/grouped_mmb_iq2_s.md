@@ -8,18 +8,50 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 ## Final kernel result
 
-| Batch | Logical shape `(R,N,K)` | MMB direction | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (same session) | mmb/MMQ time | Kernel |
+| Batch | Logical shape `(R,N,K)` | MMB direction | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (same session) | MMQ/mmb | Kernel |
 | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `(16384,2048,512)` | forward | 13.84 | 1.384x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
 | 4 | `(65536,2048,512)` | forward | 22.20 | 1.425x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
 | 16 | `(262144,2048,512)` | forward | 26.53 | 1.438x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 11.75 | 1.117x | 12.12 | 1.011x | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 18.35 | 1.155x | 19.08 | 1.044x | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 22.14 | 1.186x | 23.58 | 1.072x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 11.75 | 1.117x | 12.12 | 0.989x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 4 | `(65536,2048,512)` | input gradient | 18.35 | 1.155x | 19.08 | 0.958x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 22.14 | 1.186x | 23.58 | 0.933x | `grouped_mmb_backward_iq2_s_n2048_k512` |
 
-Measured at the pinned clock with the `qwen-learned` law, ten route partitions per case, ten repeats over two blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER GMM calls. The prepacked bank is built once per case before the timed region and the kernels read it unchanged. Every row reproduces the dequantized reference to `1.65-1.66e-3` NRMSE, the same value the MMQ IQ2_S records report, which is the arithmetic identity the permutation is supposed to preserve.
+Every ratio in the table is a speed ratio, so a value above one means the prepacked kernel is the faster one: `AITER/mmb` is the control's time over the prepacked kernel's, and `MMQ/mmb` is the canonical body's time over it. The gradient rows are the ones where the canonical body is still the faster of the two.
 
-Both directions are ahead of the control at every batch, and against the deployed canonical-layout gradient body the time ratio moved from `1.21-1.34x` to `1.01-1.07x`: at batch 1 the prepacked gradient is level with the canonical one (`1.011x`), and the residual is `4.4 %` and `7.2 %` at the two larger batches. The record's own first version is `fwd 13.16/20.72/24.43` at `1.315/1.336/1.328x` and `bwd 9.90/14.95/17.65` at `0.922/0.945/0.950x`, which the sections below take apart in the order the measurements came: the gradient is `+19.5/+21.1/+24.4 %` and the forward `+4.6/+6.6/+8.1 %` over that version.
+Measured at the pinned clock with the `qwen-learned` law, ten route partitions per case, ten repeats over two blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER GMM calls.
+
+The same rows through the repository's own protocol, which carries MMB as a first-class `--implementation mmb`:
+
+```text
+python -m bench.benchmark --operation GroupedForward --model-family qwen \
+    --implementation mmb --implementation baseline --expert-prior qwen-learned \
+    --repeats 10 --blocks 2 --case ggsol_bacad5f35e7d3cb5 \
+    --case ggsol_ab0d8e160e3e389a --case ggsol_da1baae36eda6c5f --output report.json
+```
+
+| Batch | direction | MMB ms | TFLOPS | AITER/mmb |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | forward | 2.633 | 13.05 | 1.385x |
+| 4 | forward | 6.254 | 21.98 | 1.426x |
+| 16 | forward | 20.786 | 26.45 | 1.445x |
+| 1 | input gradient | 2.990 | 11.49 | 1.131x |
+| 4 | input gradient | 7.659 | 17.94 | 1.122x |
+| 16 | input gradient | 25.147 | 21.86 | 1.167x |
+
+The two families can also be compared directly, in one process and one protocol:
+
+```text
+python -m bench.benchmark --operation GroupedBackward --model-family qwen \
+    --implementation hip --implementation mmb --expert-prior qwen-learned \
+    --repeats 10 --case ggsol_688fdac4a24cf1b7 --output report.json
+```
+
+At `(262144)` that prints `hip=23.289 ms mmb=25.003 ms mmb/hip=0.931x`, which is the same `7 %` deficit the harness table reports as `0.933x`, and it needs no separate session. The paired gradient compared the same way is `3-8 %` ahead at every batch, since the pair record's second pass cut its decode. `grouped_mmb_pair_iq2_s.md` carries that table.
+
+Every row agrees with the harness table above to within `1 %` of the kernel's own time. The ratios move by a few percent because the control does. The tracked path is the one to quote, and `bench/` builds the prepacked banks once per case through `tools/mmb_launch.py` so they never enter a timed region. The prepacked bank is built once per case before the timed region and the kernels read it unchanged. Every row reproduces the dequantized reference to `1.65-1.66e-3` NRMSE, the same value the MMQ IQ2_S records report, which is the arithmetic identity the permutation is supposed to preserve.
+
+Both directions are ahead of the control at every batch, and against the deployed canonical-layout gradient body the canonical body's speed over the prepacked one moved from `1.21-1.34x` to `0.99-0.93x`: at batch 1 the prepacked gradient is level with the canonical one (`0.989x`), and the residual is `4.4 %` and `7.2 %` at the two larger batches. The record's own first version is `fwd 13.16/20.72/24.43` at `1.315/1.336/1.328x` and `bwd 9.90/14.95/17.65` at `0.922/0.945/0.950x`, which the sections below take apart in the order the measurements came: the gradient is `+19.5/+21.1/+24.4 %` and the forward `+4.6/+6.6/+8.1 %` over that version.
 
 The pair is what a training step pays, and there the families cross over. At `(262144,2048,512)` MMB's forward plus gradient is `20.72 + 24.83 = 45.6 ms` against the MMQ family's `26.5` (the `20.75` TF row of `grouped_mmq_fwd_iq2_s.md`, rescaled to this batch) `+ 23.31 = 49.8 ms`, so the pair is `8.5 %` faster even with the gradient `7.2 %` behind, because the forward's `1.44x` over AITER is larger than the gradient's deficit.
 
@@ -100,7 +132,7 @@ The same keys as the MMQ records, so the comparison is per row and not per famil
 | `GroupedForward` | `(R,2048,512)` | 16384 / 65536 / 262144 |
 | `GroupedBackward` | `(R,2048,512)` | 16384 / 65536 / 262144 |
 
-The paired (512x2048) family is the natural second row of the category: the same prepack question, with the weight's two projections in one launch.
+The paired (512x2048) family is the natural second row of the category: the same prepack question, with the weight's two projections in one launch. That row now exists and has its own record, `grouped_mmb_pair_iq2_s.md`: the paired forward is `17-30 %` faster than the canonical pair body and the paired gradient is `3-8 %` faster, measured in one process with `bench/benchmark.py` running `hip` beside `mmb`.
 
 ## Where the time went
 

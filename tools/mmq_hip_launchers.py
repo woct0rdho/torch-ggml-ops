@@ -16,7 +16,10 @@ from tools.mmq_hip_grouped_pair_bwd import (
     InstalledGroupedBackwardPairIQ2XXSKernel,
     InstalledGroupedBackwardPairQ3KKernel,
 )
-from tools.mmq_hip_grouped_pair_fwd import InstalledGroupedForwardPairBankKernel
+from tools.mmq_hip_grouped_pair_fwd import (
+    InstalledGroupedForwardPairBankKernel,
+    InstalledGroupedForwardPairRowTaskKernel,
+)
 from tools.mmq_runtime import (
     FixedQ81F16D2S6QuantizerModule,
     FixedQ81F16D4S4QuantizerModule,
@@ -44,13 +47,25 @@ def quantizer_module(operation: str, quant_type: str):
 
 
 def build_forward_pair_kernel(
-    symbol: str, out_features: int, in_features: int, root: Path | None
+    symbol: str,
+    out_features: int,
+    in_features: int,
+    device_row_tasks: bool,
+    root: Path | None,
 ):
-    """Build the fused paired grouped-forward kernel of one deployed symbol."""
+    """Build the fused paired grouped-forward kernel of one deployed symbol.
 
-    return InstalledGroupedForwardPairBankKernel(
-        symbol, out_features, in_features, code_object=root
+    The ownership selects the class, exactly as it does for the paired backward:
+    the route form and the row-task form are two call shapes, not one method with
+    two optional banks.
+    """
+
+    kernel = (
+        InstalledGroupedForwardPairRowTaskKernel
+        if device_row_tasks
+        else InstalledGroupedForwardPairBankKernel
     )
+    return kernel(symbol, out_features, in_features, code_object=root)
 
 
 def build_backward_kernel(symbol: str, device_row_tasks: bool, root: Path | None):

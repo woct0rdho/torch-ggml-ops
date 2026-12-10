@@ -481,6 +481,13 @@ class MmbConfig:
     out_features: int
     in_features: int
     threads: int = 128
+    # The paired operations fuse two banks: the forward puts the bank in the
+    # fastest grid axis and writes two outputs, the backward accumulates both
+    # into one.
+    pair: bool = False
+    # The direction, from the catalog row's operation. `GroupedForwardPair` ends
+    # with "Pair", so it cannot be read off the symbol.
+    forward: bool = True
     # Written-axis columns one workgroup owns, in sixteen-column tiles.
     n_tiles: int = 4
     # Contraction values decoded per barrier, and the shared stages that rotate.
@@ -1666,26 +1673,22 @@ void {symbol}(
 def _render_mmb(symbol: str, config: MmbConfig) -> str:
     """Return the source of one MMB prepacked kernel."""
 
-    if config.out_features % 2048 or config.in_features % 512:
+    if config.out_features % 16 or config.in_features % 32:
         raise ValueError(
-            f"{symbol}: the MMB bodies are built for the IQ2_S down projection"
+            f"{symbol}: the prepack tiles sixteen weight rows by thirty-two "
+            f"weight columns"
         )
-    return f"""{_PREAMBLE}
-#include "mmb/grouped_mmb.cuh"
-
-// `min_blocks` is inert in this toolchain: the register allocator
-// ignores it, so occupancy here is a property of the body, not the wrapper.
-extern "C" __launch_bounds__({config.threads}, {config.waves_per_eu})
-__global__ void {symbol}(
-        const __hip_bfloat16 * __restrict__ activations,
-        const char * __restrict__ prepacked,
-        __hip_bfloat16 * __restrict__ output,
-        const int32_t * __restrict__ task_count,
-        const int32_t * __restrict__ task_experts,
-        const int32_t * __restrict__ task_row_starts,
-        const int32_t * __restrict__ task_row_ends,
-        int64_t bytes_per_expert) {{
-    torch_ggml_ops::mmb::{config.body}<
+    # The written axis is the weight row for the forward and its column for the
+    # backward, whichever direction and whichever number of banks.
+    written = config.out_features if config.forward else config.in_features
+    column_tile = config.n_tiles * 16
+    if written % column_tile:
+        raise ValueError(
+            f"{symbol}: the written axis {written} does not divide the "
+            f"{column_tile}-column tile"
+        )
+    parameters = f"""{config.out_features},
+        {config.in_features},
         {config.stages},
         {config.k_stage},
         {config.n_tiles},
@@ -1694,15 +1697,71 @@ __global__ void {symbol}(
         {config.m_tiles_per_wave},
         {config.swizzle},
         {config.grain},
-        {_cpp_bool(config.a_all_k)}>(
-            activations,
-            prepacked,
-            output,
-            task_count,
+        {_cpp_bool(config.a_all_k)}"""
+    task_arguments = """        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert"""
+    task_values = """            task_count,
             task_experts,
             task_row_starts,
             task_row_ends,
-            bytes_per_expert);
+            bytes_per_expert);"""
+    # The catalog names the body. The direction and the bank count only decide
+    # the argument list, and the name must agree with them: a row whose body and
+    # direction disagree would render a kernel that reads its arguments in the
+    # wrong order and produce a plausible but wrong result.
+    body = config.body
+    prefix = f"grouped_mmb_{'pair_' if config.pair else ''}" + (
+        "forward" if config.forward else "backward"
+    )
+    if not body.startswith(prefix):
+        raise ValueError(f"{symbol}: body {body!r} is not a {prefix} body")
+    if config.pair and config.forward:
+        signature = f"""        const char * __restrict__ first_prepacked,
+        const char * __restrict__ second_prepacked,
+        const __hip_bfloat16 * __restrict__ activations,
+        __hip_bfloat16 * __restrict__ first_output,
+        __hip_bfloat16 * __restrict__ second_output,
+{task_arguments}"""
+        values = f"""            first_prepacked,
+            second_prepacked,
+            activations,
+            first_output,
+            second_output,
+{task_values}"""
+    elif config.pair:
+        signature = f"""        const __hip_bfloat16 * __restrict__ first_grad_output,
+        const __hip_bfloat16 * __restrict__ second_grad_output,
+        const char * __restrict__ first_prepacked,
+        const char * __restrict__ second_prepacked,
+        __hip_bfloat16 * __restrict__ output,
+{task_arguments}"""
+        values = f"""            first_grad_output,
+            second_grad_output,
+            first_prepacked,
+            second_prepacked,
+            output,
+{task_values}"""
+    else:
+        signature = f"""        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+{task_arguments}"""
+        values = f"""            activations,
+            prepacked,
+            output,
+{task_values}"""
+    return f"""{_PREAMBLE}
+#include "mmb/grouped_mmb.cuh"
+
+extern "C" __launch_bounds__({config.threads}, {config.waves_per_eu})
+__global__ void {symbol}(
+{signature}) {{
+    torch_ggml_ops::mmb::{body}<
+        {parameters}>(
+{values}
 }}
 """
 

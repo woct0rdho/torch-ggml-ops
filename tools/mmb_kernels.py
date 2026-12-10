@@ -8,6 +8,7 @@ the arithmetic contract.
 """
 
 import json
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -15,10 +16,23 @@ from types import MappingProxyType
 
 from tools.mmb_prepack import MMB_TILE_ROWS, MMB_TILE_VALUES
 
+# One wave of the body is this many threads: `BACKWARD_WAVE_SIZE`.
+WAVE_SIZE = 32
+
 CATALOG_PATH = Path(__file__).resolve().parent / "configs" / "mmb_catalog.json"
 
+# A tuning pass builds candidate rows without touching the deployed table: the
+# build and the screens read this file on top of the catalog, and the selector
+# never sees it, so a candidate cannot be deployed by accident.
+EXTRA_CATALOG_ENV = "MMB_EXTRA_CATALOG"
+
 # A new problem type adds its name here and one row in the table.
-OPERATIONS = ("GroupedForward", "GroupedBackward")
+OPERATIONS = (
+    "GroupedForward",
+    "GroupedBackward",
+    "GroupedForwardPair",
+    "GroupedBackwardPair",
+)
 
 
 @dataclass(frozen=True)
@@ -46,10 +60,26 @@ class MmbKernel:
     padding: int = 0
     a_all_k: bool = True
     waves_per_eu: int = 2
+    # A paired row fuses two banks: the forward writes two outputs with the bank
+    # in the fastest grid axis, the backward accumulates both into one.
+    pair: bool = False
+    # A candidate row is built and timed but cannot be selected.
+    deployed: bool = True
 
     @property
     def key(self) -> tuple[str, str, int, int]:
         return (self.operation, self.quant_type, self.out_features, self.in_features)
+
+    @property
+    def row_tile(self) -> int:
+        """The rows one workgroup covers.
+
+        Every wave owns `m_tiles_per_wave` sixteen-row tiles, so a wider
+        workgroup covers more rows with the same accumulators per wave and
+        decodes one weight tile for all of them.
+        """
+
+        return self.threads // WAVE_SIZE * self.m_tiles_per_wave * 16
 
     def covers(self, out_features: int, in_features: int) -> bool:
         """Return whether the shape divides by this row's prepack geometry."""
@@ -61,43 +91,64 @@ class MmbKernel:
         )
 
 
-def mmb_catalog() -> tuple[MmbKernel, ...]:
-    """Return every catalogued MMB kernel."""
+def _entries(path: Path) -> list[dict]:
+    """Return one table file's entry list."""
 
-    payload = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    payload = json.loads(path.read_text(encoding="utf-8"))
     entries = payload.get("entries")
     if not isinstance(entries, list):
-        raise TypeError(f"{CATALOG_PATH.name} carries no entries list")
-    kernels = []
-    for entry in entries:
-        operation = entry["operation"]
-        if operation not in OPERATIONS:
-            raise ValueError(
-                f"{entry['symbol']}: {operation!r} is not an MMB operation "
-                f"({list(OPERATIONS)})"
-            )
-        kernels.append(
-            MmbKernel(
-                operation=operation,
-                quant_type=entry["quant_type"],
-                out_features=int(entry["out_features"]),
-                in_features=int(entry["in_features"]),
-                symbol=entry["symbol"],
-                body=entry["body"],
-                tile_rows=int(entry.get("tile_rows", MMB_TILE_ROWS)),
-                tile_values=int(entry.get("tile_values", MMB_TILE_VALUES)),
-                n_tiles=int(entry.get("n_tiles", 4)),
-                k_stage=int(entry.get("k_stage", 32)),
-                stages=int(entry.get("stages", 2)),
-                m_tiles_per_wave=int(entry.get("m_tiles_per_wave", 2)),
-                threads=int(entry.get("threads", 128)),
-                swizzle=int(entry.get("swizzle", 4)),
-                grain=int(entry.get("grain", 0)),
-                padding=int(entry.get("padding", 0)),
-                a_all_k=bool(entry.get("a_all_k", True)),
-                waves_per_eu=int(entry.get("waves_per_eu", 2)),
-            )
+        raise TypeError(f"{path.name} carries no entries list")
+    return entries
+
+
+def _candidate_paths() -> tuple[Path, ...]:
+    """Return the screening tables layered on top of the deployed one."""
+
+    extra = os.environ.get(EXTRA_CATALOG_ENV)
+    return (Path(extra),) if extra else ()
+
+
+def _kernel(entry: dict, deployed: bool) -> MmbKernel:
+    """Return one table row as a kernel, or raise on an unknown operation."""
+
+    operation = entry["operation"]
+    if operation not in OPERATIONS:
+        raise ValueError(
+            f"{entry['symbol']}: {operation!r} is not an MMB operation "
+            f"({list(OPERATIONS)})"
         )
+    return MmbKernel(
+        operation=operation,
+        pair=operation.endswith("Pair"),
+        quant_type=entry["quant_type"],
+        out_features=int(entry["out_features"]),
+        in_features=int(entry["in_features"]),
+        symbol=entry["symbol"],
+        body=entry["body"],
+        tile_rows=int(entry.get("tile_rows", MMB_TILE_ROWS)),
+        tile_values=int(entry.get("tile_values", MMB_TILE_VALUES)),
+        n_tiles=int(entry.get("n_tiles", 4)),
+        k_stage=int(entry.get("k_stage", 32)),
+        stages=int(entry.get("stages", 2)),
+        m_tiles_per_wave=int(entry.get("m_tiles_per_wave", 2)),
+        threads=int(entry.get("threads", 128)),
+        swizzle=int(entry.get("swizzle", 4)),
+        grain=int(entry.get("grain", 0)),
+        padding=int(entry.get("padding", 0)),
+        a_all_k=bool(entry.get("a_all_k", True)),
+        waves_per_eu=int(entry.get("waves_per_eu", 2)),
+        deployed=deployed,
+    )
+
+
+def mmb_catalog() -> tuple[MmbKernel, ...]:
+    """Return every catalogued MMB kernel, the deployed rows first."""
+
+    kernels = [_kernel(entry, deployed=True) for entry in _entries(CATALOG_PATH)] + [
+        _kernel(entry, deployed=False)
+        for path in _candidate_paths()
+        for entry in _entries(path)
+    ]
     symbols = [kernel.symbol for kernel in kernels]
     if len(set(symbols)) != len(symbols):
         raise ValueError("two MMB rows name the same symbol")
@@ -105,10 +156,12 @@ def mmb_catalog() -> tuple[MmbKernel, ...]:
 
 
 def mmb_table() -> Mapping[tuple[str, str, int, int], MmbKernel]:
-    """Return the catalog indexed by its shape key."""
+    """Return the deployed catalog indexed by its shape key."""
 
     table = {}
     for kernel in mmb_catalog():
+        if not kernel.deployed:
+            continue
         if kernel.key in table:
             raise ValueError(f"two MMB rows share the key {kernel.key}")
         table[kernel.key] = kernel

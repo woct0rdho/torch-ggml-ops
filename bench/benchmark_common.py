@@ -41,7 +41,9 @@ OPERATIONS = {
         "FixedGroupedBackward", 8, False, "torch.bmm"
     ),
 }
-IMPLEMENTATIONS = ("baseline", "hip", "ggtensile")
+# The direct implementations `bench/` can time beside the control.
+# `mmb` is the prepacked family: a separate catalog, the same protocol.
+IMPLEMENTATIONS = ("baseline", "hip", "ggtensile", "mmb")
 
 
 @dataclass(frozen=True)

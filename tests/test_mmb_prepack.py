@@ -17,7 +17,8 @@ from tools.mmb_prepack import (
     tile,
     unpack_iq2_s,
 )
-from tools.mmq_bundle_wrapper_source import MmbConfig, render_wrapper
+from tools.mmq_bundle_wrapper_source import render_wrapper
+from tools.mmq_hip_kernel_spec import mmb_config
 
 
 def _random_blocks(experts: int, out_features: int, in_features: int) -> torch.Tensor:
@@ -93,19 +94,25 @@ def test_a_shape_that_does_not_tile_fails_closed() -> None:
         raise AssertionError(f"({out_features}, {in_features}) should not tile")
 
 
-def test_the_category_names_the_two_deployed_bodies() -> None:
+def test_the_category_names_the_deployed_bodies() -> None:
     catalog = {kernel.symbol: kernel for kernel in mmb_catalog()}
     assert set(catalog) == {
         "grouped_mmb_forward_iq2_s_n2048_k512",
         "grouped_mmb_backward_iq2_s_n2048_k512",
+        "grouped_mmb_pair_forward_iq2_s_n512_k2048",
+        "grouped_mmb_pair_backward_iq2_s_n512_k2048",
     }
-    forward = select_mmb_kernel("GroupedForward", "IQ2_S", 2048, 512)
-    assert forward.operation == "GroupedForward"
-    backward = select_mmb_kernel("GroupedBackward", "IQ2_S", 2048, 512)
-    assert backward.operation == "GroupedBackward"
-    # Every deployed row's shape must tile by the prepack's micro-grid.
-    for kernel in catalog.values():
-        assert kernel.covers(2048, 512)
+    for operation, out_features, in_features in (
+        ("GroupedForward", 2048, 512),
+        ("GroupedBackward", 2048, 512),
+        ("GroupedForwardPair", 512, 2048),
+        ("GroupedBackwardPair", 512, 2048),
+    ):
+        selected = select_mmb_kernel(operation, "IQ2_S", out_features, in_features)
+        assert selected.operation == operation
+        assert selected.pair == operation.endswith("Pair")
+        # Every deployed row's shape must tile by the prepack's micro-grid.
+        assert selected.covers(out_features, in_features)
 
 
 def test_the_category_fails_closed_off_the_shape() -> None:
@@ -121,26 +128,14 @@ def test_the_catalog_layout_reaches_the_rendered_kernel() -> None:
     """A layout knob that is parsed but never rendered is a knob that lies."""
 
     kernel = select_mmb_kernel("GroupedBackward", "IQ2_S", 2048, 512)
-    rendered = render_wrapper(
-        kernel.symbol,
-        MmbConfig(
-            body=kernel.body,
-            out_features=kernel.out_features,
-            in_features=kernel.in_features,
-            threads=kernel.threads,
-            n_tiles=kernel.n_tiles,
-            k_stage=kernel.k_stage,
-            stages=kernel.stages,
-            m_tiles_per_wave=kernel.m_tiles_per_wave,
-            swizzle=kernel.swizzle,
-            grain=kernel.grain,
-            padding=kernel.padding,
-        ),
-    )
-    # The body's template parameters are positional. The last is a C++ bool.
+    rendered = render_wrapper(kernel.symbol, mmb_config(kernel))
+    # The body's template parameters are positional: the two shaped extents,
+    # then the geometry. The last is the A-fragment residency flag, a C++ bool.
     arguments = rendered.split(kernel.body + "<", 1)[1].split(">", 1)[0]
     values = [value.strip() for value in arguments.split(",") if value.strip()]
     assert [int(value) for value in values[:-1]] == [
+        kernel.out_features,
+        kernel.in_features,
         kernel.stages,
         kernel.k_stage,
         kernel.n_tiles,
@@ -164,3 +159,12 @@ def test_the_deployed_rows_carry_the_measured_layout() -> None:
     assert (backward.stages, backward.k_stage) == (3, 32)
     assert (backward.swizzle, backward.grain, backward.padding) == (8, 4, 0)
     assert (backward.a_all_k, backward.waves_per_eu) == (True, 2)
+    pair_forward = select_mmb_kernel("GroupedForwardPair", "IQ2_S", 512, 2048)
+    pair_backward = select_mmb_kernel("GroupedBackwardPair", "IQ2_S", 512, 2048)
+    assert (pair_forward.stages, pair_forward.k_stage) == (3, 32)
+    assert (pair_forward.swizzle, pair_forward.grain) == (8, 2)
+    assert (pair_backward.stages, pair_backward.k_stage) == (2, 32)
+    assert (pair_backward.swizzle, pair_backward.grain) == (8, 4)
+    # The pair's gradient decodes a whole slot per thread, which the workgroup
+    # covers only because it stages two banks: sixty-four slots of each.
+    assert pair_backward.row_tile == 128

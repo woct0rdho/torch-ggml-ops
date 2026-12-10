@@ -358,6 +358,36 @@ GROUPED_FORWARD_ROW_TASK_ABI = KernelAbi(
 
 # MMB prepacked kernel: bf16 activations, the prepacked IQ2_S bank, and the same
 # device row-task descriptor bank the MMQ row-task bodies consume.
+GROUPED_MMB_PAIR_FORWARD_ABI = KernelAbi(
+    (
+        _pointer("first_prepacked", KernelValueType.Struct),
+        _pointer("second_prepacked", KernelValueType.Struct),
+        _pointer("activations", KernelValueType.BFloat16),
+        _pointer("first_dst", KernelValueType.BFloat16),
+        _pointer("second_dst", KernelValueType.BFloat16),
+        _pointer("task_count", KernelValueType.Int32),
+        _pointer("task_experts", KernelValueType.Int32),
+        _pointer("task_row_starts", KernelValueType.Int32),
+        _pointer("task_row_ends", KernelValueType.Int32),
+        _value("bytes_per_expert", KernelValueType.Int64),
+    )
+)
+
+GROUPED_MMB_PAIR_BACKWARD_ABI = KernelAbi(
+    (
+        _pointer("first_grad_output", KernelValueType.BFloat16),
+        _pointer("second_grad_output", KernelValueType.BFloat16),
+        _pointer("first_prepacked", KernelValueType.Struct),
+        _pointer("second_prepacked", KernelValueType.Struct),
+        _pointer("dst", KernelValueType.BFloat16),
+        _pointer("task_count", KernelValueType.Int32),
+        _pointer("task_experts", KernelValueType.Int32),
+        _pointer("task_row_starts", KernelValueType.Int32),
+        _pointer("task_row_ends", KernelValueType.Int32),
+        _value("bytes_per_expert", KernelValueType.Int64),
+    )
+)
+
 GROUPED_MMB_ABI = KernelAbi(
     (
         _pointer("activations", KernelValueType.BFloat16),

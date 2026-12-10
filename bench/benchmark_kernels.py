@@ -16,6 +16,7 @@ import torch
 from bench.benchmark_common import Implementation
 from bench.benchmark_data import RouteSelection
 from tools.ggtensile.family_registry import instance_name
+from tools.mmb_launch import build_mmb_launcher
 from tools.mmq_correctness import PreparedCase
 from tools.mmq_deployment_cases import DeploymentCase, public_artifact_path
 from tools.mmq_launch import (
@@ -87,11 +88,27 @@ def _prepare_case(
         if name == "ggtensile" and case.instance is None:
             raise ValueError(
                 f"{case.operation} {case.quant_type} M={case.rows} "
-                f"N={case.out_features} K={case.in_features} is served by HIP "
-                "only: ask for --implementation hip"
+                f"N={case.out_features} K={case.in_features} has no GGTensile "
+                "artifact: ask for --implementation hip or mmb"
             )
-        by_entries = {
-            count: build_launcher(
+
+        def build(count: int | None, name: str = name):
+            """Build one launcher, from the family that serves the case.
+
+            `name` is bound as a default because this closure is created inside
+            the loop over implementations.
+            """
+
+            if name == "mmb":
+                return build_mmb_launcher(
+                    case,
+                    prepared,
+                    stack=stack,
+                    root=hip_root,
+                    route_entries=count,
+                    workspace=workspace,
+                )
+            return build_launcher(
                 case,
                 prepared,
                 name,
@@ -104,8 +121,8 @@ def _prepare_case(
                 route_entries=count,
                 workspace=workspace,
             )
-            for count in entry_counts
-        }
+
+        by_entries = {count: build(count) for count in entry_counts}
         if case.operation in ROUTE_FREE_OPERATIONS:
             # Route-free families prepare one launch and reuse it for every
             # measured route slot.

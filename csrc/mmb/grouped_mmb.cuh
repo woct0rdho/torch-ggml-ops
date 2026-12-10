@@ -125,11 +125,17 @@ template <
     int M_TILES_PER_WAVE = 2,
     int SWIZZLE = 16,
     int GRAIN = 4,
-    bool A_ALL_K = true>
+    bool A_ALL_K = true,
+    int BANKS = 1,
+    bool BANK_IN_GRID = false,
+    bool SEQUENTIAL = false>
 static __device__ __forceinline__ void grouped_mmb_body(
-        const __hip_bfloat16 * __restrict__ activations,
-        const char * __restrict__ prepacked,
-        __hip_bfloat16 * __restrict__ output,
+        const __hip_bfloat16 * __restrict__ activations_first,
+        const __hip_bfloat16 * __restrict__ activations_second,
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        __hip_bfloat16 * __restrict__ output_first,
+        __hip_bfloat16 * __restrict__ output_second,
         const int32_t * __restrict__ task_count,
         const int32_t * __restrict__ task_experts,
         const int32_t * __restrict__ task_row_starts,
@@ -158,10 +164,31 @@ static __device__ __forceinline__ void grouped_mmb_body(
     const int expert = task_experts[task];
     const int row_start = task_row_starts[task];
     const int row_end = task_row_ends[task];
-    const char * expert_weight =
-        prepacked + static_cast<int64_t>(expert) * bytes_per_expert;
     const mmb_geometry geometry{OUT_FEATURES, IN_FEATURES};
-    const int written_start = blockIdx.x * COLUMNS;
+
+    // A pair either serves one projection per workgroup, with the bank in the
+    // fastest grid axis so the two banks are co-scheduled tile by tile, or
+    // accumulates both projections into one output tile. The first form needs
+    // one shared tile per stage, the second needs one per bank.
+    static_assert(BANKS == 1 || BANKS == 2, "a pair carries one or two banks");
+    // A fused pair stages both banks at once and multiplies them per stage. A
+    // sequential pair stages one bank at a time and runs the whole contraction
+    // once per bank into the same accumulators. The second form needs half the
+    // shared memory and reaches the same value.
+    constexpr bool FUSED = BANKS == 2 && !BANK_IN_GRID && !SEQUENTIAL;
+    constexpr int TILE_BANKS = FUSED ? 2 : 1;
+    constexpr int PASSES = SEQUENTIAL ? BANKS : 1;
+    const int bank = BANK_IN_GRID ? (blockIdx.x & 1) : 0;
+    const int panel = BANK_IN_GRID ? (blockIdx.x >> 1) : blockIdx.x;
+    const int64_t expert_offset = static_cast<int64_t>(expert) * bytes_per_expert;
+    const char * bank_weight[2] = {
+        prepacked_first + expert_offset, prepacked_second + expert_offset};
+    const __hip_bfloat16 * bank_activations[2] = {
+        activations_first, activations_second};
+    // Only the forward pair, whose banks are independent products, writes two
+    // outputs. A fused backward accumulates into the first.
+    __hip_bfloat16 * bank_outputs[2] = {output_first, output_second};
+    const int written_start = panel * COLUMNS;
 
     const int wave = threadIdx.x / torch_ggml_ops::ck::BACKWARD_WAVE_SIZE;
     const int lane = threadIdx.x % torch_ggml_ops::ck::BACKWARD_WAVE_SIZE;
@@ -171,7 +198,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
     const int a_row_base =
         wave_row_start + torch_ggml_ops::ck::c_row(lane);
 
-    __shared__ tile_type tiles[STAGES];
+    __shared__ tile_type tiles[TILE_BANKS][STAGES];
 
     // Sixteen values per unit. A thirty-two value unit, the width of a
     // prepacked tile row, leaves half the threads idle in the backward, whose
@@ -187,32 +214,6 @@ static __device__ __forceinline__ void grouped_mmb_body(
     static_assert(
         DECODE_SLOTS * MMB_TILE_VALUES == COLUMNS * K,
         "the slots must cover the stage exactly");
-
-    auto decode_values = [&](int unit, int iteration, __hip_bfloat16 (&values)[16]) {
-        const int slot = unit / HALVES_PER_SLOT;
-        const int half = unit % HALVES_PER_SLOT;
-        int weight_row;
-        int weight_column;
-        if constexpr (FORWARD) {
-            // A slot is a written row plus its place in the stage.
-            const int written_local = slot / STAGE_RUNS;
-            const int stage_run = slot % STAGE_RUNS;
-            weight_row = written_start + written_local;
-            weight_column = iteration * K + stage_run * MMB_TILE_VALUES;
-        } else {
-            // A slot is a contracted row plus its written run.
-            const int contracted_local = slot / WRITTEN_RUNS;
-            const int written_run = slot % WRITTEN_RUNS;
-            weight_row = iteration * K + contracted_local;
-            weight_column = written_start + written_run * MMB_TILE_VALUES;
-        }
-        mmb_decode_row_half(
-            geometry.tile(expert_weight, weight_row, weight_column),
-            weight_row % MMB_TILE_ROWS,
-            geometry.d_bits(expert_weight, weight_row, weight_column),
-            half,
-            values);
-    };
 
     auto store_values = [&](int unit, const __hip_bfloat16 (&values)[16],
                             tile_type & tile) {
@@ -240,21 +241,95 @@ static __device__ __forceinline__ void grouped_mmb_body(
         }
     };
 
-    auto decode_unit = [&](int unit, int iteration, tile_type & tile) {
+    // One slot is one weight row's thirty-two consecutive columns. Where it sits
+    // in the stage depends on the direction only.
+    auto slot_place = [&](int slot, int iteration, int & weight_row,
+                          int & weight_column) {
+        if constexpr (FORWARD) {
+            // A slot is a written row plus its place in the stage.
+            const int written_local = slot / STAGE_RUNS;
+            const int stage_run = slot % STAGE_RUNS;
+            weight_row = written_start + written_local;
+            weight_column = iteration * K + stage_run * MMB_TILE_VALUES;
+        } else {
+            // A slot is a contracted row plus its written run.
+            const int contracted_local = slot / WRITTEN_RUNS;
+            const int written_run = slot % WRITTEN_RUNS;
+            weight_row = iteration * K + contracted_local;
+            weight_column = written_start + written_run * MMB_TILE_VALUES;
+        }
+    };
+
+    // Which bank a decode reads: the launch decides it in the grid form, the
+    // tile index in the fused form, and the pass in the sequential one.
+    auto bank_of = [&](int slot, int base_bank) {
+        return BANK_IN_GRID ? bank : (FUSED ? slot : base_bank);
+    };
+
+    auto decode_unit = [&](int unit, int iteration, int tile_bank,
+                           tile_type & tile) {
+        // In the grid form one workgroup serves one bank and the tile index is
+        // always zero. In the fused form the tile index is the bank.
+        const int decode_bank = BANK_IN_GRID ? bank : tile_bank;
+        const int slot = unit / HALVES_PER_SLOT;
+        const int half = unit % HALVES_PER_SLOT;
+        int weight_row;
+        int weight_column;
+        if constexpr (FORWARD) {
+            weight_row = written_start + slot / STAGE_RUNS;
+            weight_column = iteration * K + (slot % STAGE_RUNS) * MMB_TILE_VALUES;
+        } else {
+            weight_row = iteration * K + slot / WRITTEN_RUNS;
+            weight_column = written_start + (slot % WRITTEN_RUNS) * MMB_TILE_VALUES;
+        }
+        const char * expert = bank_weight[decode_bank];
         __hip_bfloat16 values[16];
-        decode_values(unit, iteration, values);
+        mmb_decode_row_half(
+            geometry.tile(expert, weight_row, weight_column),
+            weight_row % MMB_TILE_ROWS,
+            geometry.d_bits(expert, weight_row, weight_column), half, values);
         store_values(unit, values, tile);
     };
 
-    auto decode_stage = [&](int iteration, tile_type & tile) {
+    auto decode_stage = [&](int iteration, int tile_bank, tile_type & tile) {
 #pragma unroll
         for (int pass = 0; pass < DECODE_PASSES; ++pass) {
             const int unit = threadIdx.x + pass * THREADS;
             if constexpr (DECODE_UNITS % THREADS == 0) {
-                decode_unit(unit, iteration, tile);
+                decode_unit(unit, iteration, tile_bank, tile);
             } else if (unit < DECODE_UNITS) {
-                decode_unit(unit, iteration, tile);
+                decode_unit(unit, iteration, tile_bank, tile);
             }
+        }
+    };
+
+    // A fused pair whose slots divide the workgroup between its banks has one
+    // unit per thread if a unit is a whole slot: sixty-four slots of each of two
+    // banks over a hundred and twenty-eight threads. The row's place, its tile
+    // offset and its scale index are then computed once per thirty-two values
+    // instead of once per sixteen, and a thread decodes one bank only, so the two
+    // decodes stay independent.
+    constexpr bool WIDE_DECODE = FUSED && DECODE_SLOTS * TILE_BANKS == THREADS;
+    auto decode_wide_stage = [&](int iteration, int stage) {
+        const int decode_bank =
+            bank_of(threadIdx.x / DECODE_SLOTS, 0);
+        const int slot = threadIdx.x % DECODE_SLOTS;
+        int weight_row;
+        int weight_column;
+        slot_place(slot, iteration, weight_row, weight_column);
+        const char * expert = bank_weight[decode_bank];
+        const char * source =
+            geometry.tile(expert, weight_row, weight_column);
+        const uint16_t d_bits =
+            geometry.d_bits(expert, weight_row, weight_column);
+        const int row_in_tile = weight_row % MMB_TILE_ROWS;
+        __hip_bfloat16 values[16];
+#pragma unroll
+        for (int half = 0; half < HALVES_PER_SLOT; ++half) {
+            mmb_decode_row_half(source, row_in_tile, d_bits, half, values);
+            store_values(
+                slot * HALVES_PER_SLOT + half, values,
+                tiles[decode_bank][stage]);
         }
     };
 
@@ -264,7 +339,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
     constexpr int A_FRAGMENTS = A_ALL_K ? K / 16 : 1;
     bf16_fragment a[A_FRAGMENTS][M_TILES];
 
-    auto load_a = [&](int iteration, int first_k_tile) {
+    auto load_a = [&](int iteration, int tile_bank, int first_k_tile) {
         if (SKIP_INACTIVE_M && !wave_has_rows) {
             return;
         }
@@ -281,7 +356,8 @@ static __device__ __forceinline__ void grouped_mmb_body(
                 const int offset = row * CONTRACTED + iteration * K + k_tile;
 #pragma unroll
                 for (int k = 0; k < 16; ++k) {
-                    fragment[k] = activations[offset + k];
+                    fragment[k] =
+                        bank_activations[BANK_IN_GRID ? bank : tile_bank][offset + k];
                 }
             }
         }
@@ -289,7 +365,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
 
     f32_accumulator accumulators[M_TILES][N_TILES];
 
-    auto multiply = [&](tile_type & tile, int iteration) {
+    auto multiply = [&](tile_type & tile, int iteration, int tile_bank) {
         if (SKIP_INACTIVE_M && !wave_has_rows) {
             return;
         }
@@ -316,7 +392,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
                 // The first k-tile came across the barrier. The rest are loaded
                 // here, where the previous k-tile's MMA issue covers them.
                 if (k_index > 0) {
-                    load_a(iteration, k_tile);
+                    load_a(iteration, tile_bank, k_tile);
                 }
             }
                 // The hoist of a whole iteration's reads is what hides their
@@ -330,27 +406,84 @@ static __device__ __forceinline__ void grouped_mmb_body(
 
     // The direct handoff decodes the next chunk into its shared tile before the
     // barrier, so the barrier waits on those stores.
-    decode_stage(0, tiles[0]);
-    for (int iteration = 0; iteration < ITERATIONS; ++iteration) {
-        load_a(iteration, 0);
+    //
+    // A sequential pair folds its passes into this loop rather than wrapping a
+    // second one around it: the bank is then a function of the step, the loop
+    // body exists once, and the accumulators survive the bank switch.
+    constexpr int STEPS = ITERATIONS * PASSES;
+    // The prologue fills stage zero of every bank the workgroup owns.
+    if constexpr (WIDE_DECODE) {
+        decode_wide_stage(0, 0);
+    } else {
+        for (int slot = 0; slot < TILE_BANKS; ++slot) {
+            decode_stage(0, FUSED ? slot : 0, tiles[slot][0]);
+        }
+    }
+    for (int step = 0; step < STEPS; ++step) {
+        const int iteration = SEQUENTIAL ? step % ITERATIONS : step;
+        const int base_bank = SEQUENTIAL ? step / ITERATIONS : 0;
+        const int next = step + 1;
+        const int next_iteration = SEQUENTIAL ? next % ITERATIONS : next;
+        const int next_bank = SEQUENTIAL ? next / ITERATIONS : 0;
         if constexpr (STAGES == 2) {
             // Two stages rotate between "being decoded" and "being multiplied",
             // so the decode of the next stage would overwrite the tile the
             // previous multiply is still reading and needs a barrier of its own.
-            __syncthreads();
-            if (iteration + 1 < ITERATIONS) {
-                decode_stage(iteration + 1, tiles[(iteration + 1) % STAGES]);
+            // A fused pair loads each bank's fragments beside its own multiply:
+            // there is one A array, and the second bank's load would otherwise
+            // overwrite the first bank's before it is used.
+            if constexpr (!FUSED) {
+                for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                    load_a(iteration, FUSED ? slot : base_bank, 0);
+                }
             }
-            multiply(tiles[iteration % STAGES], iteration);
-            if (iteration + 1 < ITERATIONS) {
+            __syncthreads();
+            if (next < STEPS) {
+                if constexpr (WIDE_DECODE) {
+                    decode_wide_stage(next_iteration, next % STAGES);
+                } else {
+                    for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                        decode_stage(
+                            next_iteration, FUSED ? slot : next_bank,
+                            tiles[slot][next % STAGES]);
+                    }
+                }
+            }
+            for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                const int tile_bank = FUSED ? slot : base_bank;
+                if constexpr (FUSED) {
+                    load_a(iteration, tile_bank, 0);
+                }
+                multiply(tiles[slot][step % STAGES], iteration, tile_bank);
+            }
+            if (next < STEPS) {
                 __syncthreads();
             }
         } else {
-            if (iteration + 1 < ITERATIONS) {
-                decode_stage(iteration + 1, tiles[(iteration + 1) % STAGES]);
+            if constexpr (!FUSED) {
+                for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                    load_a(iteration, FUSED ? slot : base_bank, 0);
+                }
+            }
+            if (next < STEPS) {
+                if constexpr (WIDE_DECODE) {
+                    decode_wide_stage(next_iteration, next % STAGES);
+                } else {
+                    for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                        decode_stage(
+                            next_iteration, FUSED ? slot : next_bank,
+                            tiles[slot][next % STAGES]);
+                    }
+                }
             }
             __syncthreads();
-            multiply(tiles[iteration % STAGES], iteration);
+            for (int slot = 0; slot < TILE_BANKS; ++slot) {
+                const int tile_bank = FUSED ? slot : base_bank;
+                if constexpr (FUSED) {
+                    load_a(iteration, tile_bank, 0);
+                }
+                multiply(tiles[slot][step % STAGES], iteration, tile_bank);
+            }
         }
     }
 
@@ -366,19 +499,24 @@ static __device__ __forceinline__ void grouped_mmb_body(
                     n_tile * torch_ggml_ops::ck::BACKWARD_N_PER_TILE +
                     c_row(lane);
                 if (output_row < row_end) {
-                    output[output_row * WRITTEN + output_column] =
-                        __float2bfloat16(accumulators[m_tile][n_tile].values[element]);
+                    bank_outputs[BANK_IN_GRID ? bank : 0]
+                        [output_row * WRITTEN + output_column] =
+                            __float2bfloat16(
+                                accumulators[m_tile][n_tile].values[element]);
                 }
             }
         }
     }
 }
 
-// The two direction wrappers, parameterised: a catalog row pins every knob the
-// body exposes, so a tuning candidate is one table row and one code object.
+// The direction wrappers, parameterised: a catalog row pins every knob the body
+// exposes, so a tuning candidate is one table row and one code object. The
+// shaped parameters come from the row too, so one wrapper serves the
+// single-projection keys and the paired ones.
 template <
-    int STAGES, int K_STAGE, int N_TILES, int THREADS, int PADDING,
-    int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN, bool A_ALL_K>
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
 static __device__ __forceinline__ void grouped_mmb_forward_iq2_s_body(
         const __hip_bfloat16 * __restrict__ activations,
         const char * __restrict__ prepacked,
@@ -389,15 +527,17 @@ static __device__ __forceinline__ void grouped_mmb_forward_iq2_s_body(
         const int32_t * __restrict__ task_row_ends,
         int64_t bytes_per_expert) {
     grouped_mmb_body<
-        true, 2048, 512, STAGES, true, K_STAGE, N_TILES, THREADS, PADDING,
-        M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
-            activations, prepacked, output, task_count, task_experts,
-            task_row_starts, task_row_ends, bytes_per_expert);
+        true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
 }
 
 template <
-    int STAGES, int K_STAGE, int N_TILES, int THREADS, int PADDING,
-    int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN, bool A_ALL_K>
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
 static __device__ __forceinline__ void grouped_mmb_backward_iq2_s_body(
         const __hip_bfloat16 * __restrict__ activations,
         const char * __restrict__ prepacked,
@@ -408,11 +548,92 @@ static __device__ __forceinline__ void grouped_mmb_backward_iq2_s_body(
         const int32_t * __restrict__ task_row_ends,
         int64_t bytes_per_expert) {
     grouped_mmb_body<
-        false, 2048, 512, STAGES, true, K_STAGE, N_TILES, THREADS, PADDING,
-        M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
-            activations, prepacked, output, task_count, task_experts,
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
+}
+
+// The paired forward: two banks, two outputs, and the bank in the fastest grid
+// axis so both are co-scheduled tile by tile and read the same activation rows
+// within moments of each other. Argument order mirrors the MMQ pair body.
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_pair_forward_iq2_s_body(
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        const __hip_bfloat16 * __restrict__ activations,
+        __hip_bfloat16 * __restrict__ output_first,
+        __hip_bfloat16 * __restrict__ output_second,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, true>(
+            activations, activations, prepacked_first, prepacked_second,
+            output_first, output_second, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);
 }
 
+// The paired backward accumulates both projections into one output tile: the
+// two gradients contract into the same accumulators, so the output is written
+// once instead of twice plus an add pass.
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_s_body(
+        const __hip_bfloat16 * __restrict__ first_grad_output,
+        const __hip_bfloat16 * __restrict__ second_grad_output,
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false>(
+            first_grad_output, second_grad_output, prepacked_first,
+            prepacked_second, output, output, task_count, task_experts,
+            task_row_starts, task_row_ends, bytes_per_expert);
+}
+
+// The paired backward with the banks taken in turn: one bank's tile is resident
+// at a time, the contraction runs once per bank into the same accumulators, and
+// the output is still written once. Half the shared memory of the fused form,
+// and the same value.
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void
+    grouped_mmb_pair_backward_sequential_iq2_s_body(
+        const __hip_bfloat16 * __restrict__ first_grad_output,
+        const __hip_bfloat16 * __restrict__ second_grad_output,
+        const char * __restrict__ prepacked_first,
+        const char * __restrict__ prepacked_second,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 2, false,
+        true>(
+            first_grad_output, second_grad_output, prepacked_first,
+            prepacked_second, output, output, task_count, task_experts,
+            task_row_starts, task_row_ends, bytes_per_expert);
+}
 
 } // namespace torch_ggml_ops::mmb

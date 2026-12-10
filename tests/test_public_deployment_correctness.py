@@ -105,6 +105,46 @@ def test_public_inventory_has_the_complete_numerical_matrix() -> None:
     assert all(case.symbol for case in CASES)
 
 
+# The standalone HIP bodies are reached through the shared launch plan, which is
+# not the registered operator's path: `bench/` and `mmq_deployment_runner` build
+# a `Launcher` and call `prepare_route(...).call(outputs)` instead. One key per
+# routed operation keeps the coverage without repeating the whole matrix.
+_ROUTED_HIP_CASES = tuple(
+    (case, case.families[0])
+    for case in CASES
+    if case.operation
+    in {
+        "GroupedForward",
+        "GroupedBackward",
+        "GroupedForwardPair",
+        "GroupedBackwardPair",
+    }
+    and case.quant_type == "IQ2_S"
+    and case.rows == 16384
+)
+
+
+@pytest.mark.parametrize(
+    ("case", "family"),
+    _ROUTED_HIP_CASES,
+    ids=tuple(f"{case.operation}-{case.identity}" for case, _ in _ROUTED_HIP_CASES),
+)
+def test_the_standalone_hip_launch_matches_the_oracle(
+    case: DeploymentCase, family: str
+) -> None:
+    """The shared launch plan launches every routed form correctly.
+
+    A launcher hands each body its operands in a fixed order and its task bank by
+    name. The paired forward used to take the bank in a slot its module read as
+    the route indices, so the row-task form of that operation never launched
+    through this path. It is now one class per form, and this runs all four.
+    """
+
+    prepared, expected = _case_state(case, family)
+    actual = _run(case, "hip", prepared)
+    _assert_reference(actual, expected, f"hip/{case.identity}")
+
+
 @pytest.mark.parametrize(("case", "family"), CASE_FAMILIES, ids=CASE_FAMILY_IDS)
 def test_deployed_kernel_matches_external_oracle(
     case: DeploymentCase, family: str

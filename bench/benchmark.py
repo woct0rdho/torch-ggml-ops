@@ -32,7 +32,9 @@ def run() -> None:
         raise ValueError(f"no {args.operation} cases exist for {args.model_family}")
     names = tuple(args.implementations)
     hip_root = args.hip_root
-    if "hip" in names:
+    if "hip" in names or "mmb" in names:
+        # Both families install into the same kernel directory. MMB has its own
+        # catalog but not its own artifact root.
         hip_root = hip_root or kernel_root()
         if hip_root is None or not hip_root.exists():
             raise FileNotFoundError("HIP kernels are unavailable")

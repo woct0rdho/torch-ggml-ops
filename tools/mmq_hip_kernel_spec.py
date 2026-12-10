@@ -128,6 +128,32 @@ def _config(record: dict[str, Any]) -> Any:
     return config_type(**values)
 
 
+def mmb_config(kernel) -> MmbConfig:
+    """Return the wrapper configuration of one MMB catalog row.
+
+    The build and the tests both go through here, so a knob that reaches the
+    rendered kernel in one place reaches it in the other.
+    """
+
+    return MmbConfig(
+        body=kernel.body,
+        pair=kernel.pair,
+        forward="Forward" in kernel.operation,
+        out_features=kernel.out_features,
+        in_features=kernel.in_features,
+        threads=kernel.threads,
+        n_tiles=kernel.n_tiles,
+        k_stage=kernel.k_stage,
+        stages=kernel.stages,
+        m_tiles_per_wave=kernel.m_tiles_per_wave,
+        swizzle=kernel.swizzle,
+        grain=kernel.grain,
+        padding=kernel.padding,
+        a_all_k=kernel.a_all_k,
+        waves_per_eu=kernel.waves_per_eu,
+    )
+
+
 @lru_cache(maxsize=1)
 def mmb_kernel_specs() -> tuple[HIPKernelSpec, ...]:
     """Return the MMB prepacked kernels, from the MMB category's own table.
@@ -139,24 +165,7 @@ def mmb_kernel_specs() -> tuple[HIPKernelSpec, ...]:
     """
 
     return tuple(
-        HIPKernelSpec(
-            symbol=kernel.symbol,
-            config=MmbConfig(
-                body=kernel.body,
-                out_features=kernel.out_features,
-                in_features=kernel.in_features,
-                threads=kernel.threads,
-                n_tiles=kernel.n_tiles,
-                k_stage=kernel.k_stage,
-                stages=kernel.stages,
-                m_tiles_per_wave=kernel.m_tiles_per_wave,
-                swizzle=kernel.swizzle,
-                grain=kernel.grain,
-                padding=kernel.padding,
-                a_all_k=kernel.a_all_k,
-                waves_per_eu=kernel.waves_per_eu,
-            ),
-        )
+        HIPKernelSpec(symbol=kernel.symbol, config=mmb_config(kernel))
         for kernel in mmb_catalog()
     )
 

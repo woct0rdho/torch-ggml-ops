@@ -47,11 +47,17 @@ ROUTED = {
     "GroupedBackward",
     "GroupedBackwardPair",
 }
-# The MMB record covers both directions in one table.
-MMB_STEM = "grouped_mmb"
+# The MMB records cover both directions in one table, and the paired record's
+# table names the paired operations.
 MMB_OPERATIONS = {
-    "forward": "GroupedForward",
-    "input gradient": "GroupedBackward",
+    "grouped_mmb": {
+        "forward": "GroupedForward",
+        "input gradient": "GroupedBackward",
+    },
+    "grouped_mmb_pair": {
+        "forward": "GroupedForwardPair",
+        "input gradient": "GroupedBackwardPair",
+    },
 }
 DIRECTION_HEADER = "direction"
 QUANT_RE = re.compile(r"_(q\d+_\w+|iq\d+_\w+)$")
@@ -92,23 +98,29 @@ class Disagreement:
         return f"   {self.numbers}: doc={self.documented} deployed={self.deployed}"
 
 
+def record_family(name: str) -> tuple[str, str]:
+    """Return the record's family and its quant type."""
+
+    stem = name[: -len(".md")]
+    quant = QUANT_RE.search(stem)
+    if quant is None:
+        raise ValueError(f"{name} does not end in a quant type")
+    return stem[: quant.start()], quant.group(1).upper()
+
+
 def record_identity(name: str) -> tuple[str, str | None, str]:
     """Return the category, operation and quant type a record file covers.
 
     The operation is `None` when the record's table names it per row.
     """
 
-    stem = name[: -len(".md")]
-    quant = QUANT_RE.search(stem)
-    if quant is None:
-        raise ValueError(f"{name} does not end in a quant type")
-    family = stem[: quant.start()]
-    if family == MMB_STEM:
-        return "mmb", None, quant.group(1).upper()
+    family, quant_type = record_family(name)
+    if family in MMB_OPERATIONS:
+        return "mmb", None, quant_type
     operation = OPERATIONS.get(family)
     if operation is None:
         raise ValueError(f"{name} has no known operation")
-    return "hip", operation, quant.group(1).upper()
+    return "hip", operation, quant_type
 
 
 def _shape(cells: list[str]) -> tuple[int, ...] | None:
@@ -144,6 +156,7 @@ def result_rows(path: Path) -> list[DocumentedRow]:
         (index for index, column in enumerate(columns) if DIRECTION_HEADER in column),
         None,
     )
+    operations = MMB_OPERATIONS.get(record_family(path.name)[0], {})
     rows = []
     for line in lines[header + 2 :]:
         if not line.startswith("|"):
@@ -155,7 +168,7 @@ def result_rows(path: Path) -> list[DocumentedRow]:
         kernel = cells[-1].strip("`").strip() if has_kernel else None
         operation = None
         if direction_column is not None:
-            operation = MMB_OPERATIONS.get(cells[direction_column].lower())
+            operation = operations.get(cells[direction_column].lower())
         rows.append(DocumentedRow(kernel, numbers, operation))
     return rows
 

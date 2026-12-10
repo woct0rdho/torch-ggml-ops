@@ -39,7 +39,7 @@ def paired_forward_rows(activations: torch.Tensor) -> int:
     return int(activations.shape[1])
 
 
-class InstalledGroupedForwardPairBankKernel(_HIPModule):
+class _InstalledGroupedForwardPairKernel(_HIPModule):
     """Launch one fused paired grouped-forward body.
 
     The body takes both packed banks and both outputs and reads its bank from
@@ -74,19 +74,27 @@ class InstalledGroupedForwardPairBankKernel(_HIPModule):
         )
         self._set_dynamic_shared_bytes(self.dynamic_lds_bytes)
 
-    def launch(
+    def _launch_packed(
         self,
         first_packed_weight: torch.Tensor,
         second_packed_weight: torch.Tensor,
         activations: torch.Tensor,
         first_output: torch.Tensor,
         second_output: torch.Tensor,
+        *,
         expert_indices: torch.Tensor | None = None,
         expert_offsets: torch.Tensor | None = None,
         tasks: GroupedForwardPairRowTaskWorkspace | None = None,
-        *,
         stream: int,
     ) -> None:
+        """Launch one fused paired row from a route bank or a task bank.
+
+        The two forms are private because they are two call shapes: one shared
+        entry point with optional arguments let a task bank slide into the route
+        slot once already. `InstalledGroupedForwardPairBankKernel` is the route
+        form and `InstalledGroupedForwardPairRowTaskKernel` the task form, which
+        is the split the paired backward already uses.
+        """
         if first_packed_weight.dtype != torch.uint8:
             raise HIPRuntimeError("fused paired launch needs uint8 packed banks")
         if tuple(first_packed_weight.shape) != tuple(second_packed_weight.shape):
@@ -157,4 +165,65 @@ class InstalledGroupedForwardPairBankKernel(_HIPModule):
                 None,
             ),
             "hipModuleLaunchKernel",
+        )
+
+
+class InstalledGroupedForwardPairBankKernel(_InstalledGroupedForwardPairKernel):
+    """Route-bank form: one launch walks the whole route for both banks."""
+
+    def launch(
+        self,
+        first_packed_weight: torch.Tensor,
+        second_packed_weight: torch.Tensor,
+        activations: torch.Tensor,
+        first_output: torch.Tensor,
+        second_output: torch.Tensor,
+        expert_indices: torch.Tensor,
+        expert_offsets: torch.Tensor,
+        *,
+        stream: int,
+    ) -> None:
+        if self.row_task:
+            raise HIPRuntimeError(
+                "this body is a row-task paired forward: launch it with a task bank"
+            )
+        self._launch_packed(
+            first_packed_weight,
+            second_packed_weight,
+            activations,
+            first_output,
+            second_output,
+            expert_indices=expert_indices,
+            expert_offsets=expert_offsets,
+            stream=stream,
+        )
+
+
+class InstalledGroupedForwardPairRowTaskKernel(_InstalledGroupedForwardPairKernel):
+    """Device-row-task form: one launch walks a task bank of one expert's rows."""
+
+    def launch(
+        self,
+        first_packed_weight: torch.Tensor,
+        second_packed_weight: torch.Tensor,
+        activations: torch.Tensor,
+        first_output: torch.Tensor,
+        second_output: torch.Tensor,
+        tasks: GroupedForwardPairRowTaskWorkspace,
+        *,
+        stream: int,
+    ) -> None:
+        if not self.row_task:
+            raise HIPRuntimeError(
+                "this body is a route-bank paired forward: launch it with the "
+                "route bank"
+            )
+        self._launch_packed(
+            first_packed_weight,
+            second_packed_weight,
+            activations,
+            first_output,
+            second_output,
+            tasks=tasks,
+            stream=stream,
         )
