@@ -12,7 +12,7 @@ import importlib
 
 import pytest
 
-from tools.mmq_deployment_cases import public_deployment_cases
+from tools.mmq_deployment_cases import mmq_cases
 from tools.mmq_deployment_spec import deployments, kernels
 from tools.mmq_hip_deployment import kernel_inventory
 from tools.mmq_launch_plan import GridY, Ownership, hip_plan
@@ -21,8 +21,8 @@ ENTRIES = {
     (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry
     for entry in deployments(kernels())
 }
-HIP_CASES = tuple(case for case in public_deployment_cases() if case.plan is not None)
-GT_CASES = tuple(case for case in public_deployment_cases() if case.plan is None)
+HIP_CASES = tuple(case for case in mmq_cases() if case.plan is not None)
+GT_CASES = tuple(case for case in mmq_cases() if case.plan is None)
 OWNERSHIP = {
     "Serial": Ownership.SERIAL,
     "DeviceRowTasks": Ownership.DEVICE_ROW_TASKS,

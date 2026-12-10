@@ -145,7 +145,7 @@ The current module ownership is:
 | `inspection.py` and family inspection modules | Artifact checks derived from typed keys and physical plans. No independent resource allocation or winner selection |
 | `mmq_*_search.py` / `campaign.py` / `cli.py` | Complete-candidate construction, bounded neighborhoods, validity predicates, phase manifests, and offline evidence handling |
 | `deployment.py` | Strict catalog-derived deployment validation |
-| `bench/benchmark_common.py` / `bench/benchmark_routes.py` | Shared timing protocol, report summaries, and deterministic benchmark route construction |
+| `bench/benchmark_common.py` / `tools/workload_routes.py` | Shared timing protocol, report summaries, and deterministic benchmark route construction |
 
 Pure specification and physical-planning modules do not import ROCISA, invoke the toolchain, benchmark, or read selected inventories. Lowerers do not import catalogs, deployment state, model names, tensor names, or timing reports.
 

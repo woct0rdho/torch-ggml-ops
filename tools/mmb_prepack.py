@@ -14,30 +14,51 @@ row, while IQ2_XXS keeps a group in eight contiguous bytes.
 
 import torch
 
-# One IQ2_S block is 256 values in 82 bytes and one IQ2_XXS block is 256 values
-# in 66 bytes.
+# One IQ2_S block is 256 values in 82 bytes, one IQ2_XXS block is 256 values in
+# 66 bytes and one IQ2_XS block is 256 values in 74.
 QK_IQ2_S = 256
 IQ2_S_BLOCK_BYTES = 82
 QK_IQ2_XXS = 256
 IQ2_XXS_BLOCK_BYTES = 66
+QK_IQ2_XS = 256
+IQ2_XS_BLOCK_BYTES = 74
 _D_BYTES = 2
 _QS_BYTES = QK_IQ2_S // 4
 _QH_BYTES = QK_IQ2_S // 32
 _SCALES_BYTES = QK_IQ2_S // 32
 _XXS_QS_BYTES = QK_IQ2_XXS // 4
 
-# A tile is 16 rows by 32 values: one thirty-two value group of each row.
+# A tile is 16 rows by 32 values: one thirty-two value group of each row. What a
+# group costs differs by format, and so does the tile.
 MMB_TILE_ROWS = 16
 MMB_TILE_VALUES = 32
 # The tile's row width in bytes, per quantization type.
-MMB_TILE_ROW_BYTES = MMB_TILE_VALUES // 4 + 2
-IQ2_XXS_TILE_ROW_BYTES = MMB_TILE_VALUES // 4
+MMB_TILE_ROW_BYTES = MMB_TILE_VALUES // 4 + 2  # IQ2_S: 10
+IQ2_XXS_TILE_ROW_BYTES = MMB_TILE_VALUES // 4  # IQ2_XXS: 8
+IQ2_XS_TILE_ROW_BYTES = 8 + 1  # IQ2_XS: four words and a scale byte
 MMB_TILE_BYTES = MMB_TILE_ROWS * MMB_TILE_ROW_BYTES
 IQ2_XXS_TILE_BYTES = MMB_TILE_ROWS * IQ2_XXS_TILE_ROW_BYTES
+# IQ2_XS keeps a group's words and its scale byte apart - the block holds the
+# scale eight bytes away from the group - so the tile is a strip of sixteen rows
+# of words and, behind it, a strip of sixteen scale bytes. The count of bytes is
+# still nine a row: 128 + 16 = 144 = 16 x 9.
+IQ2_XS_QS_BYTES = MMB_TILE_ROWS * 8
+IQ2_XS_TILE_BYTES = IQ2_XS_QS_BYTES + MMB_TILE_ROWS
 
 # The formats the prepack knows, by the name a catalog row declares.
-BLOCK_BYTES = {"IQ2_S": IQ2_S_BLOCK_BYTES, "IQ2_XXS": IQ2_XXS_BLOCK_BYTES}
-TILE_ROW_BYTES = {"IQ2_S": MMB_TILE_ROW_BYTES, "IQ2_XXS": IQ2_XXS_TILE_ROW_BYTES}
+BLOCK_BYTES = {
+    "IQ2_S": IQ2_S_BLOCK_BYTES,
+    "IQ2_XXS": IQ2_XXS_BLOCK_BYTES,
+    "IQ2_XS": IQ2_XS_BLOCK_BYTES,
+}
+TILE_ROW_BYTES = {
+    "IQ2_S": MMB_TILE_ROW_BYTES,
+    "IQ2_XXS": IQ2_XXS_TILE_ROW_BYTES,
+    "IQ2_XS": IQ2_XS_TILE_ROW_BYTES,
+}
+TILE_BYTES = {
+    name: MMB_TILE_ROWS * row_bytes for name, row_bytes in TILE_ROW_BYTES.items()
+}
 
 
 def _check_extents(out_features: int, in_features: int, quant_type: str) -> None:
@@ -236,8 +257,135 @@ def unpack_iq2_xxs(
     return blocks.reshape(-1).contiguous()
 
 
-PREPACKS = {"IQ2_S": prepack_iq2_s, "IQ2_XXS": prepack_iq2_xxs}
-UNPACKS = {"IQ2_S": unpack_iq2_s, "IQ2_XXS": unpack_iq2_xxs}
+def iq2_xs_prepacked_shape(out_features: int, in_features: int) -> tuple[int, int, int]:
+    """Return the `(n/16, k/32, 144)` shape of one expert's `q_plane`.
+
+    Unlike the other two formats this is not `(n/16, k/32, 16, row_bytes)`: the
+    tile keeps its sixteen rows of words in one strip and its sixteen scale bytes
+    in another, so a tile is one contiguous span of 144 bytes rather than sixteen
+    rows the decode addresses one at a time.
+    """
+
+    return (
+        out_features // MMB_TILE_ROWS,
+        in_features // MMB_TILE_VALUES,
+        IQ2_XS_TILE_BYTES,
+    )
+
+
+def prepack_iq2_xs(
+    packed: torch.Tensor, out_features: int, in_features: int
+) -> torch.Tensor:
+    """Return one expert's `d_plane | q_plane` permutation of its IQ2_XS blocks.
+
+    A thirty-two value group of an IQ2_XS block is four sixteen-bit words - nine
+    grid-index bits and a seven-bit sign code each - and one scale byte that the
+    block keeps at its end. The tile gathers the words of sixteen rows and puts
+    their scale bytes behind them, which is the same nine bytes per row and the
+    same count of them, arranged so that both strips are naturally aligned.
+    """
+
+    _check_extents(out_features, in_features, "IQ2_XS")
+    blocks_per_row = in_features // QK_IQ2_XS
+    expected = out_features * blocks_per_row * IQ2_XS_BLOCK_BYTES
+    flat = packed.reshape(-1).to(torch.uint8)
+    if flat.numel() != expected:
+        raise ValueError(
+            f"packed bank is {flat.numel()} bytes, expected {expected} for "
+            f"({out_features}, {in_features})"
+        )
+    blocks = flat.reshape(out_features, blocks_per_row, IQ2_XS_BLOCK_BYTES)
+    d_plane = blocks[:, :, :_D_BYTES]
+    qs = blocks[:, :, _D_BYTES : _D_BYTES + _XXS_QS_BYTES]
+    scales = blocks[:, :, _D_BYTES + _XXS_QS_BYTES :]
+    groups = in_features // MMB_TILE_VALUES
+    rows = out_features // MMB_TILE_ROWS
+    # Eight four-word groups per block: one group of words per tile row, and one
+    # scale byte per tile row in a strip of its own.
+    by_group = qs.reshape(out_features, groups, 8)
+    tile = by_group.reshape(rows, MMB_TILE_ROWS, groups, 8)
+    words = tile.permute(0, 2, 1, 3).reshape(rows, groups, IQ2_XS_QS_BYTES)
+    strip = scales.reshape(rows, MMB_TILE_ROWS, groups, 1)
+    strip = strip.permute(0, 2, 1, 3).reshape(rows, groups, MMB_TILE_ROWS)
+    q_plane = torch.cat([words, strip], dim=-1).contiguous()
+    assert q_plane.shape == iq2_xs_prepacked_shape(out_features, in_features)
+    assert d_plane.numel() + q_plane.numel() == flat.numel(), (
+        "the prepack must preserve the byte count"
+    )
+    return torch.cat([d_plane.reshape(-1), q_plane.reshape(-1)])
+
+
+def unpack_iq2_xs(
+    prepacked: torch.Tensor, out_features: int, in_features: int
+) -> torch.Tensor:
+    """Return the canonical IQ2_XS block array of one prepacked expert."""
+
+    _check_extents(out_features, in_features, "IQ2_XS")
+    blocks_per_row = in_features // QK_IQ2_XS
+    total = out_features * blocks_per_row * IQ2_XS_BLOCK_BYTES
+    flat = prepacked.reshape(-1).to(torch.uint8)
+    if flat.numel() != total:
+        raise ValueError(
+            f"prepack is {flat.numel()} bytes, expected {total} for "
+            f"({out_features}, {in_features})"
+        )
+    split = d_plane_bytes(out_features, in_features)
+    d_plane = flat[:split].reshape(out_features, blocks_per_row, _D_BYTES)
+    q_plane = flat[split:].reshape(iq2_xs_prepacked_shape(out_features, in_features))
+    groups = in_features // MMB_TILE_VALUES
+    rows = out_features // MMB_TILE_ROWS
+    words = (
+        q_plane[..., :IQ2_XS_QS_BYTES]
+        .reshape(rows, groups, MMB_TILE_ROWS, 8)
+        .permute(0, 2, 1, 3)
+        .reshape(out_features, groups, 8)
+    )
+    # One scale byte per thirty-two value group, and eight such groups per block.
+    strip = (
+        q_plane[..., IQ2_XS_QS_BYTES:]
+        .reshape(rows, groups, MMB_TILE_ROWS, 1)
+        .permute(0, 2, 1, 3)
+        .reshape(out_features, groups, 1)
+    )
+    blocks = torch.cat(
+        [
+            d_plane,
+            words.reshape(out_features, blocks_per_row, _XXS_QS_BYTES),
+            strip.reshape(out_features, blocks_per_row, 256 // MMB_TILE_VALUES),
+        ],
+        dim=-1,
+    )
+    return blocks.reshape(-1).contiguous()
+
+
+def prepacked_shape(
+    out_features: int, in_features: int, quant_type: str = "IQ2_S"
+) -> tuple[int, ...]:
+    """Return the shape of one expert's `q_plane` for one format."""
+
+    builders = {
+        "IQ2_S": iq2_s_prepacked_shape,
+        "IQ2_XXS": iq2_xxs_prepacked_shape,
+        "IQ2_XS": iq2_xs_prepacked_shape,
+    }
+    build = builders.get(quant_type)
+    if build is None:
+        raise ValueError(
+            f"{quant_type} has no prepacked layout ({sorted(builders)} have one)"
+        )
+    return build(out_features, in_features)
+
+
+PREPACKS = {
+    "IQ2_S": prepack_iq2_s,
+    "IQ2_XXS": prepack_iq2_xxs,
+    "IQ2_XS": prepack_iq2_xs,
+}
+UNPACKS = {
+    "IQ2_S": unpack_iq2_s,
+    "IQ2_XXS": unpack_iq2_xxs,
+    "IQ2_XS": unpack_iq2_xs,
+}
 
 
 def prepack_experts(

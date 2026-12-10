@@ -168,6 +168,8 @@ _GROUPED_WORKLOADS: dict[tuple[str, str, int, int], tuple[str, ...]] = {
     ("single", "Q4_K", 2048, 512): ("qwen",),
     ("single", "Q5_K", 2048, 512): ("qwen",),
     ("single", "IQ2_S", 2048, 512): ("qwen", "qwen4-35b"),
+    # The Qwen4-35B-A3B down projection of decoder layers 0-23.
+    ("single", "IQ2_XS", 2048, 512): ("qwen4-35b",),
     ("single", "Q2_K", 4096, 2048): ("deepseek",),
     ("single", "Q2_0", 2560, 640): ("qwen3.8",),
     ("single", "Q2_0", 640, 2560): ("qwen3.8",),
@@ -254,7 +256,80 @@ def public_deployment_cases() -> tuple[DeploymentCase, ...]:
             if implementation == "hip"
             else case
         )
+    result.extend(
+        _prepacked_cases(
+            {
+                (case.operation, case.quant_type, case.out_features, case.in_features)
+                for case in result
+            }
+        )
+    )
     return tuple(result)
+
+
+# The implementations that are MMQ artifacts: a routed or dense kernel compiled
+# from the HIP catalog or produced by GGTensile. The prepacked family is the
+# third, and a case that only it serves has no MMQ kernel to select.
+MMQ_IMPLEMENTATIONS = ("hip", "ggtensile")
+
+
+def mmq_cases() -> tuple[DeploymentCase, ...]:
+    """Return the public cases an MMQ artifact serves.
+
+    Everything that resolves through the MMQ deployment - the routed rules, the
+    exact keys, the launch plan and its tests - reads this rather than the full
+    case list, because a prepacked-only key has no MMQ kernel to find.
+    """
+
+    return tuple(
+        case
+        for case in public_deployment_cases()
+        if case.implementation in MMQ_IMPLEMENTATIONS
+    )
+
+
+def _prepacked_cases(
+    covered: set[tuple[str, str, int, int]],
+) -> tuple[DeploymentCase, ...]:
+    """Cases that only the prepacked family serves.
+
+    A key with no MMQ record has no case at all, so the prepacked table declares
+    the batch sizes its keys are deployed at and they are enumerated here: that is
+    what lets `bench/` select such a key and run it through any implementation the
+    caller names. A key an MMQ record already serves is not repeated, and the
+    other implementations fail closed for these cases because no kernel of theirs
+    names the key.
+    """
+
+    from tools.mmb_kernels import mmb_catalog
+
+    cases = []
+    for row in mmb_catalog():
+        if not row.deployed or not row.deployed_rows:
+            continue
+        key = (row.operation, row.quant_type, row.out_features, row.in_features)
+        if key in covered:
+            continue
+        families = _families_for(*key)
+        for rows in row.deployed_rows:
+            if not row.serves(rows):
+                continue
+            cases.append(
+                DeploymentCase(
+                    operation=row.operation,
+                    identity=_key_identity(*key[:2], rows, key[2], key[3]),
+                    symbol=row.symbol,
+                    quant_type=row.quant_type,
+                    rows=rows,
+                    out_features=row.out_features,
+                    in_features=row.in_features,
+                    families=families,
+                    instance=None,
+                    plan=None,
+                    implementation="mmb",
+                )
+            )
+    return tuple(cases)
 
 
 def _key_identity(operation: str, quant_type: str, rows: int, n: int, k: int) -> str:

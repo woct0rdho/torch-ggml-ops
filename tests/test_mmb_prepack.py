@@ -9,6 +9,9 @@ import torch
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
 from tools.mmb_prepack import (
     IQ2_S_BLOCK_BYTES,
+    IQ2_XS_BLOCK_BYTES,
+    IQ2_XS_TILE_BYTES,
+    IQ2_XS_TILE_ROW_BYTES,
     IQ2_XXS_BLOCK_BYTES,
     IQ2_XXS_TILE_ROW_BYTES,
     MMB_TILE_BYTES,
@@ -19,10 +22,12 @@ from tools.mmb_prepack import (
     iq2_s_prepacked_shape,
     prepack_experts,
     prepack_iq2_s,
+    prepack_iq2_xs,
     prepack_iq2_xxs,
     prepacked_bytes,
     tile,
     unpack_iq2_s,
+    unpack_iq2_xs,
     unpack_iq2_xxs,
 )
 from tools.mmq_bundle_wrapper_source import render_wrapper
@@ -119,6 +124,21 @@ def test_the_prepack_dispatches_on_the_quantization_type() -> None:
             )
 
 
+def test_the_iq2_xs_prepack_preserves_every_byte_and_round_trips() -> None:
+    out_features, in_features = 2048, 512
+    blocks = out_features * in_features // QK_IQ2_S
+    canonical = torch.randint(0, 256, (blocks * IQ2_XS_BLOCK_BYTES,), dtype=torch.uint8)
+    packed = prepack_iq2_xs(canonical, out_features, in_features)
+    assert packed.numel() == canonical.numel()
+    assert torch.equal(unpack_iq2_xs(packed, out_features, in_features), canonical)
+    # The group's words and its scale byte are gathered from two places in the
+    # block, and the tile keeps them apart: sixteen rows of eight, then sixteen
+    # scale bytes. That is nine bytes a row, the same count as the block's.
+    assert IQ2_XS_TILE_ROW_BYTES == 9
+    span = tile(packed, out_features, in_features, 16, 32, "IQ2_XS")
+    assert span.numel() == IQ2_XS_TILE_BYTES == 144
+
+
 def test_a_key_splits_its_batch_range_between_two_rows() -> None:
     """The forward's narrow tile serves the small batch and the wide one the rest."""
 
@@ -176,18 +196,28 @@ def test_the_category_names_the_deployed_bodies() -> None:
         "grouped_mmb_pair_forward_iq2_xxs_n512_k2048",
         "grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1",
         "grouped_mmb_pair_backward_iq2_xxs_n512_k2048",
+        "grouped_mmb_forward_iq2_xs_n2048_k512",
+        "grouped_mmb_backward_iq2_xs_n2048_k512",
     }
-    for operation, out_features, in_features in (
-        ("GroupedForward", 2048, 512),
-        ("GroupedBackward", 2048, 512),
-        ("GroupedForwardPair", 512, 2048),
-        ("GroupedBackwardPair", 512, 2048),
+    # Every format the category deploys carries both directions of the shape it
+    # serves, at that shape only.
+    for quant_type, out_features, in_features in (
+        ("IQ2_S", 2048, 512),
+        ("IQ2_XS", 2048, 512),
     ):
-        selected = select_mmb_kernel(operation, "IQ2_S", out_features, in_features)
-        assert selected.operation == operation
-        assert selected.pair == operation.endswith("Pair")
-        # Every deployed row's shape must tile by the prepack's micro-grid.
-        assert selected.covers(out_features, in_features)
+        for operation in ("GroupedForward", "GroupedBackward"):
+            selected = select_mmb_kernel(
+                operation, quant_type, out_features, in_features
+            )
+            assert selected.operation == operation
+            assert selected.quant_type == quant_type
+            # Every deployed row's shape must tile by the prepack's grid.
+            assert selected.covers(out_features, in_features)
+    for quant_type in ("IQ2_S", "IQ2_XXS"):
+        for operation in ("GroupedForwardPair", "GroupedBackwardPair"):
+            selected = select_mmb_kernel(operation, quant_type, 512, 2048)
+            assert selected.pair
+            assert selected.covers(512, 2048)
 
 
 def test_the_category_fails_closed_off_the_shape() -> None:

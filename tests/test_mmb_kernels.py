@@ -18,13 +18,13 @@ import contextlib
 import pytest
 import torch
 
-from bench.benchmark_data import RouteSelection, prepare_input
 from tools.mmb_hip import launch_plan
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
 from tools.mmb_launch import build_mmb_launcher
 from tools.mmq_deployment_cases import DeploymentCase
 from tools.mmq_deployment_cases import _key_identity as key_identity
 from tools.mmq_launch import output_tensors
+from tools.workload_data import RouteSelection, prepare_input
 from tools.workload_prior import PRIOR_FAMILIES, parse_expert_prior
 
 ROWS = 4096
@@ -37,6 +37,8 @@ ROWS_UNDER_TEST = (
     ("GroupedBackwardPair", 512, 2048, "IQ2_S", "qwen-learned"),
     ("GroupedForwardPair", 512, 2048, "IQ2_XXS", "qwen4-35b-learned"),
     ("GroupedBackwardPair", 512, 2048, "IQ2_XXS", "qwen4-35b-learned"),
+    ("GroupedForward", 2048, 512, "IQ2_XS", "qwen4-35b-learned"),
+    ("GroupedBackward", 2048, 512, "IQ2_XS", "qwen4-35b-learned"),
 )
 
 

@@ -9,19 +9,18 @@ import torch
 
 from bench.benchmark_baseline import prepare_baseline
 from bench.benchmark_common import (
-    OPERATIONS,
     device_info,
     logical_flops,
     measure,
     parse_args,
     release_cuda,
-    select_cases,
     stability_warnings,
     write_report,
 )
-from bench.benchmark_data import RouteSelection, input_mapping, prepare_input
 from bench.benchmark_kernels import prepare_direct_implementations
 from tools.mmq_hip_paths import kernel_root
+from tools.workload_cases import OPERATIONS, select_cases
+from tools.workload_data import RouteSelection, input_mapping, prepare_input
 
 
 def run() -> None:

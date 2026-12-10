@@ -8,9 +8,9 @@ import torch
 from aiter.ops.triton.gemm.grouped.gmm import gmm
 
 from bench.benchmark_common import Implementation
-from bench.benchmark_data import RouteSelection
 from tools.aiter_gmm_heuristics import gmm_config
 from tools.mmq_correctness import PreparedCase
+from tools.workload_data import RouteSelection
 
 
 def _gmm_config(prepared: PreparedCase) -> dict[str, int]:

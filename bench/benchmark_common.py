@@ -13,39 +13,13 @@ from typing import cast
 
 import torch
 
-from tools.mmq_deployment_cases import DeploymentCase, public_deployment_cases
-from tools.workload_prior import EXPERT_PRIOR_NAMES, PRIOR_FAMILIES
+from tools.mmq_deployment_cases import DeploymentCase
+from tools.workload_cases import MODEL_FAMILIES, OPERATIONS, OperationSpec
 
-
-@dataclass(frozen=True)
-class OperationSpec:
-    operation: str
-    projections: int
-    routed: bool
-    baseline: str
-
-
-OPERATIONS = {
-    "OrdinaryForward": OperationSpec("OrdinaryForward", 1, False, "torch.mm"),
-    "OrdinaryBackward": OperationSpec("OrdinaryBackward", 1, False, "torch.mm"),
-    "GroupedForward": OperationSpec("GroupedForward", 1, True, "AITER gmm"),
-    "GroupedBackward": OperationSpec("GroupedBackward", 1, True, "AITER gmm"),
-    "GroupedForwardPair": OperationSpec(
-        "GroupedForwardPair", 2, True, "two AITER gmm calls"
-    ),
-    "GroupedBackwardPair": OperationSpec(
-        "GroupedBackwardPair", 2, True, "two AITER gmm calls plus add"
-    ),
-    "FixedGroupedForward": OperationSpec("FixedGroupedForward", 8, False, "torch.bmm"),
-    "FixedGroupedBackward": OperationSpec(
-        "FixedGroupedBackward", 8, False, "torch.bmm"
-    ),
-}
-# The direct implementations `bench/` can time beside the control.
-# `mmb` is the prepacked family: a separate catalog, the same protocol.
+# The direct implementations this driver can time beside the control. `mmb` is
+# the prepacked family: a separate catalog, the same protocol.
 IMPLEMENTATIONS = ("baseline", "hip", "ggtensile", "mmb")
-# The routed workload families, in the order the registry declares their laws.
-MODEL_FAMILIES = tuple(dict.fromkeys(PRIOR_FAMILIES.values()))
+from tools.workload_prior import EXPERT_PRIOR_NAMES
 
 
 @dataclass(frozen=True)
@@ -132,35 +106,6 @@ def parse_args() -> argparse.Namespace:
         parser.error("--blocks must be positive")
     args.route_vectors = args.repeats if spec.routed else 1
     return args
-
-
-def select_cases(
-    operation: str, family: str, selectors: list[str]
-) -> tuple[DeploymentCase, ...]:
-    """Return the deployed cases of one family.
-
-    Every case here carries what a launch needs: a HIP case carries its launch
-    plan, a GGTensile case its kernel instance. Which of them the requested
-    implementations can serve is decided where the launcher is built, so a
-    HIP-only key is not filtered out of the run.
-    """
-
-    cases = tuple(
-        case
-        for case in public_deployment_cases()
-        if case.operation == operation and family in case.families
-    )
-    if not selectors:
-        return cases
-    selected: list[DeploymentCase] = []
-    for selector in selectors:
-        matches = [case for case in cases if case.identity.startswith(selector)]
-        if len(matches) != 1:
-            raise ValueError(
-                f"case selector {selector!r} matched {len(matches)} {operation} cases"
-            )
-        selected.append(matches[0])
-    return tuple(selected)
 
 
 def logical_flops(case: DeploymentCase, spec: OperationSpec) -> int:

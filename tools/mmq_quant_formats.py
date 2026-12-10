@@ -42,6 +42,17 @@ IQ2_S_FORMAT = QuantFormat(
     arithmetic_contract="SignedIQ2SInt8ScaleIntegerWmmaF32Correction",
 )
 
+IQ2_XS_FORMAT = QuantFormat(
+    block_values=256,
+    block_bytes=74,
+    activation_layout="F32_D4",
+    activation_block_bytes=Q8_1_F32_D4_BLOCK_BYTES,
+    wmma_clamp=False,
+    weight_decode="DirectIQ2XSGridSigned",
+    scale_arithmetic="Int32ScaleF32",
+    arithmetic_contract="SignedIQ2XSInt8ScaleIntegerWmmaF32Correction",
+)
+
 IQ2_XXS_FORMAT = QuantFormat(
     block_values=256,
     block_bytes=66,
@@ -176,6 +187,10 @@ BACKWARD_QUANT_FORMATS: Mapping[str, QuantFormat] = MappingProxyType(
         "Q2_K": Q2_K_FORMAT,
         "IQ2_S": IQ2_S_FORMAT,
         "IQ2_XXS": IQ2_XXS_FORMAT,
+        # IQ2_XS carries no MMQ kernel. It is here because this is the table the
+        # data path reads for a packed bank's row width and block size, and the
+        # prepacked family deploys it.
+        "IQ2_XS": IQ2_XS_FORMAT,
         "Q2_0": Q2_0_FORMAT,
         "Q4_0": Q4_0_FORMAT,
         "Q5_0": Q5_0_FORMAT,
@@ -185,6 +200,8 @@ BACKWARD_QUANT_FORMATS: Mapping[str, QuantFormat] = MappingProxyType(
 )
 
 
+# The grouped GGTensile spec reads this table and nothing generates a kernel for
+# IQ2_XS here, so the type stays out of it and a request for one fails closed.
 GROUPED_QUANT_FORMATS: Mapping[str, QuantFormat] = MappingProxyType(
     {
         **BACKWARD_QUANT_FORMATS,

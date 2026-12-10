@@ -12,7 +12,7 @@ from tools.mmq_bundle_wrapper_source import (
     GroupedBackwardKind,
     QuantType,
 )
-from tools.mmq_deployment_cases import public_deployment_cases
+from tools.mmq_deployment_cases import mmq_cases
 from tools.mmq_hip_deployment import (
     SPLIT_K_REDUCE_SYMBOL,
     GroupedForwardKernel,
@@ -74,16 +74,12 @@ _ROUTED_SYMBOL_PREFIXES = {
 
 
 def _routed_cases() -> list:
-    return [
-        case
-        for case in public_deployment_cases()
-        if case.operation in _ROUTED_OPERATIONS
-    ]
+    return [case for case in mmq_cases() if case.operation in _ROUTED_OPERATIONS]
 
 
 def _public_keys() -> set[tuple[str, str, int, int, int]]:
     keys = set()
-    for case in public_deployment_cases():
+    for case in mmq_cases():
         if case.operation not in _CATALOGUED_OPERATIONS:
             continue
         keys.add(

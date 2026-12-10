@@ -14,7 +14,6 @@ from typing import Any
 import torch
 
 from bench.benchmark_common import Implementation
-from bench.benchmark_data import RouteSelection
 from tools.ggtensile.family_registry import instance_name
 from tools.mmb_launch import build_mmb_launcher
 from tools.mmq_correctness import PreparedCase
@@ -27,6 +26,7 @@ from tools.mmq_launch import (
     build_launcher,
     output_tensors,
 )
+from tools.workload_data import RouteSelection
 
 
 def _metadata(

@@ -5,15 +5,15 @@ from dataclasses import dataclass
 import gguf
 import torch
 
-from bench.benchmark_routes import (
-    fitted_prior_distributions_for_rows,
-    make_route_tensors,
-)
 from tools.gguf_dequant_compat import dequantize_logical
 from tools.mmq_correctness import PreparedCase, RouteData, synthetic_packed
 from tools.mmq_deployment_cases import DeploymentCase, resolve_prior
 from tools.mmq_quant_formats import packed_row_bytes
 from tools.workload_prior import expert_prior_experts, parse_expert_prior
+from tools.workload_routes import (
+    fitted_prior_distributions_for_rows,
+    make_route_tensors,
+)
 
 
 @dataclass

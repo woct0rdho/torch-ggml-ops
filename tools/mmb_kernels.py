@@ -69,6 +69,11 @@ class MmbKernel:
     # the one a key falls back to.
     rows_min: int = 0
     rows_max: int | None = None
+    # The batch sizes this key is deployed at, for a key that no MMQ record
+    # serves. The MMQ deployment declares the same thing in its routed rules. A
+    # key both families serve takes its row counts from there and leaves this
+    # empty, so one key is never enumerated twice.
+    deployed_rows: tuple[int, ...] = ()
 
     @property
     def key(self) -> tuple[str, str, int, int]:
@@ -194,6 +199,7 @@ def _kernel(entry: dict, deployed: bool) -> MmbKernel:
         waves_per_eu=int(entry["waves_per_eu"]),
         rows_min=int(entry.get("rows_min", 0)),
         rows_max=(None if entry.get("rows_max") is None else int(entry["rows_max"])),
+        deployed_rows=tuple(int(rows) for rows in entry.get("rows", ())),
     )
 
 

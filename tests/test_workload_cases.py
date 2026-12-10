@@ -1,23 +1,24 @@
-"""Every deployed workload is reachable from `bench/` under its own law.
+"""Every deployed workload is reachable, and the registry is the one `bench/` drives.
 
-`bench/` selects a case by workload family, draws its route bank from that
-family's fitted law and quantizes by the case's own quantization type. Each of
-those three is a registry lookup, and a registry entry that no bench path can
-reach is a workload nobody can time - which is how the Qwen4 keys once ended up
-with rows measured on a side harness. These checks are data-only: they read the
-deployment and the registries and never touch the device.
+`tools/workload_cases.py` selects a case by workload family, and the case then
+draws its route bank from its family's fitted law and is quantized by its own
+quantization type. Each of those three is a registry lookup that `bench/` and the
+correctness tests share, and a registry entry no path can reach is a workload
+nobody can time - which is how the Qwen4 keys once ended up with rows measured on
+a side harness. These checks are data-only: they read the deployment and the
+registries and never touch the device.
 """
 
 import gguf
 
-from bench.benchmark_common import (
-    EXPERT_PRIOR_NAMES,
-    MODEL_FAMILIES,
-    OPERATIONS,
-    select_cases,
-)
 from tools.mmq_deployment_cases import public_deployment_cases
-from tools.workload_prior import PRIOR_FAMILIES, parse_expert_prior, routed_prior
+from tools.workload_cases import MODEL_FAMILIES, OPERATIONS, select_cases
+from tools.workload_prior import (
+    EXPERT_PRIOR_NAMES,
+    PRIOR_FAMILIES,
+    parse_expert_prior,
+    routed_prior,
+)
 
 
 def test_every_family_of_a_case_is_a_bench_family() -> None:
