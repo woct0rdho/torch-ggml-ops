@@ -175,6 +175,8 @@ _GROUPED_WORKLOADS: dict[tuple[str, str, int, int], tuple[str, ...]] = {
     ("single", "Q2_0", 640, 2560): ("qwen3.8",),
     ("pair", "Q3_K", 512, 2048): ("qwen",),
     ("pair", "IQ2_S", 512, 2048): ("qwen", "qwen4-35b"),
+    # The Qwen4-35B-A3B gate/up pair of decoder layers 24-31.
+    ("pair", "IQ2_XS", 512, 2048): ("qwen4-35b",),
     ("pair", "IQ2_XXS", 512, 2048): ("qwen4-35b",),
     ("pair", "IQ2_XXS", 2048, 4096): ("deepseek",),
     ("pair", "Q2_0", 640, 2560): ("qwen3.8",),
@@ -296,33 +298,35 @@ def _prepacked_cases(
     A key with no MMQ record has no case at all, so the prepacked table declares
     the batch sizes its keys are deployed at and they are enumerated here: that is
     what lets `bench/` select such a key and run it through any implementation the
-    caller names. A key an MMQ record already serves is not repeated, and the
-    other implementations fail closed for these cases because no kernel of theirs
-    names the key.
+    caller names. A key an MMQ record already serves is not repeated, the other
+    implementations fail closed for these cases because no kernel of theirs names
+    the key, and each case carries the symbol the launch resolves for its batch,
+    so a key that splits its batch range across two rows produces one case per
+    batch and not one per row.
     """
 
-    from tools.mmb_kernels import mmb_catalog
+    from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
 
-    cases = []
+    batches: dict[tuple[str, str, int, int], set[int]] = {}
     for row in mmb_catalog():
-        if not row.deployed or not row.deployed_rows:
-            continue
-        key = (row.operation, row.quant_type, row.out_features, row.in_features)
+        if row.deployed and row.deployed_rows:
+            batches.setdefault(row.key, set()).update(row.deployed_rows)
+    cases = []
+    for key, rows_of_key in batches.items():
         if key in covered:
             continue
         families = _families_for(*key)
-        for rows in row.deployed_rows:
-            if not row.serves(rows):
-                continue
+        for rows in sorted(rows_of_key):
+            spec = select_mmb_kernel(*key, rows)
             cases.append(
                 DeploymentCase(
-                    operation=row.operation,
-                    identity=_key_identity(*key[:2], rows, key[2], key[3]),
-                    symbol=row.symbol,
-                    quant_type=row.quant_type,
+                    operation=key[0],
+                    identity=_key_identity(key[0], key[1], rows, key[2], key[3]),
+                    symbol=spec.symbol,
+                    quant_type=key[1],
                     rows=rows,
-                    out_features=row.out_features,
-                    in_features=row.in_features,
+                    out_features=key[2],
+                    in_features=key[3],
                     families=families,
                     instance=None,
                     plan=None,

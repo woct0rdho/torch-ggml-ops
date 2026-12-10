@@ -96,6 +96,6 @@ This key has no MMQ record, which used to mean it had no public case at all: `pu
 
 ## What is left
 
-The other half of this type's payload is the gate/up pair of decoder layers 24-31, `2 x (R,512,2048)` IQ2_XS, which is one catalog row away: the four wrappers exist beside the single-projection ones. The 8 layers of IQ3_XXS down projections need a decode of their own - a 98-byte block with 3-bit codes, per-32 sign bytes and a different scale layout - and that is the only routed type in the checkpoint with nothing deployed.
+The other half of this type's payload is the gate/up pair of decoder layers 24-31, `2 x (R,512,2048)` IQ2_XS, which is now deployed and has its own record, `grouped_mmb_pair_iq2_xs.md`: it reuses this record's tile and decode unchanged and needs the small-batch row rule this record does not. The 8 layers of IQ3_XXS down projections need a decode of their own - a 98-byte block with 3-bit codes, per-32 sign bytes and a different scale layout - and that is the only routed type in the checkpoint with nothing deployed.
 
 Provenance: `/tmp/bench_xs_f.log` and `/tmp/bench_xs_b.log` (the tracked protocol, prepacked against two AITER calls), `/tmp/xs_sf.log` and `/tmp/xs_sb.log` (the layout screens), and `~/tmp/torch-ggml-ops/qwen4_fwd/cand_xs_v1.json` (the screening table).

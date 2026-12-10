@@ -125,7 +125,11 @@ def test_the_prepack_dispatches_on_the_quantization_type() -> None:
 
 
 def test_the_iq2_xs_prepack_preserves_every_byte_and_round_trips() -> None:
-    out_features, in_features = 2048, 512
+    for out_features, in_features in ((2048, 512), (512, 2048)):
+        _check_iq2_xs_round_trip(out_features, in_features)
+
+
+def _check_iq2_xs_round_trip(out_features: int, in_features: int) -> None:
     blocks = out_features * in_features // QK_IQ2_S
     canonical = torch.randint(0, 256, (blocks * IQ2_XS_BLOCK_BYTES,), dtype=torch.uint8)
     packed = prepack_iq2_xs(canonical, out_features, in_features)
@@ -140,16 +144,20 @@ def test_the_iq2_xs_prepack_preserves_every_byte_and_round_trips() -> None:
 
 
 def test_a_key_splits_its_batch_range_between_two_rows() -> None:
-    """The forward's narrow tile serves the small batch and the wide one the rest."""
+    """A forward's narrow tile serves the small batch and the wide one the rest."""
 
-    small = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 16384)
-    large = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 65536)
-    widest = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048, 262144)
-    shape_wide = select_mmb_kernel("GroupedForwardPair", "IQ2_XXS", 512, 2048)
-    assert small.row_tile == 64
-    assert (large.symbol, widest.symbol) == (shape_wide.symbol, shape_wide.symbol)
-    assert shape_wide.shape_wide
-    assert not small.serves(65536)
+    for quant_type in ("IQ2_XXS", "IQ2_XS"):
+        small = select_mmb_kernel("GroupedForwardPair", quant_type, 512, 2048, 16384)
+        large = select_mmb_kernel("GroupedForwardPair", quant_type, 512, 2048, 65536)
+        widest = select_mmb_kernel("GroupedForwardPair", quant_type, 512, 2048, 262144)
+        shape_wide = select_mmb_kernel("GroupedForwardPair", quant_type, 512, 2048)
+        assert small.row_tile == 64
+        assert (large.symbol, widest.symbol) == (
+            shape_wide.symbol,
+            shape_wide.symbol,
+        )
+        assert shape_wide.shape_wide
+        assert not small.serves(65536)
 
 
 def test_tile_is_one_contiguous_span_for_both_directions() -> None:
@@ -198,6 +206,9 @@ def test_the_category_names_the_deployed_bodies() -> None:
         "grouped_mmb_pair_backward_iq2_xxs_n512_k2048",
         "grouped_mmb_forward_iq2_xs_n2048_k512",
         "grouped_mmb_backward_iq2_xs_n2048_k512",
+        "grouped_mmb_pair_forward_iq2_xs_n512_k2048",
+        "grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1",
+        "grouped_mmb_pair_backward_iq2_xs_n512_k2048",
     }
     # Every format the category deploys carries both directions of the shape it
     # serves, at that shape only.
@@ -213,7 +224,7 @@ def test_the_category_names_the_deployed_bodies() -> None:
             assert selected.quant_type == quant_type
             # Every deployed row's shape must tile by the prepack's grid.
             assert selected.covers(out_features, in_features)
-    for quant_type in ("IQ2_S", "IQ2_XXS"):
+    for quant_type in ("IQ2_S", "IQ2_XXS", "IQ2_XS"):
         for operation in ("GroupedForwardPair", "GroupedBackwardPair"):
             selected = select_mmb_kernel(operation, quant_type, 512, 2048)
             assert selected.pair

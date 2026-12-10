@@ -39,6 +39,8 @@ ROWS_UNDER_TEST = (
     ("GroupedBackwardPair", 512, 2048, "IQ2_XXS", "qwen4-35b-learned"),
     ("GroupedForward", 2048, 512, "IQ2_XS", "qwen4-35b-learned"),
     ("GroupedBackward", 2048, 512, "IQ2_XS", "qwen4-35b-learned"),
+    ("GroupedForwardPair", 512, 2048, "IQ2_XS", "qwen4-35b-learned"),
+    ("GroupedBackwardPair", 512, 2048, "IQ2_XS", "qwen4-35b-learned"),
 )
 
 

@@ -74,7 +74,7 @@ So the reuse question is a route-law question, not a shape question, and it is m
 
 The new law is not a cost at all: its routing is less concentrated, so the row-task bank imbalancing that dominates batch 1 gets slightly better, and the two larger batches are unchanged within a fifth of a percent. Against AITER the same runs read `1.874x`, `1.391x` and `1.071x`.
 
-What Qwen4-35B-A3B does need is types, not shapes. Of the four quantised families its experts use, the pair key is IQ2_XXS on layers 0-23, IQ2_XS on 24-31 and IQ2_S on 32-39. IQ2_S is this record. IQ2_XXS has its decode but no `n512 k2048` pair record - the catalog's only IQ2_XXS pair is the 2048x4096 DeepSeek key - and IQ2_XS has no decode at all, so `grouped_mmq_fwd_pair_iq2_xs.md` is the record that would be written if it were. Nothing about either of those needs a new shape, a new tile, or a new ownership model.
+What Qwen4-35B-A3B does need is types, not shapes. Of the four quantised families its experts use, the pair key is IQ2_XXS on layers 0-23, IQ2_XS on 24-31 and IQ2_S on 32-39. IQ2_S is this record. IQ2_XXS and IQ2_XS are both deployed now for the `512x2048` geometry, but through the prepacked family rather than this one: `grouped_mmb_pair_iq2_xxs.md` and `grouped_mmb_pair_iq2_xs.md` carry those rows, and neither needed a new shape, a new tile, or a new ownership model.
 
 ## Evidence
 
