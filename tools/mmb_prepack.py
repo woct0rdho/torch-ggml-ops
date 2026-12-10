@@ -22,11 +22,17 @@ QK_IQ2_XXS = 256
 IQ2_XXS_BLOCK_BYTES = 66
 QK_IQ2_XS = 256
 IQ2_XS_BLOCK_BYTES = 74
+QK_IQ3_XXS = 256
+IQ3_XXS_BLOCK_BYTES = 98
 _D_BYTES = 2
 _QS_BYTES = QK_IQ2_S // 4
 _QH_BYTES = QK_IQ2_S // 32
 _SCALES_BYTES = QK_IQ2_S // 32
 _XXS_QS_BYTES = QK_IQ2_XXS // 4
+# IQ3_XXS keeps its sixty-four index bytes first and the sign and scale words
+# behind them, so a group's twelve bytes come from two places in the block.
+_IQ3XXS_INDEX_BYTES = QK_IQ3_XXS // 4
+_IQ3XXS_SIGN_BYTES = QK_IQ3_XXS // 8
 
 # A tile is 16 rows by 32 values: one thirty-two value group of each row. What a
 # group costs differs by format, and so does the tile.
@@ -36,6 +42,9 @@ MMB_TILE_VALUES = 32
 MMB_TILE_ROW_BYTES = MMB_TILE_VALUES // 4 + 2  # IQ2_S: 10
 IQ2_XXS_TILE_ROW_BYTES = MMB_TILE_VALUES // 4  # IQ2_XXS: 8
 IQ2_XS_TILE_ROW_BYTES = 8 + 1  # IQ2_XS: four words and a scale byte
+# IQ3_XXS: eight grid indices and one word of sign codes and the scale. Twelve is
+# a multiple of four, so this row needs no split for alignment.
+IQ3_XXS_TILE_ROW_BYTES = 8 + 4
 MMB_TILE_BYTES = MMB_TILE_ROWS * MMB_TILE_ROW_BYTES
 IQ2_XXS_TILE_BYTES = MMB_TILE_ROWS * IQ2_XXS_TILE_ROW_BYTES
 # IQ2_XS keeps a group's words and its scale byte apart - the block holds the
@@ -44,17 +53,20 @@ IQ2_XXS_TILE_BYTES = MMB_TILE_ROWS * IQ2_XXS_TILE_ROW_BYTES
 # still nine a row: 128 + 16 = 144 = 16 x 9.
 IQ2_XS_QS_BYTES = MMB_TILE_ROWS * 8
 IQ2_XS_TILE_BYTES = IQ2_XS_QS_BYTES + MMB_TILE_ROWS
+IQ3_XXS_TILE_BYTES = MMB_TILE_ROWS * IQ3_XXS_TILE_ROW_BYTES
 
 # The formats the prepack knows, by the name a catalog row declares.
 BLOCK_BYTES = {
     "IQ2_S": IQ2_S_BLOCK_BYTES,
     "IQ2_XXS": IQ2_XXS_BLOCK_BYTES,
     "IQ2_XS": IQ2_XS_BLOCK_BYTES,
+    "IQ3_XXS": IQ3_XXS_BLOCK_BYTES,
 }
 TILE_ROW_BYTES = {
     "IQ2_S": MMB_TILE_ROW_BYTES,
     "IQ2_XXS": IQ2_XXS_TILE_ROW_BYTES,
     "IQ2_XS": IQ2_XS_TILE_ROW_BYTES,
+    "IQ3_XXS": IQ3_XXS_TILE_ROW_BYTES,
 }
 TILE_BYTES = {
     name: MMB_TILE_ROWS * row_bytes for name, row_bytes in TILE_ROW_BYTES.items()
@@ -358,6 +370,94 @@ def unpack_iq2_xs(
     return blocks.reshape(-1).contiguous()
 
 
+def iq3_xxs_prepacked_shape(
+    out_features: int, in_features: int
+) -> tuple[int, int, int, int]:
+    """Return the `(n/16, k/32, 16, 12)` shape of one expert's `q_plane`."""
+
+    return (
+        out_features // MMB_TILE_ROWS,
+        in_features // MMB_TILE_VALUES,
+        MMB_TILE_ROWS,
+        IQ3_XXS_TILE_ROW_BYTES,
+    )
+
+
+def prepack_iq3_xxs(
+    packed: torch.Tensor, out_features: int, in_features: int
+) -> torch.Tensor:
+    """Return one expert's `d_plane | q_plane` permutation of its IQ3_XXS blocks.
+
+    A thirty-two value group is eight grid-index bytes and, sixty-four bytes
+    later in the same block, one word of four seven-bit sign codes and the scale
+    nibble. The tile brings the two together: twelve bytes a row, eight of
+    indices and four of signs, which is the canonical count and already aligned.
+    """
+
+    _check_extents(out_features, in_features, "IQ3_XXS")
+    blocks_per_row = in_features // QK_IQ3_XXS
+    expected = out_features * blocks_per_row * IQ3_XXS_BLOCK_BYTES
+    flat = packed.reshape(-1).to(torch.uint8)
+    if flat.numel() != expected:
+        raise ValueError(
+            f"packed bank is {flat.numel()} bytes, expected {expected} for "
+            f"({out_features}, {in_features})"
+        )
+    blocks = flat.reshape(out_features, blocks_per_row, IQ3_XXS_BLOCK_BYTES)
+    d_plane = blocks[:, :, :_D_BYTES]
+    indices = blocks[:, :, _D_BYTES : _D_BYTES + _IQ3XXS_INDEX_BYTES]
+    signs = blocks[:, :, _D_BYTES + _IQ3XXS_INDEX_BYTES :]
+    groups = in_features // MMB_TILE_VALUES
+    rows = out_features // MMB_TILE_ROWS
+    by_group = torch.cat(
+        [
+            indices.reshape(out_features, groups, 8),
+            signs.reshape(out_features, groups, 4),
+        ],
+        dim=-1,
+    )
+    tile = by_group.reshape(rows, MMB_TILE_ROWS, groups, IQ3_XXS_TILE_ROW_BYTES)
+    q_plane = tile.permute(0, 2, 1, 3).contiguous()
+    assert q_plane.shape == iq3_xxs_prepacked_shape(out_features, in_features)
+    assert d_plane.numel() + q_plane.numel() == flat.numel(), (
+        "the prepack must preserve the byte count"
+    )
+    return torch.cat([d_plane.reshape(-1), q_plane.reshape(-1)])
+
+
+def unpack_iq3_xxs(
+    prepacked: torch.Tensor, out_features: int, in_features: int
+) -> torch.Tensor:
+    """Return the canonical IQ3_XXS block array of one prepacked expert."""
+
+    _check_extents(out_features, in_features, "IQ3_XXS")
+    blocks_per_row = in_features // QK_IQ3_XXS
+    total = out_features * blocks_per_row * IQ3_XXS_BLOCK_BYTES
+    flat = prepacked.reshape(-1).to(torch.uint8)
+    if flat.numel() != total:
+        raise ValueError(
+            f"prepack is {flat.numel()} bytes, expected {total} for "
+            f"({out_features}, {in_features})"
+        )
+    split = d_plane_bytes(out_features, in_features)
+    d_plane = flat[:split].reshape(out_features, blocks_per_row, _D_BYTES)
+    q_plane = flat[split:].reshape(iq3_xxs_prepacked_shape(out_features, in_features))
+    tile = q_plane.permute(0, 2, 1, 3)  # [n/16, 16, k32, 12]
+    groups = in_features // MMB_TILE_VALUES
+    by_group = tile.reshape(out_features, groups, IQ3_XXS_TILE_ROW_BYTES)
+    blocks = torch.cat(
+        [
+            d_plane,
+            by_group[..., :8].reshape(
+                out_features, blocks_per_row, _IQ3XXS_INDEX_BYTES
+            ),
+            by_group[..., 8:].reshape(out_features, blocks_per_row, _IQ3XXS_SIGN_BYTES),
+        ],
+        dim=-1,
+    )
+    return blocks.reshape(-1).contiguous()
+
+
 def prepacked_shape(
     out_features: int, in_features: int, quant_type: str = "IQ2_S"
 ) -> tuple[int, ...]:
@@ -367,6 +467,7 @@ def prepacked_shape(
         "IQ2_S": iq2_s_prepacked_shape,
         "IQ2_XXS": iq2_xxs_prepacked_shape,
         "IQ2_XS": iq2_xs_prepacked_shape,
+        "IQ3_XXS": iq3_xxs_prepacked_shape,
     }
     build = builders.get(quant_type)
     if build is None:
@@ -380,11 +481,13 @@ PREPACKS = {
     "IQ2_S": prepack_iq2_s,
     "IQ2_XXS": prepack_iq2_xxs,
     "IQ2_XS": prepack_iq2_xs,
+    "IQ3_XXS": prepack_iq3_xxs,
 }
 UNPACKS = {
     "IQ2_S": unpack_iq2_s,
     "IQ2_XXS": unpack_iq2_xxs,
     "IQ2_XS": unpack_iq2_xs,
+    "IQ3_XXS": unpack_iq3_xxs,
 }
 
 

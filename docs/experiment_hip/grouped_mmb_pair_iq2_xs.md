@@ -4,8 +4,6 @@
 
 This record covers the MMB implementation family on the fused routed IQ2_XS gate/up projection pair of Qwen4-35B-A3B: decoder layers 24-31, whose `ffn_gate_exps` and `ffn_up_exps` are separate `(256, 512, 2048)` tensors, forward and input gradient. The shapes are `2 x (R,512,2048)` at `R = 16384 / 65536 / 262144`, the routed rows of the `qwen4-35b-learned` law at physical B1/B4/B16, and the key serves that family alone.
 
-It replaces the two pending MMQ stubs this geometry used to have - the forward and input-gradient records for the paired key, which recorded that the type had no decode and no kernel. No MMQ kernel for this type exists and none is planned, so the control here is two AITER GMM calls and the table has no `MMQ/mmb` column. With `grouped_mmb_iq2_xs.md` (the 24 down projections) this covers the whole IQ2_XS payload of the checkpoint: 40 tensors, 2.89 GiB.
-
 Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md` (DPM pinned at `2500 MHz`, EC performance). Prepacking happens once per case inside the launcher and never inside a timed region.
 
 ## Final kernel result
@@ -99,6 +97,8 @@ Sharing a shape with the other two formats is a property of the key, not of the 
 
 ## What is left
 
-IQ3_XXS is the only routed type in the checkpoint with no decode: the down projections of decoder layers 32-39, eight layers, `(2048, 512)`, a 98-byte block with 3-bit codes, per-32 sign bytes and its own scale layout. Its record is `grouped_mmq_bwd_iq3_xxs.md` and its forward half `grouped_mmq_fwd_iq3_xxs.md`. When it lands it will be the fourth trait of the same body, and the prepacked split-tile pattern here is the layout it should start from.
+IQ3_XXS is now deployed as well, as `grouped_mmb_iq3_xxs.md`: the down projections of decoder layers 32-39, eight layers, `(2048, 512)`, a 98-byte block with four-value grid entries and a scale nibble per thirty-two values. With that record the four expert types of this checkpoint all have a prepacked kernel, and the shapes and the body are the same in every case.
+
+What is left in this family is not a type but a question of value: the forward's small batch is the only row where the narrow tile wins, and whether the single-projection keys want the same rule is the next thing to measure - at this geometry they do not.
 
 Provenance: `/tmp/bench_xsp_f.log` and `/tmp/bench_xsp_b.log` (the tracked protocol, prepacked against two AITER calls), `/tmp/cxp_f.log`, `/tmp/cxp_b.log`, `/tmp/xsp_f_b1b.log`, `/tmp/xsp_f_b4b.log`, `/tmp/xsp_b_b1b.log` (the screens), and `~/tmp/torch-ggml-ops/qwen4_fwd/cand_xs_pair_v1.json` (the screening table).

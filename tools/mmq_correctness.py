@@ -35,6 +35,7 @@ _QUANT_TYPES = {
     "Q8_0": gguf.GGMLQuantizationType.Q8_0,
     "IQ2_XXS": gguf.GGMLQuantizationType.IQ2_XXS,
     "IQ2_XS": gguf.GGMLQuantizationType.IQ2_XS,
+    "IQ3_XXS": gguf.GGMLQuantizationType.IQ3_XXS,
     "IQ2_S": gguf.GGMLQuantizationType.IQ2_S,
     "IQ4_NL": gguf.GGMLQuantizationType.IQ4_NL,
     "IQ4_XS": gguf.GGMLQuantizationType.IQ4_XS,
@@ -190,6 +191,7 @@ _SCALE_OFFSETS: dict[str, tuple[int, int | None]] = {
     "Q6_K": (208, None),
     "IQ2_XXS": (0, None),
     "IQ2_XS": (0, None),
+    "IQ3_XXS": (0, None),
     "IQ2_S": (0, None),
     "Q2_0": (0, None),
     "Q4_0": (0, None),
@@ -259,6 +261,9 @@ def _synthetic_block(
         block = bytearray(74)
         block[2:66] = payload(64)
         block[66:74] = payload(8)
+    elif quant_type == "IQ3_XXS":
+        block = bytearray(98)
+        block[2:] = payload(96)
     elif quant_type in {"Q2_0", "Q4_0", "IQ4_NL"}:
         block = bytearray(18)
         block[2:] = payload(16)

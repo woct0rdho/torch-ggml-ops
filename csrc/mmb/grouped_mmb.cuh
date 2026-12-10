@@ -12,6 +12,7 @@
 #include "ck/mmq_backward.cuh"
 #include "vendor/llama_cpp/iq2_s_grid.cuh"
 #include "vendor/llama_cpp/iq2_xs_grid.cuh"
+#include "vendor/llama_cpp/iq3_xxs_grid.cuh"
 #include "vendor/llama_cpp/iq2_xxs_grid.cuh"
 
 namespace torch_ggml_ops::mmb {
@@ -32,6 +33,7 @@ static constexpr int MMB_TILE_VALUES = 32;
 static constexpr int MMB_IQ2_S = 0;
 static constexpr int MMB_IQ2_XXS = 1;
 static constexpr int MMB_IQ2_XS = 2;
+static constexpr int MMB_IQ3_XXS = 3;
 
 // Sixteen values of one prepacked IQ2_S tile row, ten bytes per row: four grid
 // indices, four sign bytes, one high-bit byte and one scale-nibble byte. This is
@@ -176,6 +178,52 @@ static __device__ __forceinline__ void mmb_decode_iq2_xs_row_half(
     }
 }
 
+// Sixteen values of one prepacked IQ3_XXS tile row. A thirty-two value group of
+// this type is eight grid-index bytes - four sub-groups of eight values, two
+// four-value entries each - followed by one word of four seven-bit sign codes
+// and the scale nibble, and that word covers the whole thirty-two values. Twelve
+// bytes a row, which is a multiple of four, so unlike IQ2_XS the row needs no
+// split: every read the decode makes stays naturally aligned.
+static __device__ __forceinline__ void mmb_decode_iq3_xxs_row_half(
+        const char * __restrict__ tile,
+        int row_in_tile,
+        uint16_t d_bits,
+        int half,
+        __hip_bfloat16 * values) {
+    const char * row = tile + row_in_tile * 12;
+    uint32_t indices;
+    uint32_t sign_word;
+    __builtin_memcpy(&indices, row + 4 * half, sizeof(indices));
+    __builtin_memcpy(&sign_word, row + 8, sizeof(sign_word));
+    const float d = __half2float(__ushort_as_half(d_bits));
+    // One scale nibble covers all thirty-two values of the group.
+    const float db = d * (0.5f + static_cast<float>(sign_word >> 28)) * 0.5f;
+#pragma unroll
+    for (int part = 0; part < 2; ++part) {
+        // A sub-group is eight values: two four-value grid entries and one
+        // seven-bit sign code, which expands to eight sign bits by its parity.
+        const int group = 2 * half + part;
+        const uint32_t code = (sign_word >> (7 * group)) & 0x7fu;
+        const uint32_t signs = code ^ ((__popc(code) & 1u) << 7);
+        const int first = static_cast<int>((indices >> (8 * 2 * part)) & 0xffu);
+        const int second =
+            static_cast<int>((indices >> (8 * (2 * part + 1))) & 0xffu);
+        const uint32_t low = iq3xxs_grid[first];
+        const uint32_t high = iq3xxs_grid[second];
+#pragma unroll
+        for (int index = 0; index < 8; ++index) {
+            const uint32_t word = index < 4 ? low : high;
+            const uint32_t magnitude =
+                (word >> (8 * (index & 3))) & 0xffu;
+            // Negation is exact, so this is the same value as multiplying the
+            // magnitude by a signed one, without the integer multiply.
+            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
+            values[8 * part + index] =
+                __float2bfloat16(scaled * static_cast<float>(magnitude));
+        }
+    }
+}
+
 // The format the body decodes. A tile row is one thirty-two value group.
 template <int QUANT> struct mmb_format;
 
@@ -196,6 +244,16 @@ template <> struct mmb_format<MMB_IQ2_XXS> {
             const char * __restrict__ tile, int row_in_tile, uint16_t d_bits,
             int half, __hip_bfloat16 * values) {
         mmb_decode_iq2_xxs_row_half(tile, row_in_tile, d_bits, half, values);
+    }
+};
+
+template <> struct mmb_format<MMB_IQ3_XXS> {
+    static constexpr int TILE_BYTES = MMB_TILE_ROWS * 12;
+
+    static __device__ __forceinline__ void decode_row_half(
+            const char * __restrict__ tile, int row_in_tile, uint16_t d_bits,
+            int half, __hip_bfloat16 * values) {
+        mmb_decode_iq3_xxs_row_half(tile, row_in_tile, d_bits, half, values);
     }
 };
 
@@ -975,6 +1033,53 @@ static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_xs_body(
             first_grad_output, second_grad_output, prepacked_first,
             prepacked_second, output, output, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);
+}
+
+
+// The IQ3_XXS instantiations. This type's group is twelve bytes - eight grid
+// indices and one word of sign codes and the scale - so a row needs no split.
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_forward_iq3_xxs_body(
+        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        true, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ3_XXS>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
+}
+
+template <
+    int OUT_FEATURES, int IN_FEATURES, int STAGES, int K_STAGE, int N_TILES,
+    int THREADS, int PADDING, int M_TILES_PER_WAVE, int SWIZZLE, int GRAIN,
+    bool A_ALL_K>
+static __device__ __forceinline__ void grouped_mmb_backward_iq3_xxs_body(
+        const __hip_bfloat16 * __restrict__ activations,
+        const char * __restrict__ prepacked,
+        __hip_bfloat16 * __restrict__ output,
+        const int32_t * __restrict__ task_count,
+        const int32_t * __restrict__ task_experts,
+        const int32_t * __restrict__ task_row_starts,
+        const int32_t * __restrict__ task_row_ends,
+        int64_t bytes_per_expert) {
+    grouped_mmb_body<
+        false, OUT_FEATURES, IN_FEATURES, STAGES, true, K_STAGE, N_TILES,
+        THREADS, PADDING, M_TILES_PER_WAVE, SWIZZLE, GRAIN, A_ALL_K, 1, false,
+        false, MMB_IQ3_XXS>(
+            activations, activations, prepacked, prepacked, output, output,
+            task_count, task_experts, task_row_starts, task_row_ends,
+            bytes_per_expert);
 }
 
 } // namespace torch_ggml_ops::mmb

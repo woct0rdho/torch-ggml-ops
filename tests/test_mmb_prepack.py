@@ -14,8 +14,12 @@ from tools.mmb_prepack import (
     IQ2_XS_TILE_ROW_BYTES,
     IQ2_XXS_BLOCK_BYTES,
     IQ2_XXS_TILE_ROW_BYTES,
+    IQ3_XXS_BLOCK_BYTES,
+    IQ3_XXS_TILE_BYTES,
+    IQ3_XXS_TILE_ROW_BYTES,
     MMB_TILE_BYTES,
     QK_IQ2_S,
+    QK_IQ3_XXS,
     backward_rows,
     d_plane_bytes,
     forward_rows,
@@ -24,11 +28,13 @@ from tools.mmb_prepack import (
     prepack_iq2_s,
     prepack_iq2_xs,
     prepack_iq2_xxs,
+    prepack_iq3_xxs,
     prepacked_bytes,
     tile,
     unpack_iq2_s,
     unpack_iq2_xs,
     unpack_iq2_xxs,
+    unpack_iq3_xxs,
 )
 from tools.mmq_bundle_wrapper_source import render_wrapper
 from tools.mmq_hip_kernel_spec import mmb_config
@@ -124,6 +130,27 @@ def test_the_prepack_dispatches_on_the_quantization_type() -> None:
             )
 
 
+def test_the_iq3_xxs_prepack_preserves_every_byte_and_round_trips() -> None:
+    for out_features, in_features in ((2048, 512), (512, 2048)):
+        _check_iq3_xxs_round_trip(out_features, in_features)
+
+
+def _check_iq3_xxs_round_trip(out_features: int, in_features: int) -> None:
+    blocks = out_features * in_features // QK_IQ3_XXS
+    canonical = torch.randint(
+        0, 256, (blocks * IQ3_XXS_BLOCK_BYTES,), dtype=torch.uint8
+    )
+    packed = prepack_iq3_xxs(canonical, out_features, in_features)
+    assert packed.numel() == canonical.numel()
+    assert torch.equal(unpack_iq3_xxs(packed, out_features, in_features), canonical)
+    # The group's indices and its sign-and-scale word are gathered from two
+    # places in the block, and twelve bytes a row is a multiple of four, so the
+    # row needs no split: the tile is one contiguous span.
+    assert IQ3_XXS_TILE_ROW_BYTES == 12
+    span = tile(packed, out_features, in_features, 16, 32, "IQ3_XXS")
+    assert span.numel() == IQ3_XXS_TILE_BYTES == 192
+
+
 def test_the_iq2_xs_prepack_preserves_every_byte_and_round_trips() -> None:
     for out_features, in_features in ((2048, 512), (512, 2048)):
         _check_iq2_xs_round_trip(out_features, in_features)
@@ -209,12 +236,15 @@ def test_the_category_names_the_deployed_bodies() -> None:
         "grouped_mmb_pair_forward_iq2_xs_n512_k2048",
         "grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1",
         "grouped_mmb_pair_backward_iq2_xs_n512_k2048",
+        "grouped_mmb_forward_iq3_xxs_n2048_k512",
+        "grouped_mmb_backward_iq3_xxs_n2048_k512",
     }
     # Every format the category deploys carries both directions of the shape it
     # serves, at that shape only.
     for quant_type, out_features, in_features in (
         ("IQ2_S", 2048, 512),
         ("IQ2_XS", 2048, 512),
+        ("IQ3_XXS", 2048, 512),
     ):
         for operation in ("GroupedForward", "GroupedBackward"):
             selected = select_mmb_kernel(

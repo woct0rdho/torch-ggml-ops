@@ -126,7 +126,7 @@ Qwen4-35B-A3B asks this exact key at `(16384,2048,512)`, `(65536,2048,512)` and 
 | 4 | `18.67` TF / `7.361 ms` | `18.72` TF / `7.342 ms` | `-0.3 %` |
 | 16 | `19.41` TF / `28.329 ms` | `19.41` TF / `28.327 ms` | `-0.01 %` |
 
-So the law costs nothing here either. What the checkpoint adds is quant types: this key is IQ2_XS on layers 0-23, IQ2_S on 24-31 and IQ3_XXS on 32-39. IQ2_S is this record, and the other two have no decode, which is what `grouped_mmq_fwd_iq2_xs.md` and `grouped_mmq_fwd_iq3_xxs.md` would cover. Neither needs a new shape.
+So the law costs nothing here either. What the checkpoint adds is quant types: this key is IQ2_XS on layers 0-23, IQ2_S on 24-31 and IQ3_XXS on 32-39. IQ2_S is this record. IQ2_XS and IQ3_XXS are `grouped_mmb_iq2_xs.md` and `grouped_mmb_iq3_xxs.md`, and neither needed a new shape.
 
 ## Evidence
 

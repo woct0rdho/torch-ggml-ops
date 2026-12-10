@@ -242,6 +242,52 @@
         262144
       ],
       "rows_max": 65535
+    },
+    {
+      "operation": "GroupedForward",
+      "quant_type": "IQ3_XXS",
+      "out_features": 2048,
+      "in_features": 512,
+      "symbol": "grouped_mmb_forward_iq3_xxs_n2048_k512",
+      "body": "grouped_mmb_forward_iq3_xxs_body",
+      "n_tiles": 4,
+      "k_stage": 64,
+      "stages": 2,
+      "m_tiles_per_wave": 2,
+      "threads": 128,
+      "swizzle": 16,
+      "grain": 3,
+      "padding": 0,
+      "a_all_k": true,
+      "waves_per_eu": 2,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ]
+    },
+    {
+      "operation": "GroupedBackward",
+      "quant_type": "IQ3_XXS",
+      "out_features": 2048,
+      "in_features": 512,
+      "symbol": "grouped_mmb_backward_iq3_xxs_n2048_k512",
+      "body": "grouped_mmb_backward_iq3_xxs_body",
+      "n_tiles": 4,
+      "k_stage": 32,
+      "stages": 3,
+      "m_tiles_per_wave": 2,
+      "threads": 128,
+      "swizzle": 8,
+      "grain": 4,
+      "padding": 0,
+      "a_all_k": true,
+      "waves_per_eu": 2,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ]
     }
   ]
 }

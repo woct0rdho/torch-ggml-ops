@@ -170,6 +170,7 @@ _GROUPED_WORKLOADS: dict[tuple[str, str, int, int], tuple[str, ...]] = {
     ("single", "IQ2_S", 2048, 512): ("qwen", "qwen4-35b"),
     # The Qwen4-35B-A3B down projection of decoder layers 0-23.
     ("single", "IQ2_XS", 2048, 512): ("qwen4-35b",),
+    ("single", "IQ3_XXS", 2048, 512): ("qwen4-35b",),
     ("single", "Q2_K", 4096, 2048): ("deepseek",),
     ("single", "Q2_0", 2560, 640): ("qwen3.8",),
     ("single", "Q2_0", 640, 2560): ("qwen3.8",),
