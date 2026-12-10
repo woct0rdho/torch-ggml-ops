@@ -12,12 +12,12 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 | Batch | Logical shape | MMB direction | MMB ms | MMB TFLOPS | AITER/mmb | MMQ TFLOPS | MMQ/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | `2 x (16384,512,2048)` | forward | 4.065 | 16.90 | 2.845x | 15.39 | 1.098x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1` |
-| 4 | `2 x (65536,512,2048)` | forward | 12.084 | 22.75 | 1.935x | 21.49 | 1.059x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | forward | 41.903 | 26.24 | 1.532x | 23.53 | 1.115x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048` |
-| 1 | `2 x (16384,512,2048)` | input gradient | 3.960 | 17.35 | 1.944x | 16.14 | 1.075x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | input gradient | 10.370 | 26.51 | 1.984x | 24.32 | 1.090x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | input gradient | 36.178 | 30.39 | 1.952x | 29.25 | 1.039x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | forward | 4.125 | 16.66 | 2.728x | 13.94 | 1.195x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1` |
+| 4 | `2 x (65536,512,2048)` | forward | 12.408 | 22.15 | 1.903x | 20.27 | 1.093x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | forward | 42.403 | 25.93 | 1.506x | 22.81 | 1.137x | `grouped_mmb_pair_forward_iq2_xxs_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | input gradient | 4.321 | 15.90 | 1.865x | 14.26 | 1.116x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
+| 4 | `2 x (65536,512,2048)` | input gradient | 10.564 | 26.02 | 2.069x | 22.98 | 1.132x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | input gradient | 35.221 | 31.22 | 2.152x | 27.74 | 1.126x | `grouped_mmb_pair_backward_iq2_xxs_n512_k2048` |
 
 Every ratio is a speed ratio, so a value above one means the prepacked kernel is the faster one: `AITER/mmb` is the control's time over the prepacked kernel's, and `MMQ/mmb` is the canonical pair body's time over it. `AITER/mmb` is the paired ratio inside the run against two AITER GMM calls and `MMQ/mmb` the paired ratio inside the run that carries the deployed MMQ pair body beside the prepacked one. Both runs use the pinned clock, ten route partitions per case and ten repeats over two blocks, and the two arms of each ratio share the route bank.
 
@@ -110,6 +110,12 @@ Every row reproduces the float32 product of the same route's dequantized weights
 | MMQ pair gradient at this shape (same session) | 211 | 54 | 7 | 16,384 B |
 
 The prepacked bodies are the same size as their IQ2_S siblings to within one register, which is the point: the format changes the bytes the decode reads, not the accumulators, the staging or the schedule. The narrow forward row is the exception the batch rule buys: one m-tile per wave halves the accumulators, and its `132` registers therefore admit ten resident waves instead of eight.
+
+## The decode pass
+
+The NaN-free packed conversion and the layout re-screen recorded in `grouped_mmb_iq2_s.md` moved this type's paired rows by `-3.4 %` to `-4.0 %` at every batch and in both directions, and the pass re-measured the canonical body in the same session, so the `MMQ/mmb` column above is a same-session ratio. It reads `1.09-1.20x` on the forward and `1.12-1.13x` on the gradient where this record first measured `1.06-1.12x` and `1.04-1.09x`.
+
+Two details of the measurement are worth keeping. The batch-1 forward row is the narrow-tile row and its `MMQ/mmb` compares against the canonical body's `4.930 ms` measured against the wide prepacked row, which is the honest pairing because the canonical body has no narrow-tile form. Against the wide prepacked row the same two bodies are `4.911` and `4.930 ms`, i.e. `1.004x`, the closest either family has come to the canonical body at any batch. And the gradient's `1.13x` at batch 16 is the pair's widest margin, which is the opposite of the single-projection family, where the gradient is the weak direction.
 
 ## What is left
 

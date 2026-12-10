@@ -8,16 +8,18 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 ## Final kernel result
 
-| Batch | Logical shape `(R,N,K)` | MMB direction | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (same session) | MMQ/mmb | Kernel |
-| ---: | --- | --- | --- | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | forward | 13.84 | 1.384x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 4 | `(65536,2048,512)` | forward | 22.20 | 1.425x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 16 | `(262144,2048,512)` | forward | 26.53 | 1.438x | - | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 11.75 | 1.117x | 12.12 | 0.989x | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 18.35 | 1.155x | 19.08 | 0.958x | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 22.14 | 1.186x | 23.58 | 0.933x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (its own session) | Kernel |
+| ---: | --- | --- | ---: | --- | --- | --- | --- |
+| 1 | `(16384,2048,512)` | forward | 2.303 | 14.92 | 1.491x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 4 | `(65536,2048,512)` | forward | 5.754 | 23.89 | 1.536x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | forward | 19.415 | 28.32 | 1.548x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 2.877 | 11.94 | 1.157x | 12.12 | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 4 | `(65536,2048,512)` | input gradient | 7.489 | 18.35 | 1.158x | 19.08 | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 24.762 | 22.20 | 1.198x | 23.58 | `grouped_mmb_backward_iq2_s_n2048_k512` |
 
-Every ratio in the table is a speed ratio, so a value above one means the prepacked kernel is the faster one: `AITER/mmb` is the control's time over the prepacked kernel's, and `MMQ/mmb` is the canonical body's time over it. The gradient rows are the ones where the canonical body is still the faster of the two.
+Every ratio in the table is a speed ratio, so a value above one means the prepacked kernel is the faster one: `AITER/mmb` is the control's time over the prepacked kernel's. The gradient rows are the ones where the canonical body was the faster of the two before the decode pass below. That pass moved the prepacked gradient by `-0.6 %` to `-2.6 %` at the same time as the canonical body stood still, so the ratio `MMQ/mmb` fell from `0.989 / 0.958 / 0.933` to roughly `0.96 / 0.93 / 0.90`, and the canonical column is left as measured in its own session rather than recomputed across two.
+
+The MMB column is one session measured together with its AITER control: `AITER/mmb` is the ratio that survives a session, and the absolute milliseconds are reproducible to about one percent within a session but not across them.
 
 Measured at the pinned clock with the `qwen-learned` law, ten route partitions per case, ten repeats over two blocks, medians over the partition distribution, and the matched-partition paired ratio against two AITER GMM calls.
 
@@ -207,6 +209,62 @@ With the unit width and the addresses settled, what is left of the decode is the
 
 The same two details sit in `decode_iq2_s_group_16` (`csrc/ck/gguf_decode.cuh`), which every canonical grouped body calls, so the sibling records can take this verbatim.
 
+### The conversion, NaN-free and packed
+
+The decode's last per-value cost was the f32-to-bf16 conversion. The body asked for `__float2bfloat16`, and on this target that expands to a NaN test, a select and a half-word move per value:
+
+```text
+v_cmp_u_f32   vcc, vX, vX        ; is it NaN?
+v_cndmask_b32 vY, vY, 0x7fc0     ; then take the canonical NaN
+v_mov_b16     vY.l, vZ.h         ; and pack the half into a dword
+```
+
+None of that is needed here: every value the decode produces is a finite scale times a finite magnitude, so it cannot be NaN or infinite, and the rounding is expressible in integer space. Round-to-nearest-even becomes one `v_add3_u32` and one parity bit, and two neighbouring values pack into one dword with a single `v_perm_b32` that truncates both and joins their high halves - the same trick the CUDA backend's MMB kernels use (`mmb_pack2` in `ggml/src/ggml-cuda/mmb.cu`).
+
+The instruction count per sixteen decoded values, from a standalone disassembly count of four formulations of the same unit:
+
+| formulation | instructions / 16 values | per value |
+| --- | ---: | ---: |
+| `__float2bfloat16` plus a manual pack | 100 | 6.25 |
+| NaN-free integer RNE | 77 | 4.8 |
+| NaN-free integer RNE with `v_alignbit_b32` packing | 62 | 3.9 |
+| packed `v_cvt_pk_rtz_f16_f32` (a future f16 tile) | 54 | 3.4 |
+
+The deployed decode takes the third form. Dynamically that is `VALUInsts` per workgroup `16238 -> 13775` on the single gradient body (`-15.2 %`) and `6954 -> 5844` on the paired gradient (`-16.0 %`), measured with `rocprofv3 --pmc VALUInsts`.
+
+The cost side is registers. The singles' forward carried `199` VGPR and now carries `230`, which is six resident waves instead of seven. Nothing else moved (`184`, `180 -> 184`, `184`, `132 -> 134`). Raising the wave target to buy the wave back loses (below). It wins anyway:
+
+| arm | rows | new / old |
+| --- | ---: | ---: |
+| paired forward, both types | 16384 / 65536 / 262144 | -4.0 / -3.2 / -3.2 % |
+| paired gradient, both types | 16384 / 65536 / 262144 | -3.5 / -3.4 / -3.4 % |
+| single forward, IQ2_XS | 16384 / 65536 / 262144 | -5.8 / -4.2 / -2.9 % |
+| single forward, IQ3_XXS | 16384 / 65536 / 262144 | -5.6 / -2.8 / -1.7 % |
+| single gradient, IQ2_XS | 16384 / 65536 / 262144 | -2.6 / -1.3 / -1.6 % |
+| single gradient, IQ3_XXS | 16384 / 65536 / 262144 | -0.6 / +0.2 / -1.0 % |
+
+Three arms alternating in one session - pass, pre-pass, pass again - over the tracked protocol at `--repeats 6 --blocks 2`, so the session's own drift cancels. The two pass arms agreed to `0.3 %`. The gradient of the IQ3_XXS single is the one row inside the noise, which is the row that also carried the most registers (`200`, seven waves).
+
+The rounding is the same one the conversion instruction does, so the output is bit-identical for finite inputs and the reference check's `nrmse` did not move at all: `1.659e-03` on both banks of the paired forward and `1.657e-03` on its gradient, the same digits the record reported before the pass.
+
+The epilogue's store conversion took the same rounding, since it was the last `__float2bfloat16` in the body. Its first form returned the low half of the rounded pattern instead of the high half, because the pair path hides that shift inside `v_perm_b32`. The device tests caught it as `nrmse nan` on all thirteen rows, which is what a scrambled exponent looks like.
+
+### The layout the wider store asks for
+
+The packed conversion changes the decode's shared-memory store from sixteen two-byte stores to two 128-bit ones, so the row hash that `backward_shared_b_tile` uses to spread stores across banks has a different job than it had when the grain was chosen. Re-screening `swizzle x grain` on the three single-forward bodies:
+
+| body | deployed (`swizzle 16`, `grain 3`) | `swizzle 8`, `grain 4` | change |
+| --- | ---: | ---: | ---: |
+| forward IQ2_S, `262144` | 19.934 ms | 19.350 ms | -3.0 % |
+| forward IQ2_XS, `262144` | 19.839 | 19.083 | -3.8 % |
+| forward IQ3_XXS, `262144` | 20.422 | 19.475 | -4.6 % |
+
+Grain 4 is the store width the packed path writes, four bytes per store, and it beats every other combination on all three types. At the smaller batches it also wins but by less (`IQ2_XS`: `-1.3 %` at `16384`, `-2.8 %` at `65536`), which is what a store-pattern effect should look like when the weight stream rather than the store dominates. The other eight rows keep their layouts, and the screens say so explicitly: the single gradient prefers `swizzle 8 grain 4` by `2.5 %` over grain 3, `4.7 %` over grain 6 and `6.7 %` over grain 2. The paired forward keeps `swizzle 8 grain 2` (`+2.8 %` for grain 4, `+28 %` for `swizzle 16`). The paired gradient keeps `swizzle 8 grain 4` (`+3.4 %` for grain 3, `+4.8 %` for grain 6).
+
+### The next lever, priced and deferred
+
+The decode now runs `62` instructions per sixteen values where it ran `100`. The next step is an f16 tile, which the target rewards with packed arithmetic (`v_pk_mul_f16`, `v_pk_add_f16`, `v_pk_fma_f16`, `v_cvt_pk_rtz_f16_f32`) that bf16 does not have at all, and which the checkpoint's measured operand ranges make safe by four decades on the weight side. It is priced, measured and deliberately deferred in `docs/mmb_f16_tile.md`: the blocker is that WMMA needs both operands in one family, so the tile cannot move without an f16 activation path, and that path costs more than the decode saves unless it is a separate producer.
+
 ### What the profile says now
 
 Pinned stochastic PC sampling, sample attributed to the instruction that owns its address:
@@ -241,7 +299,7 @@ Kept because the next attempt should not repeat them. Every one was verified aga
 | tile padding, no swizzle | 15.42 | 22.74 | loses in both directions |
 | `__launch_bounds__` wave target at two, three and four workgroups per unit | unchanged | unchanged | inert at those values, which is what made the earlier verdict wrong: HIP's second argument is a minimum waves-per-SIMD, and two to four are all below this body's natural seven or eight. At eight it does bite (`252 -> 192` on the forward) and the body is slower for it |
 | `amdgpu_waves_per_eu(8,8)` function attribute | unchanged | unchanged | inert: the toolchain ignores it, and `-mllvm -amdgpu-waves-per-eu` does not exist here (`Unknown command line argument`) |
-| packed bf16 decode and store (two values per dword) | +1.2 % | +1.2 % | loses at every batch, same-run pairing: the eight dwords do fold into two `ds_store_b128`, but the pair packing costs more than the twelve store slots it saves |
+| packed bf16 decode and store (two values per dword), store side only | +1.2 % | +1.2 % | loses at every batch, same-run pairing: the eight dwords do fold into two `ds_store_b128`, but the pair packing costs more than the twelve store slots it saves. Packing instead of the conversion, rather than on top of it, wins - see the conversion section above. The difference is the NaN test and the half-word move, not the store |
 | A fragments one k-tile at a time (the "A diet") | +6.6 % | +2.2 % | loses: the fragments' global latency is no longer covered across the barrier |
 | minimum waves per SIMD raised to 8 (`__launch_bounds__`) | +7.2 % | +1.9 % | loses: it buys the wave and pays for it in instruction-level parallelism |
 | `M_TILES 3` at the same occupancy (185 VGPR, 8 waves) | +22.3 % | - | loses although it halves the decode and cuts the barriers by a third: the register budget the extra accumulators need is what the schedule was using |
@@ -252,6 +310,15 @@ Kept because the next attempt should not repeat them. Every one was verified aga
 | decode pointer cursors as loop induction variables | `NRMSE 1.31` | `NRMSE 1.38` | wrong (the restore dropped the row-within-tile offset) and register-negative (`192 -> 198` and `198 -> 248`), so it was reverted rather than repaired: recomputing the tile index is cheaper than keeping two pointers live |
 | register-image decode commit (decode to registers, store after the multiply) | +22.5 % | +0.35 % | the forward's result is inside the noise floor and costs `197 -> 256` VGPR and two waves. The gradient loses four waves. The image spans the multiply, so it competes with the accumulators and the allocator pays far more than the eight registers it holds |
 | one shared fragment read in flight (`#pragma unroll 1` on the tile loop) | +554 % | +549 % | the compiler's hoist of the whole iteration's reads is the machinery that hides shared-memory latency. Serialising it drops the body to ten resident waves and is `5.5x` slower. The fragment hoist depth is also not expressible from the source, because unrolling the tile loop makes the accumulator index dynamic |
+
+| decode fetched a stage early, converted after the multiply | -5.4 % | -4.5 % | loses: the payload has to live across the multiply, which cost `199 -> 236` VGPR on the forward and `184 -> 203` on the gradient, one wave each. Where no wave was lost it was neutral (`41.43` against `41.53 ms` on the paired forward), so the load latency was already covered by the resident waves. Passing the three payload dwords as a struct rather than re-reading the tile pointer costs the same registers even with fetch and convert adjacent (`231 / 208 / 191 / 195`), which is why the body kept reading the tile twice |
+| `waves_per_eu 8` on the single gradient (`184 -> 171` VGPR, still eight waves) | +5.5 % | - | loses without changing the wave count: the loss is the scheduling constraint itself, not occupancy. `waves_per_eu 10` with `a_all_k false` (`141` VGPR, ten waves) is `+12.2 %`, and `waves_per_eu 8` on the forward (`230 -> 174`, six to eight waves) is `+3.8 %` |
+| streaming (`slc`) weight loads | not measured | not measured | rejected by the shape of the traffic: the weight slab of an expert is re-read by every row tile of that expert - `128` of them at the head of this skew - so it has to stay resident in the second-level cache. `slc` marks the line evict-first and would turn those re-reads into DRAM traffic |
+| row padding on top of the swizzle (`padding 8` / `16`) | +4.5 / +2.2 % | -0.7 % | closed: the fragment reader casts the tile address to `uint4`, so the row stride has to stay a multiple of eight values, and every legal padding costs shared memory and therefore waves - the gradient goes eight to seven, the paired gradient eight to six or five. The forward keeps its waves (it is register-limited) and lands inside the noise floor, which is not a promotion |
+| stage geometry re-screen after the decode pass (`k_stage` x stages, deployed swizzle and grain) | `k32 s4` +0.9 % | `k32 s3` +3.9 %, `k32 s2` +8.3 % | closed, and it is the cleanest statement of what this body wants: `k_stage 32` with three stages runs the forward at `182` VGPR and eight waves against the deployed `k64 s2` at `231` and six, with the same barrier count (sixteen per workgroup either way), and it is `3.9 %` slower. Sixty-four MMAs per barrier beat eight resident waves. The gradient's `k32 s4` is inside the floor at `+0.9 %` |
+| grains 5, 7 and 8 at the deployed swizzles | +1.8 / - / +3.2 % | +0.5 / +3.2 / +3.6 % | closed: the row hash is `row ^ (row >> grain)` masked to 31, and with these the whole of `0-8` is now measured at the deployed swizzle. Grain 4 remains the only winner, and grain 5 is inside the floor |
+| `swizzle 4` with `grain 4` (the other fragment-read path) | +11.5 % | +10.5 % | closed: `SWIZZLE_CHUNK == 4` makes the reader take four `uint2` loads instead of two `uint4`, so the shared-memory instruction count doubles, and it loses far more than any conflict saving. With `swizzle 4, grain 0` already screened before the decode pass, the four-value chunk is now closed on both grains |
+| A fragments one k-tile at a time, re-tested on the current body | +7.1 % | +5.5 % | the pre-pass closure still holds, so it was not an artefact of the old decode: `242` VGPR and five waves on the forward against `230` and six, and the fragments' latency is exposed either way |
 
 Two of these were in the plan and both were wrong for reasons the measurements gave. The plan's first item was a register diet to eight waves by halving the accumulators, and halving the accumulators was the one thing that lost everywhere: the A fragments are shared by the n-tiles, so an m-tile is the cheapest reuse in the body and cutting it doubles the barriers per unit of output. The eight waves were worth having, but they had to come from the addresses, not the accumulators. The plan's second item, the packed decode, is still on the table and still needs the tile store addressed through the tile's own index function.
 

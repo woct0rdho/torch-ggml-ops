@@ -10,12 +10,12 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 | Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | MMB TFLOPS | AITER/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | forward | 2.017 | 17.04 | 1.492x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 4 | `(65536,2048,512)` | forward | 5.684 | 24.18 | 1.390x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 16 | `(262144,2048,512)` | forward | 19.898 | 27.63 | 1.347x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 2.651 | 12.96 | 1.050x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 7.135 | 19.26 | 1.049x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 24.012 | 22.90 | 1.088x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
+| 1 | `(16384,2048,512)` | forward | 2.121 | 16.20 | 1.534x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
+| 4 | `(65536,2048,512)` | forward | 5.722 | 24.02 | 1.497x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
+| 16 | `(262144,2048,512)` | forward | 19.198 | 28.64 | 1.529x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 2.768 | 12.41 | 1.070x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
+| 4 | `(65536,2048,512)` | input gradient | 7.399 | 18.58 | 1.092x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 24.908 | 22.07 | 1.200x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
 
 `AITER/mmb` is a speed ratio, so a value above one means the prepacked kernel is the faster one: it is the control's time over the prepacked kernel's, measured as a matched-partition paired ratio inside one run at the pinned clock, ten route partitions per case and ten repeats over two blocks.
 
@@ -92,6 +92,18 @@ This key has no MMQ record, which used to mean it had no public case at all: `pu
 - The catalog row declares the batch sizes its key is deployed at (`rows`), and `public_deployment_cases()` enumerates one case per batch for a key no MMQ record serves, with `implementation="mmb"`. `bench/` can then select the key by operation, family or case hash and ask for any implementation: `--implementation mmb` runs the prepacked body, and `hip` fails closed with `no deployed HIP routed kernel for GroupedForward IQ2_XS N=2048, K=512`, which is the truth for this type.
 - A case's `implementation` field says which family serves it, so the MMQ-facing code reads `mmq_cases()` - the cases whose implementation names a compiled MMQ artifact - rather than the full list. The routed-rule coverage test, the launch-plan tests and the public correctness matrix all read it, and the prepacked rows are covered by the prepacked test instead. A key that both families serve is one case and is not enumerated twice.
 - `MmbKernel` gained the two knobs this needs and one invariant: `rows_min`/`rows_max` for a key that splits its batch range (the IQ2_XXS pair forward does), `rows` for a key only the prepacked family serves, and a load-time check that a row's body name carries the row's quantization type, because the prepacked layout is part of the arithmetic contract and a body that decodes the wrong bytes would be a wrong kernel rather than a slow one.
+
+## The decode pass
+
+The decode's conversion now rounds to bf16 in integer space and packs two values per `v_perm_b32` instead of asking for `__float2bfloat16`, and the single-forward body took `swizzle 8 grain 4` because the wider store changed which row hash spreads the stores. Both are recorded in `grouped_mmb_iq2_s.md` with their instruction counts and their same-session A/B. This type's own share of it, at `--repeats 6 --blocks 2` and three alternating arms, is:
+
+| arm | 16384 | 65536 | 262144 |
+| --- | ---: | ---: | ---: |
+| forward | -5.8 % | -4.2 % | -2.9 % |
+| input gradient | -2.6 % | -1.3 % | -1.6 % |
+| forward, layout re-screen on top | -1.3 % | -2.8 % | -3.8 % |
+
+The table above is one session measured with its AITER control, which is the ratio that survives a session. The absolute milliseconds are not comparable across sessions.
 
 ## What is left
 

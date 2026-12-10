@@ -10,12 +10,12 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 | Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | MMB TFLOPS | AITER/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | forward | 1.978 | 17.37 | 1.466x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
-| 4 | `(65536,2048,512)` | forward | 5.643 | 24.36 | 1.394x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
-| 16 | `(262144,2048,512)` | forward | 20.183 | 27.24 | 1.338x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 2.478 | 13.87 | 1.069x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 7.169 | 19.17 | 1.063x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 24.754 | 22.21 | 1.058x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
+| 1 | `(16384,2048,512)` | forward | 2.091 | 16.43 | 1.495x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
+| 4 | `(65536,2048,512)` | forward | 5.709 | 24.07 | 1.493x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
+| 16 | `(262144,2048,512)` | forward | 19.472 | 28.23 | 1.504x | `grouped_mmb_forward_iq3_xxs_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 2.602 | 13.21 | 1.071x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
+| 4 | `(65536,2048,512)` | input gradient | 7.482 | 18.37 | 1.095x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 25.492 | 21.57 | 1.161x | `grouped_mmb_backward_iq3_xxs_n2048_k512` |
 
 `AITER/mmb` is a speed ratio, so a value above one means the prepacked kernel is the faster one: the control's time over the prepacked kernel's, as a matched-partition paired ratio inside one run at the pinned clock, ten route partitions per case and ten repeats over two blocks.
 
@@ -90,6 +90,18 @@ No batch rule applies at this shape. A sixty-four-row tile was measured at the t
 The key has no MMQ record, so its catalog rows declare their batch sizes and `public_deployment_cases()` enumerates one case per batch with `implementation="mmb"`, exactly as the IQ2_XS keys do. `bench/` selects them by operation, family or case hash. `--implementation hip` fails closed with `no deployed HIP routed kernel` for this key, which is the truth for it.
 
 The format added one trait to the shared body (`mmb_format<MMB_IQ3_XXS>`: a 192-byte tile and a decode) and one row per direction to the catalog, and nothing else: the launch plan, the ABI, the prepack plumbing, the case enumeration and the tests are the ones the three earlier formats already deploy. The two `MmbKernel` invariants this family leans on - a row's body names its quantization type, and a key that splits its batch range declares it - are unchanged and apply here without needing either.
+
+## The decode pass
+
+Two changes landed after this type was first deployed, both recorded in `grouped_mmb_iq2_s.md`: the decode rounds to bf16 in integer space and packs two values per `v_perm_b32`, and the single-forward body took `swizzle 8 grain 4` because the packed store is four bytes wide. This type's share, from three alternating arms in one session at `--repeats 6 --blocks 2`:
+
+| arm | 16384 | 65536 | 262144 |
+| --- | ---: | ---: | ---: |
+| forward, conversion | -5.6 % | -2.8 % | -1.7 % |
+| input gradient, conversion | -0.6 % | +0.2 % | -1.0 % |
+| forward, layout re-screen on top | - | - | -4.6 % |
+
+The gradient is the family's weakest response: this body is the one that carries `200` VGPR and seven waves, and its decode is the one whose arithmetic is the smallest share of its time (the IQ3_XXS grid gives four values a lookup, so there are half as many lookups per value as the IQ2 types). Its grid-magnitude headroom is also the reason it is the type that would gain most from an f16 tile, `1.9` against `2.8` for IQ2_XS.
 
 ## What is left
 

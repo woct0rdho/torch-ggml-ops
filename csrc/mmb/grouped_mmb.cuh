@@ -30,6 +30,58 @@ using torch_ggml_ops::ck::wmma_f32_16x16x16_bf16;
 // ten bytes, IQ2_XXS keeps them in eight contiguous bytes.
 static constexpr int MMB_TILE_ROWS = 16;
 static constexpr int MMB_TILE_VALUES = 32;
+
+// Round-to-nearest-even f32 to bf16 bits without the conversion instruction and
+// without NaN handling: every value the decode produces is a finite scale times
+// a finite magnitude, so nothing here can be NaN or infinite, and the rounding
+// is the same RNE that `__float2bfloat16` would do.
+static __device__ __forceinline__ uint32_t mmb_bf16_bits(float value) {
+    uint32_t bits = __float_as_uint(value);
+    bits += 0x7fffu + ((bits >> 16) & 1u);
+    return bits;
+}
+
+// Two of those in one dword: `v_perm_b32` truncates both and joins the two high
+// halves, so a pair costs one instruction where the conversion would cost a
+// compare, a select and a half-word move.
+static __device__ __forceinline__ uint32_t mmb_bf16_pair(float low, float high) {
+    return __builtin_amdgcn_perm(
+        mmb_bf16_bits(high), mmb_bf16_bits(low), 0x07060302u);
+}
+
+// The same rounding for one value, used by the epilogue's stores.
+static __device__ __forceinline__ __hip_bfloat16 mmb_bf16(float value) {
+    // The pair path lets v_perm_b32 do the truncation. Here the high half has to
+    // be shifted down explicitly.
+    const uint16_t bits = static_cast<uint16_t>(mmb_bf16_bits(value) >> 16);
+    __hip_bfloat16 out;
+    __builtin_memcpy(&out, &bits, sizeof(bits));
+    return out;
+}
+
+// Eight values of one grid group: the low dword's four unsigned magnitudes and
+// then the high dword's four, each times the group's scale, with the group's
+// sign bits applied in value order. `signs` holds one bit per value.
+static __device__ __forceinline__ void mmb_store_grid_group(
+        uint32_t grid_low,
+        uint32_t grid_high,
+        uint32_t signs,
+        float db,
+        __hip_bfloat16 * out) {
+#pragma unroll
+    for (int pair = 0; pair < 4; ++pair) {
+        const uint32_t magnitudes =
+            ((pair < 2 ? grid_low : grid_high) >> (16 * (pair & 1))) & 0xffffu;
+        const int index = 2 * pair;
+        const float low = ((signs >> index) & 1u) == 0u ? db : -db;
+        const float high = ((signs >> (index + 1)) & 1u) == 0u ? db : -db;
+        const uint32_t packed = mmb_bf16_pair(
+            low * static_cast<float>(magnitudes & 0xffu),
+            high * static_cast<float>(magnitudes >> 8));
+        __builtin_memcpy(out + index, &packed, sizeof(packed));
+    }
+}
+
 static constexpr int MMB_IQ2_S = 0;
 static constexpr int MMB_IQ2_XXS = 1;
 static constexpr int MMB_IQ2_XS = 2;
@@ -65,18 +117,8 @@ static __device__ __forceinline__ void mmb_decode_iq2_s_row_half(
         // Split so an extraction from the upper half is a 32-bit shift.
         const uint32_t grid_low = static_cast<uint32_t>(grid);
         const uint32_t grid_high = static_cast<uint32_t>(grid >> 32);
-        const uint32_t signs = bytes[4 + group];
-#pragma unroll
-        for (int index = 0; index < 8; ++index) {
-            const uint32_t word = index < 4 ? grid_low : grid_high;
-            const uint32_t magnitude =
-                (word >> (8 * (index & 3))) & 0xffu;
-            // Negation is exact, so this is the same value as multiplying the
-            // magnitude by a signed one, without the integer multiply.
-            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
-            values[8 * part + index] =
-                __float2bfloat16(scaled * static_cast<float>(magnitude));
-        }
+        mmb_store_grid_group(
+            grid_low, grid_high, bytes[4 + group], db, values + 8 * part);
     }
 }
 
@@ -114,17 +156,8 @@ static __device__ __forceinline__ void mmb_decode_iq2_xxs_row_half(
         // Split so an extraction from the upper half is a 32-bit shift.
         const uint32_t grid_low = static_cast<uint32_t>(grid);
         const uint32_t grid_high = static_cast<uint32_t>(grid >> 32);
-#pragma unroll
-        for (int index = 0; index < 8; ++index) {
-            const uint32_t word = index < 4 ? grid_low : grid_high;
-            const uint32_t magnitude =
-                (word >> (8 * (index & 3))) & 0xffu;
-            // Negation is exact, so this is the same value as multiplying the
-            // magnitude by a signed one, without the integer multiply.
-            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
-            values[8 * part + index] =
-                __float2bfloat16(scaled * static_cast<float>(magnitude));
-        }
+        mmb_store_grid_group(
+            grid_low, grid_high, signs, db, values + 8 * part);
     }
 }
 
@@ -164,17 +197,8 @@ static __device__ __forceinline__ void mmb_decode_iq2_xs_row_half(
         // Split so an extraction from the upper half is a 32-bit shift.
         const uint32_t grid_low = static_cast<uint32_t>(grid);
         const uint32_t grid_high = static_cast<uint32_t>(grid >> 32);
-#pragma unroll
-        for (int index = 0; index < 8; ++index) {
-            const uint32_t half_word = index < 4 ? grid_low : grid_high;
-            const uint32_t magnitude =
-                (half_word >> (8 * (index & 3))) & 0xffu;
-            // Negation is exact, so this is the same value as multiplying the
-            // magnitude by a signed one, without the integer multiply.
-            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
-            values[8 * part + index] =
-                __float2bfloat16(scaled * static_cast<float>(magnitude));
-        }
+        mmb_store_grid_group(
+            grid_low, grid_high, signs, db, values + 8 * part);
     }
 }
 
@@ -208,19 +232,9 @@ static __device__ __forceinline__ void mmb_decode_iq3_xxs_row_half(
         const int first = static_cast<int>((indices >> (8 * 2 * part)) & 0xffu);
         const int second =
             static_cast<int>((indices >> (8 * (2 * part + 1))) & 0xffu);
-        const uint32_t low = iq3xxs_grid[first];
-        const uint32_t high = iq3xxs_grid[second];
-#pragma unroll
-        for (int index = 0; index < 8; ++index) {
-            const uint32_t word = index < 4 ? low : high;
-            const uint32_t magnitude =
-                (word >> (8 * (index & 3))) & 0xffu;
-            // Negation is exact, so this is the same value as multiplying the
-            // magnitude by a signed one, without the integer multiply.
-            const float scaled = ((signs >> index) & 0x01u) == 0u ? db : -db;
-            values[8 * part + index] =
-                __float2bfloat16(scaled * static_cast<float>(magnitude));
-        }
+        mmb_store_grid_group(
+            iq3xxs_grid[first], iq3xxs_grid[second], signs, db,
+            values + 8 * part);
     }
 }
 
@@ -705,7 +719,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
                 if (output_row < row_end) {
                     bank_outputs[BANK_IN_GRID ? bank : 0]
                         [output_row * WRITTEN + output_column] =
-                            __float2bfloat16(
+                            mmb_bf16(
                                 accumulators[m_tile][n_tile].values[element]);
                 }
             }
@@ -939,7 +953,6 @@ static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_xxs_body(
             task_row_starts, task_row_ends, bytes_per_expert);
 }
 
-
 // The IQ2_XS instantiations. This type's tile is a byte shorter per row than
 // IQ2_XXS's and its scale bytes live in a strip behind the words rather than in
 // the row, so the format trait carries the tile byte count as well as the decode.
@@ -1034,7 +1047,6 @@ static __device__ __forceinline__ void grouped_mmb_pair_backward_iq2_xs_body(
             prepacked_second, output, output, task_count, task_experts,
             task_row_starts, task_row_ends, bytes_per_expert);
 }
-
 
 // The IQ3_XXS instantiations. This type's group is twelve bytes - eight grid
 // indices and one word of sign codes and the scale - so a row needs no split.

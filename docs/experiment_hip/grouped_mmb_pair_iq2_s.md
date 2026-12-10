@@ -12,12 +12,12 @@ Aggregate rows are `R = 16384, 65536, 262144`, each covering `2 x (R, 512, 2048)
 
 | Batch | Logical shape | MMB direction | MMB ms | HIP TFLOPS | AITER/mmb | MMQ TFLOPS | MMQ/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | `2 x (16384,512,2048)` | forward | 5.132 | 13.39 | 2.426x | 11.06 | 1.211x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | forward | 12.725 | 21.60 | 1.967x | 16.00 | 1.350x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | forward | 42.564 | 25.83 | 1.694x | 18.12 | 1.426x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 1 | `2 x (16384,512,2048)` | input gradient | 4.595 | 14.95 | 1.974x | 14.01 | 1.067x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | input gradient | 11.449 | 24.01 | 2.104x | 22.25 | 1.079x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | input gradient | 36.914 | 29.79 | 2.112x | 28.80 | 1.034x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | forward | 4.804 | 14.30 | 2.476x | 11.25 | 1.272x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
+| 4 | `2 x (65536,512,2048)` | forward | 12.259 | 22.42 | 2.013x | 15.99 | 1.402x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | forward | 41.505 | 26.49 | 1.642x | 18.08 | 1.465x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | input gradient | 4.358 | 15.77 | 2.040x | 14.29 | 1.103x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
+| 4 | `2 x (65536,512,2048)` | input gradient | 10.911 | 25.19 | 2.186x | 22.42 | 1.124x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | input gradient | 35.723 | 30.78 | 2.191x | 28.45 | 1.082x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
 
 Every ratio in the table is a speed ratio, so a value above one means the prepacked kernel is the faster one: `AITER/mmb` is the control's time over the prepacked kernel's, and `MMQ/mmb` is the canonical pair body's time over it.
 
@@ -157,6 +157,12 @@ At all three batches that prints `4.905/12.352/38.175 ms` for the canonical body
 Running the canonical pair forward through `bench/` needed two repairs, and both are inconsistencies the prepacked family does not have:
 - The paired forward expressed row-task two ways. The forward pair was one module with optional `expert_indices` / `expert_offsets` / `tasks` arguments, while the paired backward is two classes, one per ownership. The shared launcher therefore passed the task bank in the backward pair's slot - the forward module read it as the route indices - so the row-task forward never launched through `bench/` at all. It is now `InstalledGroupedForwardPairBankKernel` (route form) and `InstalledGroupedForwardPairRowTaskKernel` (task form), the factory selects on ownership exactly as the paired backward's does, and every row-task call in the launcher names the bank (`tasks=`) instead of placing it, so no operand slot can swallow it again.
 - The expert bound came from the route, not the bank. The row-task setup kernel drops every group whose id is at or above `num_experts`, and the launcher passed the group count. A benchmark route is full length, so `bench/` was never affected. The compacted route the deployment runner and the correctness tests use names eight groups with ids up to 19, so four groups - half the rows - were silently dropped there. The bound is now a field of the row-task workspace (`allocate(..., expert_bound=...)`), the setup launch reads it from there, and it rejects a route whose highest id exceeds it. `tests/test_public_deployment_correctness.py` grew a `hip` arm over one key per routed operation, which is the coverage that would have caught this: that file had only ever exercised the registered operator.
+
+## The decode pass
+
+The two changes recorded in `grouped_mmb_iq2_s.md` - the NaN-free packed bf16 conversion and the layout the wider store asks for - moved this record's rows by `-3.0 %` to `-4.0 %` at every batch in both directions, in the same-session alternating A/B described there, and the same pass re-measured the canonical MMQ body beside them. The whole table above is one session, so the `MMQ/mmb` column is now a same-session ratio and reads `1.08-1.47x` where the record's first pass measured `1.03-1.43x`: the prepacked body kept moving and the canonical one did not. That gradient column is the interesting one, because it is the pair where the canonical body came closest - `1.034x` at batch 16 when this record was written, `1.082x` now.
+
+The layout screens that came with the pass leave this record's rows alone: the paired forward keeps `swizzle 8 grain 2` (`+2.8 %` for grain 4, `+28 %` for `swizzle 16`) and the paired gradient keeps `swizzle 8 grain 4` (`+3.4 %` for grain 3, `+4.8 %` for grain 6).
 
 ## What is left
 

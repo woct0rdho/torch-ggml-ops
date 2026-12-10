@@ -10,12 +10,12 @@ Every row is measured at the clock state required by `~/ComfyUI-FeatherOps/docs/
 
 | Batch | Logical shape | MMB direction | MMB ms | MMB TFLOPS | AITER/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 1 | `2 x (16384,512,2048)` | forward | 3.980 | 17.27 | 2.688x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1` |
-| 4 | `2 x (65536,512,2048)` | forward | 11.930 | 23.04 | 1.897x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | forward | 42.444 | 25.90 | 1.485x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048` |
-| 1 | `2 x (16384,512,2048)` | input gradient | 3.715 | 18.50 | 1.937x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | input gradient | 10.640 | 25.83 | 1.933x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | input gradient | 37.297 | 29.48 | 1.878x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | forward | 4.122 | 16.67 | 2.604x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1` |
+| 4 | `2 x (65536,512,2048)` | forward | 12.414 | 22.14 | 1.869x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | forward | 42.633 | 25.79 | 1.511x | `grouped_mmb_pair_forward_iq2_xs_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | input gradient | 4.062 | 16.92 | 1.842x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
+| 4 | `2 x (65536,512,2048)` | input gradient | 11.012 | 24.96 | 2.000x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
+| 16 | `2 x (262144,512,2048)` | input gradient | 36.469 | 30.15 | 2.075x | `grouped_mmb_pair_backward_iq2_xs_n512_k2048` |
 
 `AITER/mmb` is a speed ratio, so a value above one means the prepacked kernel is the faster one: the control's time over the prepacked kernel's, as a matched-partition paired ratio inside one run at the pinned clock, ten route partitions per case and ten repeats over two blocks.
 
@@ -94,6 +94,10 @@ One variant of the decode was measured and rejected: reading a whole eight-byte 
 The pair key had no public case before this pass because it had no MMQ record, and the case enumeration now covers that case properly: the prepacked table declares a key's batch sizes, one case is enumerated per batch rather than per row, and each case carries the symbol the launch resolves for that batch. That last point is what makes a batch-split key come out right: `GroupedForwardPair IQ2_XS` at batch 1 names the `_mt1` row and the two larger batches name the shape-wide one, so the case list and the launch agree by construction.
 
 Sharing a shape with the other two formats is a property of the key, not of the case: `(GroupedForwardPair, IQ2_S, 512, 2048)` is served by both families and takes its row counts from the MMQ deployment, while `IQ2_XS` at the same geometry is prepacked-only and declares its own. The device test and the bench both treat them identically.
+
+## The decode pass
+
+The conversion and the layout work recorded in `grouped_mmb_iq2_s.md` moved this type's paired rows by `-3.0 %` to `-4.0 %` at every batch in both directions (three alternating arms in one session, `--repeats 6 --blocks 2`), and its layout screen says the paired rows keep `swizzle 8 grain 2` forward and `swizzle 8 grain 4` backward: re-screening grain 3 and 6 on the gradient costs `3.4 %` and `4.8 %`, and grain 4 on the forward costs `2.8 %`. The table above is one session with its own AITER control. At `16384` it carries the narrow-tile row the batch rule selects.
 
 ## What is left
 

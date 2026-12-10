@@ -300,7 +300,9 @@ def test_the_deployed_rows_carry_the_measured_layout() -> None:
     forward = select_mmb_kernel("GroupedForward", "IQ2_S", 2048, 512)
     backward = select_mmb_kernel("GroupedBackward", "IQ2_S", 2048, 512)
     assert (forward.stages, forward.k_stage) == (2, 64)
-    assert (forward.swizzle, forward.grain, forward.padding) == (16, 3, 0)
+    # Grain 4 is the store width the packed conversion writes: four bytes a
+    # store, so the row hash that matches it wins where grain 3 used to.
+    assert (forward.swizzle, forward.grain, forward.padding) == (8, 4, 0)
     assert (forward.a_all_k, forward.waves_per_eu) == (True, 2)
     assert (backward.stages, backward.k_stage) == (3, 32)
     assert (backward.swizzle, backward.grain, backward.padding) == (8, 4, 0)
