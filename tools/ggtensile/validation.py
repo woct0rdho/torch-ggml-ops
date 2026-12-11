@@ -75,7 +75,7 @@ def validate_forward_solution(
     )
 
 
-def _validate_backward_spec_record(
+def validate_backward_spec_record(
     problem_type: ProblemType,
     problem_size: ProblemSize,
     spec: BackwardKernelSpec,
@@ -123,7 +123,7 @@ def _validate_backward_state_problem_size(
     *,
     require_mapping_tiles: bool = True,
 ) -> None:
-    _validate_backward_spec_record(
+    validate_backward_spec_record(
         problem_type,
         problem_size,
         state.spec,
@@ -143,7 +143,7 @@ def validate_backward_solution(
 ) -> None:
     problem_type = ProblemType.mmq_backward(quant_type)
     _validate_backward_problem_type(problem_type)
-    _validate_backward_spec_record(
+    validate_backward_spec_record(
         problem_type,
         problem_size,
         spec,
@@ -165,7 +165,7 @@ def validate_grouped_backward_solution(
     assert m_tile > 0
     padded_m = (problem_size.m + m_tile - 1) // m_tile * m_tile
     padded_problem_size = ProblemSize(padded_m, problem_size.n, problem_size.k)
-    _validate_backward_spec_record(
+    validate_backward_spec_record(
         ordinary_problem_type,
         padded_problem_size,
         compute,

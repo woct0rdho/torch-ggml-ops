@@ -25,13 +25,15 @@ from .grouped_mmq_fwd_physical import (
 from .mmq_fwd_spec import QuantForwardSemantics
 from .model import ProblemSize
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
-from .schema import SchemaError
-from .schema import boolean as _boolean
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import integer_tuple as _integer_tuple
-from .schema import strict_mapping as _mapping
-from .schema import string as _string
+from .schema import (
+    SchemaError,
+    boolean,
+    enum_value,
+    integer,
+    integer_tuple,
+    strict_mapping,
+    string,
+)
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -196,7 +198,7 @@ def _mapping_for_grouped_decode(
     quant_type: str,
 ) -> GroupedDecodePolicy:
     if quant_type == "Q2_K":
-        item = _mapping(
+        item = strict_mapping(
             value,
             "GroupedForwardKernelSpec.Decode",
             frozenset(
@@ -216,17 +218,17 @@ def _mapping_for_grouped_decode(
         if item["Kind"] != "ScaleMinimumBitfield":
             raise SchemaError("Q2_K grouped decode Kind must be Q2ScaleMinimum")
         return GroupedQ2DecodePolicy(
-            metadata_conversion=_string(item, "MetadataConversion"),
-            unrolled_groups=_boolean(item, "UnrolledGroups"),
-            hip_association=_boolean(item, "HipAssociation"),
-            partial_lds=_boolean(item, "PartialLds"),
-            pre_negated_dm=_boolean(item, "PreNegatedDm"),
-            paired_payload_writes=_boolean(item, "PairedPayloadWrites"),
-            paired_metadata_writes=_boolean(item, "PairedMetadataWrites"),
-            distributed_producer=_boolean(item, "DistributedProducer"),
+            metadata_conversion=string(item, "MetadataConversion"),
+            unrolled_groups=boolean(item, "UnrolledGroups"),
+            hip_association=boolean(item, "HipAssociation"),
+            partial_lds=boolean(item, "PartialLds"),
+            pre_negated_dm=boolean(item, "PreNegatedDm"),
+            paired_payload_writes=boolean(item, "PairedPayloadWrites"),
+            paired_metadata_writes=boolean(item, "PairedMetadataWrites"),
+            distributed_producer=boolean(item, "DistributedProducer"),
         )
     if quant_type == "IQ2_S":
-        item = _mapping(
+        item = strict_mapping(
             value,
             "GroupedForwardKernelSpec.Decode",
             frozenset({"Kind", "MetadataConversion", "PayloadPrefetch"}),
@@ -234,12 +236,12 @@ def _mapping_for_grouped_decode(
         if item["Kind"] != "GridCodebook":
             raise SchemaError("IQ2_S grouped decode Kind must be IQ2SGrid")
         return GroupedIQ2SDecodePolicy(
-            _string(item, "MetadataConversion"),
-            _boolean(item, "PayloadPrefetch"),
+            string(item, "MetadataConversion"),
+            boolean(item, "PayloadPrefetch"),
         )
     if quant_type not in {"Q4_K", "Q5_K"}:
         raise SchemaError(f"unsupported grouped forward quant type {quant_type!r}")
-    item = _mapping(
+    item = strict_mapping(
         value,
         "GroupedForwardKernelSpec.Decode",
         frozenset(
@@ -254,9 +256,9 @@ def _mapping_for_grouped_decode(
     if item["Kind"] != "ScaleMinimum":
         raise SchemaError("Q4_K/Q5_K grouped decode Kind must be ScaleMinimum")
     return GroupedDecodedPolicy(
-        _string(item, "MetadataConversion"),
-        _boolean(item, "IndependentMetadataExtraction"),
-        _boolean(item, "DeferMetadataReads"),
+        string(item, "MetadataConversion"),
+        boolean(item, "IndependentMetadataExtraction"),
+        boolean(item, "DeferMetadataReads"),
     )
 
 
@@ -316,12 +318,12 @@ class GroupedForwardKernelSpec:
         value: object,
         contract: GroupedForwardProblemContract,
     ) -> "GroupedForwardKernelSpec":
-        item = _mapping(
+        item = strict_mapping(
             value,
             "GroupedForwardKernelSpec",
             frozenset({"Geometry", "Lowering", "Decode", "Epilogue"}),
         )
-        geometry_item = _mapping(
+        geometry_item = strict_mapping(
             item["Geometry"],
             "GroupedForwardKernelSpec.Geometry",
             frozenset(
@@ -334,30 +336,30 @@ class GroupedForwardKernelSpec:
                 }
             ),
         )
-        macro_tile = _integer_tuple(geometry_item, "MacroTile", 2)
+        macro_tile = integer_tuple(geometry_item, "MacroTile", 2)
         geometry = GroupedGeometrySpec(
-            work_group=_integer_tuple(geometry_item, "WorkGroup", 3),
-            matrix_instruction=_integer_tuple(geometry_item, "MatrixInstruction", 9),
+            work_group=integer_tuple(geometry_item, "WorkGroup", 3),
+            matrix_instruction=integer_tuple(geometry_item, "MatrixInstruction", 9),
             macro_tile=(macro_tile[0], macro_tile[1]),
-            tail_macro_tile0=_integer(geometry_item, "TailMacroTileM"),
-            depth_u=_integer(geometry_item, "DepthU"),
+            tail_macro_tile0=integer(geometry_item, "TailMacroTileM"),
+            depth_u=integer(geometry_item, "DepthU"),
         )
-        lowering = _mapping(
+        lowering = strict_mapping(
             item["Lowering"],
             "GroupedForwardKernelSpec.Lowering",
             frozenset({"WeightStaging", "ActivationStaging"}),
         )
         decode_item = _mapping_for_grouped_decode(item["Decode"], contract.quant_type)
-        epilogue_item = _mapping(
+        epilogue_item = strict_mapping(
             item["Epilogue"],
             "GroupedForwardKernelSpec.Epilogue",
             frozenset({"TilesAhead", "DependencyWidth", "Priority"}),
         )
         return cls(
             geometry=geometry,
-            weight_staging=_enum(lowering, "WeightStaging", GroupedWeightStaging),
+            weight_staging=enum_value(lowering, "WeightStaging", GroupedWeightStaging),
             activation=GroupedActivationPolicy(
-                _enum(
+                enum_value(
                     lowering,
                     "ActivationStaging",
                     GroupedActivationStaging,
@@ -366,9 +368,9 @@ class GroupedForwardKernelSpec:
             ),
             decode=decode_item,
             epilogue=GroupedEpiloguePolicy.from_parameters(
-                _integer(epilogue_item, "TilesAhead"),
-                _integer(epilogue_item, "DependencyWidth"),
-                _integer(epilogue_item, "Priority"),
+                integer(epilogue_item, "TilesAhead"),
+                integer(epilogue_item, "DependencyWidth"),
+                integer(epilogue_item, "Priority"),
             ),
         )
 

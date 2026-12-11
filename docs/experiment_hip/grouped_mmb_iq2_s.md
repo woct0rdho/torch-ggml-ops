@@ -90,7 +90,7 @@ A warp staging a backward tile reads 160 contiguous bytes (five 32-byte requests
 ## Python surface
 
 ```python
-from tools.mmb_prepack import prepack_experts, prepacked_bytes, unpack_iq2_s
+from torch_ggml_ops.mmb_prepack import prepack_experts, prepacked_bytes, unpack_iq2_s
 
 bank = prepack_experts(packed_bank, out_features=2048, in_features=512)
 assert bank.numel() == prepacked_bytes(experts, 2048, 512)   # same bytes
@@ -121,7 +121,7 @@ MMB is a third category beside HIP MMQ and GGTensile MMQ:
               "n_tiles": 4, "swizzle": 8, "grain": 4}]}
 ```
 
-`tools/mmb_kernels.py` loads that table, validates that every row names a known operation and a unique symbol, and exposes `mmb_catalog()`, `mmb_table()` and `select_mmb_kernel(operation, quant, out, in)`, which fails closed and lists what the category does carry. A new problem type is a name in `OPERATIONS` and a row. A new quant type is a row. Nothing else in the category moves, and the MMB category never shadows the HIP or GGTensile tables - a key is served by MMB only when the table names it.
+The category module, `tools/mmb_kernels.py`, loads that table, validates that every row names a known operation and a unique symbol, and exposes `mmb_catalog()`, `mmb_table()` and `select_mmb_kernel(operation, quant, out, in)`, which fails closed and lists what the category does carry. A new problem type is a name in `OPERATIONS` and a row. A new quant type is a row. Nothing else in the category moves, and the MMB category never shadows the HIP or GGTensile tables - a key is served by MMB only when the table names it.
 
 A row now pins the shared-tile layout as well as the stage geometry, because both were worth `5-15 %` on the gradient and the layout cannot be inferred from the shape: `swizzle` is the tile's swizzle chunk in values, `grain` the width of the row hash it folds, and `padding` the unused values at the end of a tile row. Two invariants belong to the category rather than to a body, and the tests pin them: the prepack byte count equals the canonical byte count for every deployed row, and every row's shape tiles by the prepack's `(16 rows, 32 values)`.
 
@@ -174,7 +174,7 @@ The gradient wants a chunk of eight values with the row hash folded: eight is th
 
 The grain then turned out to be worth more than the chunk on the forward, and for a reason that shows up in the resources rather than in the conflicts: `grain 3` takes that body from `252` VGPR and five resident waves to `198` and seven, `-5.1 %` (`22.33` to `21.20 ms`), and it does that while executing more instructions (`2937` against `2804`). The two bodies build the same thirty-two `ds_load_b128` fragment reads off the same two base registers with immediate offsets, so the load pattern is not what changed. The register file is.
 
-A `grain 4` twin reports `54` scalar registers where the `grain 3` body reports `24`, and the vector allocation follows the scalar one down by `54`. The fold decides how much of the row address has to be materialised as a live uniform value, and past a point that pressure is what spills into the vector file and costs the two waves. Neighbouring grains are worse (`grain 2`, `5`, `6` and `7` are all `22.3-22.6 ms`), so it is that one fold and not "a smaller shift".
+A `grain 4` twin reports `54` scalar registers where the `grain 3` body reports `24`, and the vector allocation follows the scalar one down by `54`. The fold decides how much of the row address has to be materialized as a live uniform value, and past a point that pressure is what spills into the vector file and costs the two waves. Neighbouring grains are worse (`grain 2`, `5`, `6` and `7` are all `22.3-22.6 ms`), so it is that one fold and not "a smaller shift".
 
 ### The addresses were 64-bit
 

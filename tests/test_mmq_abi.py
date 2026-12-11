@@ -2,6 +2,7 @@ import ctypes
 
 import pytest
 
+from tools.hip_module import KernelAbi, KernelArgumentKind, KernelValueType
 from tools.mmq_abi import (
     FIXED_GROUPED_BACKWARD_ABI,
     FIXED_GROUPED_FORWARD_ABI,
@@ -9,14 +10,11 @@ from tools.mmq_abi import (
     GROUPED_FORWARD_PAIR_ABI,
     GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
     GROUPED_FORWARD_ROW_TASK_ABI,
-    GROUPED_ROW_TASK_SETUP_ABI,
     ORDINARY_BACKWARD_ABI,
     ORDINARY_FORWARD_ABI,
     Q8_1_QUANTIZER_ABI,
-    KernelAbi,
-    KernelArgumentKind,
-    KernelValueType,
 )
+from tools.mmq_hip_row_task import ROW_TASK_SETUP_ABI
 
 
 @pytest.mark.parametrize(
@@ -124,7 +122,7 @@ from tools.mmq_abi import (
             72,
         ),
         (
-            GROUPED_ROW_TASK_SETUP_ABI,
+            ROW_TASK_SETUP_ABI,
             (
                 "expert_indices",
                 "expert_offsets",
@@ -212,9 +210,7 @@ def test_installed_helper_abis_preserve_signed_source_types() -> None:
         item.argument.value_type for item in GROUPED_FORWARD_ROW_TASK_ABI.layout[7:]
     ) == (KernelValueType.Int32, KernelValueType.Int64)
     assert (
-        tuple(
-            item.argument.value_type for item in GROUPED_ROW_TASK_SETUP_ABI.layout[6:]
-        )
+        tuple(item.argument.value_type for item in ROW_TASK_SETUP_ABI.layout[6:])
         == (KernelValueType.Int32,) * 4
     )
     assert (

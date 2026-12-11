@@ -228,7 +228,7 @@ def public_deployment_cases() -> tuple[DeploymentCase, ...]:
         identity = (
             instance_hash(kernel.instance)
             if kernel.instance is not None
-            else _key_identity(
+            else key_identity(
                 entry.operation, entry.quant_type, entry.m, entry.n, entry.k
             )
         )
@@ -322,7 +322,7 @@ def _prepacked_cases(
             cases.append(
                 DeploymentCase(
                     operation=key[0],
-                    identity=_key_identity(key[0], key[1], rows, key[2], key[3]),
+                    identity=key_identity(key[0], key[1], rows, key[2], key[3]),
                     symbol=spec.symbol,
                     quant_type=key[1],
                     rows=rows,
@@ -337,7 +337,7 @@ def _prepacked_cases(
     return tuple(cases)
 
 
-def _key_identity(operation: str, quant_type: str, rows: int, n: int, k: int) -> str:
+def key_identity(operation: str, quant_type: str, rows: int, n: int, k: int) -> str:
     return hashlib.sha256(
         f"{operation}|{quant_type}|{rows}|{n}|{k}".encode()
     ).hexdigest()[:16]

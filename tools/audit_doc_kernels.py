@@ -227,10 +227,7 @@ def audit() -> Audit:
     problems = []
     same = 0
     for path in sorted(DOCS.glob("*.md")):
-        try:
-            category, operation, quant = record_identity(path.name)
-        except ValueError:
-            continue
+        category, operation, quant = record_identity(path.name)
         rows = result_rows(path)
         if not rows:
             continue

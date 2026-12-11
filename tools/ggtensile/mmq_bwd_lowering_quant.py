@@ -3,7 +3,7 @@
 from .iq2_s_grid import IQ2_S_GRID_BYTES, iq2_s_grid_rodata
 from .iq2_xxs_grid import IQ2_XXS_GRID_BYTES, iq2_xxs_grid_rodata
 from .kernel_writer_assembly import emit_bf16_rne
-from .mmq_bwd_emission import BackwardTileAccess, _Assembly
+from .mmq_bwd_emission import Assembly, BackwardTileAccess
 from .mmq_bwd_physical import BackwardPhysicalPlan, BackwardRegisterPlan
 from .mmq_bwd_spec import BackwardExtraction, DerivedBackwardState
 
@@ -12,7 +12,7 @@ IQ2_XXS_GRID_SYMBOL = ".LGGTensileIQ2XXSGrid"
 
 
 def emit_unbounded_a_global_loads(
-    asm: _Assembly,
+    asm: Assembly,
     registers: BackwardRegisterPlan,
     valu_a: int,
     address: int,
@@ -39,7 +39,7 @@ class UnboundedBackwardTileAccess:
 
     def emit_a_global_loads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         registers: BackwardRegisterPlan,
         valu_a: int,
         address: int,
@@ -58,22 +58,22 @@ class UnboundedBackwardTileAccess:
         )
 
     def emit_store_row_begin(
-        self, asm: _Assembly, registers: BackwardRegisterPlan, row: int
+        self, asm: Assembly, registers: BackwardRegisterPlan, row: int
     ) -> None:
         del asm, registers, row
 
     def emit_store_row_mask_begin(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         del asm, registers
 
     def emit_store_row_mask_end(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         del asm, registers
 
     def emit_store_row_advance(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         del asm, registers
 
@@ -94,7 +94,7 @@ class BackwardQuantLowering:
             return (iq2_xxs_grid_rodata(IQ2_XXS_GRID_SYMBOL),)
         return ()
 
-    def _emit_quant_constants(self, asm: _Assembly) -> None:
+    def _emit_quant_constants(self, asm: Assembly) -> None:
         quant_type = self.state.contract.quant_type
         symbol = {
             "IQ2_S": IQ2_S_GRID_SYMBOL,
@@ -108,7 +108,7 @@ class BackwardQuantLowering:
         asm.inst(f"s_add_u32 s{base}, s{base}, {symbol}@rel32@lo+4")
         asm.inst(f"s_addc_u32 s{base + 1}, s{base + 1}, {symbol}@rel32@hi+12")
 
-    def _emit_quant_codebook_stage(self, asm: _Assembly) -> None:
+    def _emit_quant_codebook_stage(self, asm: Assembly) -> None:
         quant_type = self.state.contract.quant_type
         codebook_bytes = {
             "IQ2_S": IQ2_S_GRID_BYTES,
@@ -154,7 +154,7 @@ class BackwardQuantLowering:
 
     def _emit_quant_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -178,7 +178,7 @@ class BackwardQuantLowering:
 
     def _emit_q2_k_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -246,7 +246,7 @@ class BackwardQuantLowering:
 
     def _emit_q6_k_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -348,7 +348,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -415,7 +415,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_global_reads_from_current_addresses(
         self,
-        asm: _Assembly,
+        asm: Assembly,
     ) -> None:
         """Issue IQ2_S reads using addresses derived by a paired projection."""
         r = self.registers
@@ -449,7 +449,7 @@ class BackwardQuantLowering:
 
     def _emit_quant_global_reads_from_current_addresses(
         self,
-        asm: _Assembly,
+        asm: Assembly,
     ) -> None:
         if self.state.contract.quant_type == "IQ2_S":
             self._emit_iq2_s_global_reads_from_current_addresses(asm)
@@ -461,7 +461,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -511,7 +511,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_global_reads_from_current_addresses(
         self,
-        asm: _Assembly,
+        asm: Assembly,
     ) -> None:
         """Issue IQ2_XXS reads using addresses derived by a paired projection."""
         r = self.registers
@@ -531,7 +531,7 @@ class BackwardQuantLowering:
 
     def _emit_q8_0_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -594,7 +594,7 @@ class BackwardQuantLowering:
 
     def _emit_q3_k_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -684,7 +684,7 @@ class BackwardQuantLowering:
 
     def _emit_q4_k_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -809,7 +809,7 @@ class BackwardQuantLowering:
 
     def _emit_q5_k_global_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         wait_for_reads: bool = True,
     ) -> None:
@@ -919,7 +919,7 @@ class BackwardQuantLowering:
 
     def _emit_q5_k_metadata_loads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         block_address: int,
         scale_address: int,
         row: int,
@@ -944,7 +944,7 @@ class BackwardQuantLowering:
                 f"offset:{scale_offset}"
             )
 
-    def _emit_packed_load_grouping(self, asm: _Assembly) -> None:
+    def _emit_packed_load_grouping(self, asm: Assembly) -> None:
         if self.state.spec.pipeline.packed_load_grouping.lane_share == 1:
             return
 
@@ -969,7 +969,7 @@ class BackwardQuantLowering:
             )
             asm.inst(f"v_cndmask_b32 v{register}, v{shifted}, v{register}, vcc_lo")
 
-    def _emit_first_a_global_reads(self, asm: _Assembly) -> None:
+    def _emit_first_a_global_reads(self, asm: Assembly) -> None:
         r = self.registers
         geometry = self.state.spec.geometry
         m_tiles = geometry.matrix_instruction[5]
@@ -993,7 +993,7 @@ class BackwardQuantLowering:
 
     def _emit_a_global_loads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         valu_a: int,
         address: int,
         byte_offset: int,
@@ -1013,7 +1013,7 @@ class BackwardQuantLowering:
 
     def _emit_quant_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1037,7 +1037,7 @@ class BackwardQuantLowering:
 
     def _emit_quant_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1064,7 +1064,7 @@ class BackwardQuantLowering:
         else:
             self._emit_q8_0_decode_prepare(asm, label_suffix=label_suffix)
 
-    def _emit_quant_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_quant_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         quant_type = self.state.contract.quant_type
         if quant_type == "Q2_K":
             self._emit_q2_k_decode_chunk(asm, chunk)
@@ -1085,7 +1085,7 @@ class BackwardQuantLowering:
 
     def _emit_q2_k_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1096,7 +1096,7 @@ class BackwardQuantLowering:
 
     def _emit_q2_k_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1124,7 +1124,7 @@ class BackwardQuantLowering:
                 "neg(0) op_sel_hi:[1,0,0]"
             )
 
-    def _emit_q2_k_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q2_k_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4
@@ -1194,7 +1194,7 @@ class BackwardQuantLowering:
 
     def _emit_q6_k_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1205,7 +1205,7 @@ class BackwardQuantLowering:
 
     def _emit_q6_k_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1241,7 +1241,7 @@ class BackwardQuantLowering:
                 "neg(0) op_sel_hi:[1,0,0]"
             )
 
-    def _emit_q6_k_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q6_k_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4
@@ -1323,7 +1323,7 @@ class BackwardQuantLowering:
 
     def _emit_q8_0_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1334,7 +1334,7 @@ class BackwardQuantLowering:
 
     def _emit_q8_0_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1346,7 +1346,7 @@ class BackwardQuantLowering:
         for row in range(decoder_rows):
             asm.inst(f"v_cvt_f32_f16 v{t + 1 + 2 * row}, v{r.quant_dm + row}")
 
-    def _emit_q8_0_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q8_0_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4
@@ -1405,7 +1405,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1414,7 +1414,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1424,7 +1424,7 @@ class BackwardQuantLowering:
         asm.inst(f"s_waitcnt {wait_domain}(0)")
         self._emit_iq2_s_decode_prepare_finish(asm)
 
-    def _emit_iq2_s_decode_prepare_issue(self, asm: _Assembly) -> None:
+    def _emit_iq2_s_decode_prepare_issue(self, asm: Assembly) -> None:
         if not self.physical.lds.codebook_in_lds:
             self._emit_iq2_s_decode_prepare_addresses(asm)
             self._emit_iq2_s_global_codebook_reads(asm, emit_clause=True)
@@ -1458,7 +1458,7 @@ class BackwardQuantLowering:
             asm.inst(f"v_mul_f32 v{metadata + 2}, v{t + 1}, v{metadata + 2}")
             asm.inst(f"v_mov_b32 v{metadata + 3}, v{metadata + 1}")
 
-    def _emit_iq2_s_decode_prepare_addresses(self, asm: _Assembly) -> None:
+    def _emit_iq2_s_decode_prepare_addresses(self, asm: Assembly) -> None:
         r = self.registers
         t = r.temporary
         asm.comment("Materialize direct IQ2_S codebook offsets before issuing reads.")
@@ -1486,7 +1486,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_global_codebook_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         emit_clause: bool,
     ) -> None:
@@ -1502,7 +1502,7 @@ class BackwardQuantLowering:
                     f"v{destination}, s[{base}:{base + 1}]"
                 )
 
-    def _emit_iq2_s_decode_prepare_finish(self, asm: _Assembly) -> None:
+    def _emit_iq2_s_decode_prepare_finish(self, asm: Assembly) -> None:
         r = self.registers
         for row in range(self.physical.decoder.rows):
             metadata = r.quant_scale + 4 * row
@@ -1515,7 +1515,7 @@ class BackwardQuantLowering:
                     4 * dword,
                 )
 
-    def _emit_iq2_s_decode_chunks(self, asm: _Assembly) -> None:
+    def _emit_iq2_s_decode_chunks(self, asm: Assembly) -> None:
         asm.comment("Decode IQ2_S codebook values and signed scales into LDS.")
         if not self.physical.lds.codebook_in_lds:
             scale_copy = self.registers.temporary + 6
@@ -1530,7 +1530,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_codebook_load(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         destination: int,
         address: int,
     ) -> None:
@@ -1541,7 +1541,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_s_signed_dword(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         payload: int,
         signs: int,
         sign_shift: int,
@@ -1557,7 +1557,7 @@ class BackwardQuantLowering:
         asm.inst(f"v_sub_nc_u32 v{negative}, 0x01010100, v{payload}")
         asm.inst(f"v_perm_b32 v{payload}, v{negative}, v{payload}, v{selector}")
 
-    def _emit_iq2_s_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_iq2_s_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         row = chunk // 4
         element_start = 4 * (chunk % 4)
@@ -1606,7 +1606,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1615,7 +1615,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1630,7 +1630,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_codebook_reads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         lane_group: int,
     ) -> None:
         assert self.physical.lds.codebook_in_lds
@@ -1668,7 +1668,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_decode_prepare_finish(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         lane_group: int,
         *,
         outstanding_lgkm: int,
@@ -1713,7 +1713,7 @@ class BackwardQuantLowering:
             asm.inst(f"v_mul_f32 v{r.quant_dm + row}, v{t + 4}, v{r.quant_dm + row}")
             asm.inst(f"v_mul_f32 v{r.quant_dm + row}, 0.125, v{r.quant_dm + row}")
 
-    def _emit_iq2_xxs_decode_values(self, asm: _Assembly) -> None:
+    def _emit_iq2_xxs_decode_values(self, asm: Assembly) -> None:
         asm.comment("Decode IQ2_XXS signed codebook values into LDS.")
         for row in range(self.physical.decoder.rows):
             scale_copy = self.registers.temporary + 6
@@ -1727,7 +1727,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_signed_dwords(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         payload: int,
         sign_fields: tuple[tuple[int, int], ...],
     ) -> None:
@@ -1756,7 +1756,7 @@ class BackwardQuantLowering:
 
     def _emit_iq2_xxs_decode_chunk(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         chunk: int,
         *,
         dword_count: int = 1,
@@ -1796,7 +1796,7 @@ class BackwardQuantLowering:
 
     def _emit_q3_k_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -1807,7 +1807,7 @@ class BackwardQuantLowering:
 
     def _emit_q3_k_decode_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
     ) -> None:
@@ -1872,7 +1872,7 @@ class BackwardQuantLowering:
             if self.physical.decoder.full_instruction_pairing:
                 asm.inst(f"v_mov_b32 v{t + 1}, 4.0")
 
-    def _emit_q3_k_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q3_k_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4
@@ -1958,7 +1958,7 @@ class BackwardQuantLowering:
 
     def _emit_q45_metadata_prepare(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str,
         quant_type: str,
@@ -2033,7 +2033,7 @@ class BackwardQuantLowering:
 
     def _emit_q4_k_decode(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         label_suffix: str = "",
     ) -> None:
@@ -2045,7 +2045,7 @@ class BackwardQuantLowering:
         for chunk in range(4 * self.physical.decoder.rows):
             self._emit_q4_k_decode_chunk(asm, chunk)
 
-    def _emit_q4_k_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q4_k_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4
@@ -2108,7 +2108,7 @@ class BackwardQuantLowering:
                 f"ds_store_b16_d16_hi v{lds_address}, v{value} offset:{lds_offset}"
             )
 
-    def _emit_q5_k_decode(self, asm: _Assembly, *, label_suffix: str = "") -> None:
+    def _emit_q5_k_decode(self, asm: Assembly, *, label_suffix: str = "") -> None:
         self._emit_q45_metadata_prepare(
             asm, label_suffix=label_suffix, quant_type="Q5_K"
         )
@@ -2118,14 +2118,14 @@ class BackwardQuantLowering:
         for chunk in range(4 * self.physical.decoder.rows):
             self._emit_q5_k_decode_chunk(asm, chunk)
 
-    def _emit_q45_nibble_shift(self, asm: _Assembly) -> None:
+    def _emit_q45_nibble_shift(self, asm: Assembly) -> None:
         r = self.registers
         t = r.temporary
         asm.comment("Hoist the Q5_K low-payload nibble-half shift.")
         asm.inst(f"v_and_b32 v{t}, 1, v{self.physical.address.quant_shift}")
         asm.inst(f"v_lshlrev_b32 v{t}, 2, v{t}")
 
-    def _emit_q5_k_decode_chunk(self, asm: _Assembly, chunk: int) -> None:
+    def _emit_q5_k_decode_chunk(self, asm: Assembly, chunk: int) -> None:
         r = self.registers
         decoder_rows = self.physical.decoder.rows
         row = chunk // 4

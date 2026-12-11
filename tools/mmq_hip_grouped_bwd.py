@@ -7,12 +7,12 @@ from typing import ClassVar
 
 import torch
 
+from tools.hip_module import HIPModule, HIPRuntimeError, find_kernel
 from tools.mmq_abi import (
     GROUPED_BACKWARD_ABI,
     GROUPED_BACKWARD_ROW_TASK_ABI,
 )
 from tools.mmq_hip_row_task import RowTaskWorkspace
-from tools.mmq_runtime import HIPRuntimeError, _HIPModule, find_kernel
 
 
 @dataclass(frozen=True)
@@ -31,7 +31,7 @@ class _KernelSpec:
         return self.out_features * self.packed_row_bytes
 
 
-_SYMBOL_SPECS: dict[str, _KernelSpec] = {
+SYMBOL_SPECS: dict[str, _KernelSpec] = {
     spec.symbol: replace(spec, row_task=spec.symbol.startswith("grouped_bwd_row_task_"))
     for spec in (
         _KernelSpec("grouped_bwd_single_q2_k_n4096_k2048_mt64_nt64", 4096, 2048, 672),
@@ -167,7 +167,7 @@ _SYMBOL_SPECS: dict[str, _KernelSpec] = {
 }
 
 
-class InstalledGroupedBackwardKernel(_HIPModule):
+class InstalledGroupedBackwardKernel(HIPModule):
     """Launch the old specialized grouped-backward HIP body directly."""
 
     PHYSICAL_EXPERTS = 256
@@ -178,7 +178,7 @@ class InstalledGroupedBackwardKernel(_HIPModule):
         code_object: Path | None = None,
         hip_library: Path | None = None,
     ) -> None:
-        spec = _SYMBOL_SPECS.get(symbol)
+        spec = SYMBOL_SPECS.get(symbol)
         if spec is None:
             raise HIPRuntimeError(
                 f"no standalone grouped-backward kernel for symbol {symbol!r}"
@@ -274,7 +274,7 @@ class InstalledGroupedBackwardKernel(_HIPModule):
         )
 
 
-class InstalledGroupedBackwardRowTaskKernel(_HIPModule):
+class InstalledGroupedBackwardRowTaskKernel(HIPModule):
     """Launch one M128/N128 row-task grouped-backward body.
 
     The body indexes lanes with `threadIdx.x` only and expects the 128-thread
@@ -320,7 +320,7 @@ class InstalledGroupedBackwardRowTaskKernel(_HIPModule):
         launch replaces with the capacity of its own route bank.
         """
 
-        spec = _SYMBOL_SPECS.get(symbol)
+        spec = SYMBOL_SPECS.get(symbol)
         if spec is None or not spec.row_task:
             raise HIPRuntimeError(
                 f"no grouped-backward row-task kernel for symbol {symbol!r}"
@@ -338,7 +338,7 @@ class InstalledGroupedBackwardRowTaskKernel(_HIPModule):
         code_object: Path | None = None,
         hip_library: Path | None = None,
     ) -> None:
-        spec = _SYMBOL_SPECS.get(symbol)
+        spec = SYMBOL_SPECS.get(symbol)
         if spec is None or not spec.row_task:
             raise HIPRuntimeError(
                 f"no grouped-backward row-task kernel for symbol {symbol!r}"

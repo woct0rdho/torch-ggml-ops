@@ -19,14 +19,14 @@ from .grouped_mmq_fwd_pair_validation import validate_grouped_forward_pair_solut
 from .inspection import (
     ArtifactInspection,
     InspectionError,
-    _elf_value,
-    _global_function_symbols,
-    _instructions,
-    _integer,
-    _kernel_metadata,
-    _max_register_index,
-    _metadata,
-    _metadata_arguments,
+    elf_value,
+    global_function_symbols,
+    instructions,
+    integer,
+    kernel_metadata,
+    max_register_index,
+    metadata,
+    metadata_arguments,
 )
 from .toolchain import Toolchain
 
@@ -48,12 +48,12 @@ def inspect_grouped_forward_pair_artifact(
     abi = GROUPED_FORWARD_PAIR_ROW_TASK_ABI if row_tasks else GROUPED_FORWARD_PAIR_ABI
     readelf = toolchain.readelf_output(code_object)
     disassembly = toolchain.disassembly_output(code_object)
-    metadata = _metadata(readelf)
-    kernel = _kernel_metadata(metadata, kernel_name)
-    instructions = _instructions(disassembly)
-    assert _elf_value(readelf, "ABI Version") == "3"
-    assert _elf_value(readelf, "Flags").endswith("gfx1151")
-    assert _global_function_symbols(readelf) == {kernel_name}
+    elf_metadata = metadata(readelf)
+    kernel = kernel_metadata(elf_metadata, kernel_name)
+    disassembled = instructions(disassembly)
+    assert elf_value(readelf, "ABI Version") == "3"
+    assert elf_value(readelf, "Flags").endswith("gfx1151")
+    assert global_function_symbols(readelf) == {kernel_name}
     expected_metadata = {
         ".kernarg_segment_size": abi.segment_size,
         ".kernarg_segment_align": abi.segment_alignment,
@@ -71,15 +71,15 @@ def inspect_grouped_forward_pair_artifact(
     for field, value in expected_metadata.items():
         assert kernel.get(field) == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == abi.metadata_arguments
+    assert metadata_arguments(kernel) == abi.metadata_arguments
 
-    mnemonics = tuple(instruction.split(None, 1)[0] for instruction in instructions)
+    mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
     wmma_count = sum(
         mnemonic in {"v_wmma_f32_16x16x16_bf16", "v_wmma_i32_16x16x16_iu8"}
         for mnemonic in mnemonics
     )
     barrier_count = mnemonics.count("s_barrier")
-    vopd_count = sum(" :: " in instruction for instruction in instructions)
+    vopd_count = sum(" :: " in instruction for instruction in disassembled)
     valu_issue_count = sum(
         mnemonic.startswith("v_") and not mnemonic.startswith("v_wmma_")
         for mnemonic in mnemonics
@@ -106,23 +106,23 @@ def inspect_grouped_forward_pair_artifact(
     if "s_getpc_b64" in mnemonics:
         call_mnemonics.discard("s_getpc_b64")
     assert not call_mnemonics
-    max_vgpr = _max_register_index(disassembly, "v")
-    max_sgpr = _max_register_index(disassembly, "s")
+    max_vgpr = max_register_index(disassembly, "v")
+    max_sgpr = max_register_index(disassembly, "s")
     assert max_vgpr < state.physical_plan.resources.vgprs
     assert max_sgpr < state.physical_plan.resources.sgprs
     return ArtifactInspection(
         kernel_name=kernel_name,
         code_object_version=5,
         target="gfx1151",
-        kernarg_segment_size=_integer(kernel, ".kernarg_segment_size"),
-        wavefront_size=_integer(kernel, ".wavefront_size"),
-        max_flat_workgroup_size=_integer(kernel, ".max_flat_workgroup_size"),
-        lds_num_bytes=_integer(kernel, ".group_segment_fixed_size"),
-        vgpr_count=_integer(kernel, ".vgpr_count"),
-        sgpr_count=_integer(kernel, ".sgpr_count"),
-        private_segment_bytes=_integer(kernel, ".private_segment_fixed_size"),
-        vgpr_spill_count=_integer(kernel, ".vgpr_spill_count"),
-        sgpr_spill_count=_integer(kernel, ".sgpr_spill_count"),
+        kernarg_segment_size=integer(kernel, ".kernarg_segment_size"),
+        wavefront_size=integer(kernel, ".wavefront_size"),
+        max_flat_workgroup_size=integer(kernel, ".max_flat_workgroup_size"),
+        lds_num_bytes=integer(kernel, ".group_segment_fixed_size"),
+        vgpr_count=integer(kernel, ".vgpr_count"),
+        sgpr_count=integer(kernel, ".sgpr_count"),
+        private_segment_bytes=integer(kernel, ".private_segment_fixed_size"),
+        vgpr_spill_count=integer(kernel, ".vgpr_spill_count"),
+        sgpr_spill_count=integer(kernel, ".sgpr_spill_count"),
         max_vgpr_index=max_vgpr,
         max_sgpr_index=max_sgpr,
         wmma_count=wmma_count,

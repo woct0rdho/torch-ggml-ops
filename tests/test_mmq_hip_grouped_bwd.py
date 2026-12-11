@@ -4,10 +4,11 @@ from pathlib import Path
 import pytest
 import torch
 
+from tools.hip_module import HIPRuntimeError, find_kernel, resolve_code_object
 from tools.mmq_bundle_wrapper_source import render_wrapper
 from tools.mmq_hip_deployment import routed_table, select_routed_kernel
 from tools.mmq_hip_grouped_bwd import (
-    _SYMBOL_SPECS,
+    SYMBOL_SPECS,
     InstalledGroupedBackwardKernel,
     InstalledGroupedBackwardRowTaskKernel,
 )
@@ -15,7 +16,6 @@ from tools.mmq_hip_grouped_pair_bwd import InstalledGroupedBackwardPairRowTaskKe
 from tools.mmq_hip_kernel_spec import hip_kernel_specs
 from tools.mmq_launch_plan import hip_plan
 from tools.mmq_ownership import Ownership
-from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object, find_kernel
 
 
 @pytest.mark.parametrize(
@@ -89,7 +89,7 @@ def test_standalone_backward_kernel_follows_the_deployed_rules(
             in_features,
         )
         return
-    spec = _SYMBOL_SPECS[symbol]
+    spec = SYMBOL_SPECS[symbol]
     assert (spec.out_features, spec.in_features) == (out_features, in_features)
     assert spec.packed_row_bytes > 0
 
@@ -122,10 +122,10 @@ def test_standalone_backward_kernel_resolves_directory_and_file(
 
     assert find_kernel(symbol, tmp_path) == artifact
     assert find_kernel(symbol, artifact) == artifact
-    assert _resolve_code_object(tmp_path, symbol) == artifact
+    assert resolve_code_object(tmp_path, symbol) == artifact
 
     with pytest.raises(HIPRuntimeError, match="does not contain"):
-        _resolve_code_object(tmp_path, "missing_symbol")
+        resolve_code_object(tmp_path, "missing_symbol")
 
 
 def test_hip_kernel_spec_is_separate_and_complete() -> None:
@@ -135,7 +135,7 @@ def test_hip_kernel_spec_is_separate_and_complete() -> None:
 
 def test_standalone_backward_kernel_rejects_cpu_launch() -> None:
     kernel = InstalledGroupedBackwardKernel.__new__(InstalledGroupedBackwardKernel)
-    kernel.spec = _SYMBOL_SPECS["grouped_bwd_single_q4_k_n2048_k512_mt64_nt64"]
+    kernel.spec = SYMBOL_SPECS["grouped_bwd_single_q4_k_n2048_k512_mt64_nt64"]
     tensors = [
         torch.empty((16, kernel.spec.out_features), dtype=torch.bfloat16),
         torch.empty(

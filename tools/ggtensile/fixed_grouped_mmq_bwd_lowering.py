@@ -11,7 +11,7 @@ from .kernel_writer_assembly import (
     emit_kernel_trailer,
     emit_pointer_kernarg_loads,
 )
-from .mmq_bwd_emission import _Assembly
+from .mmq_bwd_emission import Assembly
 from .mmq_bwd_lowering import BackwardTileComputeEmitter
 from .mmq_bwd_lowering_quant import UnboundedBackwardTileAccess
 
@@ -39,7 +39,7 @@ class FixedGroupedQ8BackwardLowering:
             access=FixedBackwardTileAccess(self.state.problem.groups),
             clause_batch_store=self.state.spec.store_schedule == "ClausePairs",
         )
-        asm = _Assembly()
+        asm = Assembly()
         registers = self.state.physical.ordinary.registers
         offset = self.state.physical.scalar.group_byte_offset
 
@@ -97,6 +97,6 @@ class FixedGroupedQ8BackwardLowering:
         return LoweringResult(asm.text(), emitter.trailing_sections())
 
     @staticmethod
-    def _emit_pointer_offset(asm: _Assembly, pointer: int, offset: int) -> None:
+    def _emit_pointer_offset(asm: Assembly, pointer: int, offset: int) -> None:
         asm.inst(f"s_add_u32 s{pointer}, s{pointer}, s{offset}")
         asm.inst(f"s_addc_u32 s{pointer + 1}, s{pointer + 1}, 0")

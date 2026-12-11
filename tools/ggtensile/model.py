@@ -4,9 +4,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
-from .schema import SchemaError
-from .schema import integer as _integer
-from .schema import strict_mapping as _strict_mapping
+from .schema import SchemaError, integer, strict_mapping
 
 if TYPE_CHECKING:
     from .kernel_instance import KernelInstance
@@ -92,15 +90,15 @@ class ProblemSize:
 
     @classmethod
     def from_mapping(cls, value: object) -> Self:
-        item = _strict_mapping(
+        item = strict_mapping(
             value,
             name="Problem",
             keys=frozenset({"M", "N", "K"}),
         )
         problem_size = cls(
-            m=_integer(item, "M"),
-            n=_integer(item, "N"),
-            k=_integer(item, "K"),
+            m=integer(item, "M"),
+            n=integer(item, "N"),
+            k=integer(item, "K"),
         )
         if min(problem_size.m, problem_size.n, problem_size.k) <= 0:
             raise SchemaError("Problem dimensions must be positive")

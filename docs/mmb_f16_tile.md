@@ -29,7 +29,7 @@ The measured value of decode instructions is about `0.2 %` of wall time per `1 %
 
 | piece | change |
 | --- | --- |
-| prepack (`tools/mmb_prepack.py`) | none. f16 and bf16 are both two bytes, the tile byte counts and every alignment argument are unchanged |
+| prepack (`torch_ggml_ops/mmb_prepack.py`) | none. f16 and bf16 are both two bytes, the tile byte counts and every alignment argument are unchanged |
 | tile type (`backward_shared_b_tile`) | parameterise the element type, or alias it. The swizzle, grain, padding and fragment readers are dtype-independent at the byte level |
 | swizzle / grain | unchanged in principle, but re-screen: the decode's store width and the fragment read width both stay four bytes per store, so the deployed `swizzle 8` / `grain 4` (forward) and `swizzle 8` / `grain 4` (backward) are the right starting points |
 | the four decoders | the tail becomes `mmb_f16_pair(low, high)` = one `v_cvt_pk_rtz_f16_f32`, or the subnormal-mantissa form with `v_pk_mul_f16` |
@@ -125,7 +125,7 @@ So the f16 tile is really the producer project: an f16 (or k-major f16) activati
 - `csrc/ck/bf16_wmma.cuh`: add an f16 fragment and `wmma_f32_16x16x16_f16`, or templatise the existing pair on the element type.
 - `csrc/ck/mmq_backward.cuh`: templatise `backward_shared_b_tile`'s element type. The byte-level swizzle is unchanged.
 - `csrc/mmb/grouped_mmb.cuh`: a format trait that produces `uint32_t` pairs of f16 (`v_cvt_pk_rtz_f16_f32`, or the subnormal-mantissa form), the A stream converted to f16, the epilogue's reciprocal scale for the backward.
-- `tools/mmb_prepack.py`: unchanged, then extended only if the subnormal-mantissa decode wants the `d` field folded into the row.
+- `torch_ggml_ops/mmb_prepack.py`: unchanged, then extended only if the subnormal-mantissa decode wants the `d` field folded into the row.
 - Tests: keep the reference (the dequantised float product) and the existing `nrmse < 2.5e-3` gate. Add the range assertion above. The tile's dtype is internal, so a correct f16 tile should land at the same `nrmse` the bf16 tile does, `1.66e-3`.
 
 ## How to decide it, before writing the kernel

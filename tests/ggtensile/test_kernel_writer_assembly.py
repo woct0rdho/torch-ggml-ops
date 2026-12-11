@@ -19,13 +19,13 @@ from tools.ggtensile.kernel_writer_assembly import (
     emit_scale_u32,
     write_assembly_source,
 )
-from tools.mmq_abi import (
-    ORDINARY_FORWARD_ABI,
+from tools.hip_module import (
     KernelAbi,
     KernelArgument,
     KernelArgumentKind,
     KernelValueType,
 )
+from tools.mmq_abi import ORDINARY_FORWARD_ABI
 
 
 def test_shared_assembly_primitives_and_source_write(tmp_path: Path) -> None:

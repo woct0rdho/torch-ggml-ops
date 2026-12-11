@@ -32,11 +32,7 @@ from .mmq_fwd_spec import (
     forward_mechanism_contract,
 )
 from .model import ProblemSize
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import integer_tuple as _integer_tuple
-from .schema import strict_mapping as _mapping
-from .schema import string as _string
+from .schema import enum_value, integer, integer_tuple, strict_mapping, string
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -162,12 +158,12 @@ class FixedForwardKernelSpec:
 
     @classmethod
     def from_mapping(cls, value: object) -> "FixedForwardKernelSpec":
-        item = _mapping(
+        item = strict_mapping(
             value,
             "FixedForwardKernelSpec",
             frozenset({"Geometry", "Lowering"}),
         )
-        geometry = _mapping(
+        geometry = strict_mapping(
             item["Geometry"],
             "FixedForwardKernelSpec.Geometry",
             frozenset(
@@ -180,24 +176,24 @@ class FixedForwardKernelSpec:
                 }
             ),
         )
-        lowering = _mapping(
+        lowering = strict_mapping(
             item["Lowering"],
             "FixedForwardKernelSpec.Lowering",
             frozenset({"WeightStaging", "LdsAddressHoist", "FixedAddressHoist"}),
         )
         return cls(
-            work_group=_integer_tuple(geometry, "WorkGroup", 3),
-            matrix_instruction=_integer_tuple(geometry, "MatrixInstruction", 9),
-            macro_tile_tokens=_integer(geometry, "MacroTileTokens"),
-            macro_tile_features=_integer(geometry, "MacroTileFeatures"),
-            depth_u=_integer(geometry, "DepthU"),
-            weight_staging=_enum(
+            work_group=integer_tuple(geometry, "WorkGroup", 3),
+            matrix_instruction=integer_tuple(geometry, "MatrixInstruction", 9),
+            macro_tile_tokens=integer(geometry, "MacroTileTokens"),
+            macro_tile_features=integer(geometry, "MacroTileFeatures"),
+            depth_u=integer(geometry, "DepthU"),
+            weight_staging=enum_value(
                 lowering,
                 "WeightStaging",
                 ForwardWeightStaging,
             ),
-            lds_address_hoist=_string(lowering, "LdsAddressHoist"),
-            fixed_address_hoist=_string(lowering, "FixedAddressHoist"),
+            lds_address_hoist=string(lowering, "LdsAddressHoist"),
+            fixed_address_hoist=string(lowering, "FixedAddressHoist"),
         )
 
     def to_mapping(self) -> dict[str, object]:

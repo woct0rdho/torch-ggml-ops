@@ -29,17 +29,17 @@ from tools.ggtensile.grouped_mmq_fwd_pair_spec import (
 from tools.ggtensile.grouped_mmq_fwd_pair_validation import (
     validate_grouped_forward_pair_solution,
 )
+from tools.hip_module import HIPModule, HIPRuntimeError
 from tools.mmq_abi import (
     GROUPED_BACKWARD_PAIR_ABI,
     GROUPED_FORWARD_PAIR_ABI,
     GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
 )
 from tools.mmq_hip_row_task import GroupedForwardPairRowTaskWorkspace
-from tools.mmq_runtime import HIPRuntimeError, _HIPModule
 from tools.mmq_work_group_mapping import mapped_grid_extent
 
 
-class GroupedForwardPairModule(_HIPModule):
+class GroupedForwardPairModule(HIPModule):
     """Launch one exact paired grouped forward code object."""
 
     def __init__(
@@ -166,7 +166,7 @@ class GroupedForwardPairModule(_HIPModule):
         )
 
 
-class GroupedForwardPairRowTaskModule(_HIPModule):
+class GroupedForwardPairRowTaskModule(HIPModule):
     """Launch one exact paired row-task grouped code object."""
 
     def __init__(
@@ -289,7 +289,7 @@ class GroupedForwardPairRowTaskModule(_HIPModule):
         )
 
 
-class GroupedBackwardPairModule(_HIPModule):
+class GroupedBackwardPairModule(HIPModule):
     """Launch one exact fused grouped backward-pair code object."""
 
     def __init__(

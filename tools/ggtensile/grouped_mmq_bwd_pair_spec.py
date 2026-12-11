@@ -24,13 +24,15 @@ from .mmq_bwd_spec import (
 )
 from .model import ProblemSize
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
-from .schema import SchemaError
-from .schema import boolean as _boolean
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import strict_mapping as _mapping
-from .schema import strict_mapping_optional as _mapping_optional
-from .schema import string as _string
+from .schema import (
+    SchemaError,
+    boolean,
+    enum_value,
+    integer,
+    strict_mapping,
+    strict_mapping_optional,
+    string,
+)
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -104,7 +106,7 @@ class GroupedBackwardPairContract:
 def _projection_policy_from_mapping(
     value: object,
 ) -> GroupedBackwardPairProjectionPolicy:
-    item = _mapping(
+    item = strict_mapping(
         value,
         "GroupedBackwardPairKernelSpec.Projection",
         frozenset(
@@ -120,13 +122,13 @@ def _projection_policy_from_mapping(
         ),
     )
     return GroupedBackwardPairProjectionPolicy(
-        _boolean(item, "DualLds"),
-        _enum(item, "CodebookStorage", PairCodebookStorage),
-        _boolean(item, "SplitFullTiles"),
-        _enum(item, "PointerMode", PairPointerMode),
-        _enum(item, "ReadConcurrency", PairReadConcurrency),
-        _boolean(item, "ActivationPrefetch"),
-        _boolean(item, "PipelineK"),
+        boolean(item, "DualLds"),
+        enum_value(item, "CodebookStorage", PairCodebookStorage),
+        boolean(item, "SplitFullTiles"),
+        enum_value(item, "PointerMode", PairPointerMode),
+        enum_value(item, "ReadConcurrency", PairReadConcurrency),
+        boolean(item, "ActivationPrefetch"),
+        boolean(item, "PipelineK"),
     )
 
 
@@ -147,20 +149,20 @@ def _projection_policy_to_mapping(
 def _route_ownership_from_mapping(
     value: object,
 ) -> GroupedBackwardPairRouteOwnership:
-    item = _mapping_optional(
+    item = strict_mapping_optional(
         value,
         "GroupedBackwardPairKernelSpec.Ownership",
         frozenset({"Kind"}),
         frozenset({"RouteSplitFactor"}),
     )
-    kind = _string(item, "Kind")
+    kind = string(item, "Kind")
     if kind == "Serial":
         if "RouteSplitFactor" in item:
             raise SchemaError("serial paired ownership has no route split factor")
         return GroupedBackwardPairRouteOwnership.serial()
     if kind != "PackedSplit" or "RouteSplitFactor" not in item:
         raise SchemaError("packed-split ownership requires RouteSplitFactor")
-    factor = _integer(item, "RouteSplitFactor")
+    factor = integer(item, "RouteSplitFactor")
     if factor <= 1 or factor & (factor - 1):
         raise SchemaError("paired route split factor must be a power of two")
     return GroupedBackwardPairRouteOwnership.packed_split(factor)
@@ -185,7 +187,7 @@ class GroupedBackwardPairKernelSpec:
     def from_mapping(
         cls, value: object, contract: GroupedBackwardPairContract
     ) -> "GroupedBackwardPairKernelSpec":
-        item = _mapping(
+        item = strict_mapping(
             value,
             "GroupedBackwardPairKernelSpec",
             frozenset({"Compute", "Projection", "Ownership"}),

@@ -24,14 +24,16 @@ from .physical_resources import (
     GFX1151_RESOURCE_CAPACITY,
     PhysicalResourceUsage,
 )
-from .schema import SchemaError
-from .schema import boolean as _boolean
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import integer_tuple as _integer_tuple
-from .schema import strict_mapping as _strict_mapping
-from .schema import strict_mapping_optional as _strict_mapping_optional
-from .schema import string as _string
+from .schema import (
+    SchemaError,
+    boolean,
+    enum_value,
+    integer,
+    integer_tuple,
+    strict_mapping,
+    strict_mapping_optional,
+    string,
+)
 from .tuning_policy import (
     ClusterLocalRead,
     GlobalReadSchedule,
@@ -1532,7 +1534,7 @@ class ForwardKernelSpec:
 
     @classmethod
     def from_mapping(cls, value: object) -> "ForwardKernelSpec":
-        item = _strict_mapping_optional(
+        item = strict_mapping_optional(
             value,
             name="ForwardKernelSpec",
             required=frozenset(
@@ -1554,23 +1556,23 @@ class ForwardKernelSpec:
                 }
             ),
         )
-        geometry = _strict_mapping(
+        geometry = strict_mapping(
             item["Geometry"],
             name="ForwardKernelSpec.Geometry",
             keys=frozenset({"WorkGroup", "MatrixInstruction", "DepthU"}),
         )
-        ownership = _strict_mapping(
+        ownership = strict_mapping(
             item["Ownership"],
             name="ForwardKernelSpec.Ownership",
             keys=frozenset({"MIWaveGroup", "MIWaveTile"}),
         )
-        global_memory = _strict_mapping_optional(
+        global_memory = strict_mapping_optional(
             item["GlobalMemory"],
             name="ForwardKernelSpec.GlobalMemory",
             required=frozenset({"WeightStaging", "ActivationStaging"}),
             optional=frozenset({"GlobalReadCachePolicy"}),
         )
-        lds = _strict_mapping_optional(
+        lds = strict_mapping_optional(
             item["Lds"],
             name="ForwardKernelSpec.Lds",
             required=frozenset({"AddressHoist"}),
@@ -1578,7 +1580,9 @@ class ForwardKernelSpec:
                 {"LdsLayout", "LdsPadA", "LdsPadB", "LdsBlockSizePerPad"}
             ),
         )
-        weight_staging = _enum(global_memory, "WeightStaging", ForwardWeightStaging)
+        weight_staging = enum_value(
+            global_memory, "WeightStaging", ForwardWeightStaging
+        )
         mechanism = forward_mechanism_contract(weight_staging)
         structured_q6 = mechanism.lowering == "StructuredQ6"
         cache_present = "GlobalReadCachePolicy" in global_memory
@@ -1598,14 +1602,14 @@ class ForwardKernelSpec:
             )
         if instruction_present:
             if mechanism.lowering == "DecodedWeightLds":
-                instruction = _strict_mapping_optional(
+                instruction = strict_mapping_optional(
                     item["InstructionPolicy"],
                     name="ForwardKernelSpec.InstructionPolicy",
                     required=frozenset({"AccumulatorInitialization"}),
                     optional=frozenset({"Bf16Rounding"}),
                 )
             else:
-                instruction = _strict_mapping(
+                instruction = strict_mapping(
                     item["InstructionPolicy"],
                     name="ForwardKernelSpec.InstructionPolicy",
                     keys=frozenset(instruction_keys),
@@ -1618,7 +1622,7 @@ class ForwardKernelSpec:
                 "SemanticSchedule presence does not match the selected lowering"
             )
         if semantic_present:
-            semantic = _strict_mapping(
+            semantic = strict_mapping(
                 item["SemanticSchedule"],
                 name="ForwardKernelSpec.SemanticSchedule",
                 keys=frozenset(
@@ -1642,10 +1646,10 @@ class ForwardKernelSpec:
                 raise SchemaError(
                     "row-LDS mechanisms require the complete LdsLayout policy"
                 )
-            lds_layout = _enum(lds, "LdsLayout", LdsLayout)
-            lds_pad_a = _integer(lds, "LdsPadA")
-            lds_pad_b = _integer(lds, "LdsPadB")
-            lds_block_size_per_pad = _integer(lds, "LdsBlockSizePerPad")
+            lds_layout = enum_value(lds, "LdsLayout", LdsLayout)
+            lds_pad_a = integer(lds, "LdsPadA")
+            lds_pad_b = integer(lds, "LdsPadB")
+            lds_block_size_per_pad = integer(lds, "LdsBlockSizePerPad")
         else:
             if present_layout_keys:
                 raise SchemaError("LdsLayout policy is not applicable to this lowering")
@@ -1666,7 +1670,7 @@ class ForwardKernelSpec:
                 )
             if not row_lds:
                 raise SchemaError("Staging and DataMovement require a row-LDS lowering")
-            pipeline_item = _strict_mapping(
+            pipeline_item = strict_mapping(
                 item["Staging"],
                 name="ForwardKernelSpec.Staging",
                 keys=frozenset(
@@ -1682,15 +1686,15 @@ class ForwardKernelSpec:
                 ),
             )
             forward_pipeline = ForwardPipelinePolicy(
-                _enum(pipeline_item, "PrefetchGlobalRead", PipelineStage),
-                _enum(pipeline_item, "PrefetchLocalRead", PipelineStage),
-                _enum(pipeline_item, "LdsBuffering", LdsBuffering),
-                _enum(pipeline_item, "ClusterLocalRead", ClusterLocalRead),
-                _enum(pipeline_item, "ScheduleGlobalRead", GlobalReadSchedule),
-                _enum(pipeline_item, "ScheduleLocalWrite", LocalWriteSchedule),
-                _enum(pipeline_item, "ScheduleIterAlg", IterationSchedule),
+                enum_value(pipeline_item, "PrefetchGlobalRead", PipelineStage),
+                enum_value(pipeline_item, "PrefetchLocalRead", PipelineStage),
+                enum_value(pipeline_item, "LdsBuffering", LdsBuffering),
+                enum_value(pipeline_item, "ClusterLocalRead", ClusterLocalRead),
+                enum_value(pipeline_item, "ScheduleGlobalRead", GlobalReadSchedule),
+                enum_value(pipeline_item, "ScheduleLocalWrite", LocalWriteSchedule),
+                enum_value(pipeline_item, "ScheduleIterAlg", IterationSchedule),
             )
-            movement_item = _strict_mapping_optional(
+            movement_item = strict_mapping_optional(
                 item["DataMovement"],
                 name="ForwardKernelSpec.DataMovement",
                 required=frozenset(
@@ -1712,12 +1716,12 @@ class ForwardKernelSpec:
                     "the selected lowering"
                 )
             forward_data_movement = ForwardDataMovementPolicy(
-                _integer(movement_item, "PayloadGlobalReadVectorWidth"),
-                _integer(movement_item, "MetadataLoadVectorWidth"),
-                _integer(movement_item, "PayloadLdsWriteVectorWidth"),
-                _integer(movement_item, "MetadataLdsWriteVectorWidth"),
+                integer(movement_item, "PayloadGlobalReadVectorWidth"),
+                integer(movement_item, "MetadataLoadVectorWidth"),
+                integer(movement_item, "PayloadLdsWriteVectorWidth"),
+                integer(movement_item, "MetadataLdsWriteVectorWidth"),
                 (
-                    _integer(movement_item, "DecodeProducerCount")
+                    integer(movement_item, "DecodeProducerCount")
                     if "DecodeProducerCount" in movement_item
                     else None
                 ),
@@ -1737,21 +1741,21 @@ class ForwardKernelSpec:
             decode_keys = frozenset({"MetadataConversion", "DecodeReadyFrontier"})
         else:
             decode_keys = frozenset({"MetadataConversion"})
-        decode = _strict_mapping(
+        decode = strict_mapping(
             item["Decode"],
             name="ForwardKernelSpec.Decode",
             keys=decode_keys,
         )
         if mechanism.lowering == "DecodedWeightLds":
             decode_policy: ForwardDecodePolicy = DecodedLdsForwardDecodePolicy(
-                independent_metadata_extraction=_boolean(
+                independent_metadata_extraction=boolean(
                     decode, "IndependentMetadataExtraction"
                 ),
-                defer_metadata_reads=_boolean(decode, "DeferMetadataReads"),
+                defer_metadata_reads=boolean(decode, "DeferMetadataReads"),
             )
         elif mechanism.lowering == "Packed3BitFullWeightTiledLds":
             decode_policy = Q3FullForwardDecodePolicy(
-                decode_ready_frontier=_boolean(decode, "DecodeReadyFrontier")
+                decode_ready_frontier=boolean(decode, "DecodeReadyFrontier")
             )
         else:
             decode_policy = FixedForwardDecodePolicy()
@@ -1764,7 +1768,7 @@ class ForwardKernelSpec:
                 "ForwardKernelSpec.Epilogue presence does not match the lowering family"
             )
         epilogue = (
-            _strict_mapping(
+            strict_mapping(
                 item["Epilogue"],
                 name="ForwardKernelSpec.Epilogue",
                 keys=frozenset({"Pipeline"}),
@@ -1779,69 +1783,67 @@ class ForwardKernelSpec:
                 if mechanism.lowering == "DecodedWeightLds"
                 else {"DependencyWidth", "Scope"}
             )
-            pipeline_item = _strict_mapping(
+            pipeline_item = strict_mapping(
                 epilogue["Pipeline"],
                 name="ForwardKernelSpec.Epilogue.Pipeline",
                 keys=frozenset(epilogue_keys),
             )
             epilogue_pipeline = EpiloguePipelineSpec(
                 tiles_ahead=(
-                    _integer(pipeline_item, "TilesAhead")
+                    integer(pipeline_item, "TilesAhead")
                     if "TilesAhead" in pipeline_item
                     else None
                 ),
-                dependency_width=_integer(pipeline_item, "DependencyWidth"),
+                dependency_width=integer(pipeline_item, "DependencyWidth"),
                 priority=(
-                    _integer(pipeline_item, "Priority")
+                    integer(pipeline_item, "Priority")
                     if "Priority" in pipeline_item
                     else None
                 ),
                 scope=(
-                    _string(pipeline_item, "Scope")
-                    if "Scope" in pipeline_item
-                    else None
+                    string(pipeline_item, "Scope") if "Scope" in pipeline_item else None
                 ),
             )
         semantic_schedule = (
             SemanticSchedulePolicy.from_serialized(
-                traversal=_string(semantic, "Traversal"),
-                clustering=_string(semantic, "Clustering"),
-                latency=_string(semantic, "Latency"),
-                pressure=_string(semantic, "Pressure"),
-                wait=_string(semantic, "Wait"),
-                pairing=_string(semantic, "Pairing"),
+                traversal=string(semantic, "Traversal"),
+                clustering=string(semantic, "Clustering"),
+                latency=string(semantic, "Latency"),
+                pressure=string(semantic, "Pressure"),
+                wait=string(semantic, "Wait"),
+                pairing=string(semantic, "Pairing"),
             )
             if semantic is not None
             else SemanticSchedulePolicy()
         )
         return cls(
             geometry=GeometrySpec(
-                work_group=_integer_tuple(geometry, "WorkGroup", 3),
+                work_group=integer_tuple(geometry, "WorkGroup", 3),
                 matrix_instruction=cast(
                     tuple[int, int, int, int],
-                    _integer_tuple(geometry, "MatrixInstruction", 4),
+                    integer_tuple(geometry, "MatrixInstruction", 4),
                 ),
-                depth_u=_integer(geometry, "DepthU"),
+                depth_u=integer(geometry, "DepthU"),
             ),
             ownership=OwnershipSpec(
                 mi_wave_group=cast(
                     tuple[int, int],
-                    _integer_tuple(ownership, "MIWaveGroup", 2),
+                    integer_tuple(ownership, "MIWaveGroup", 2),
                 ),
                 mi_wave_tile=cast(
                     tuple[int, int],
-                    _integer_tuple(ownership, "MIWaveTile", 2),
+                    integer_tuple(ownership, "MIWaveTile", 2),
                 ),
             ),
             global_memory=GlobalMemorySpec(
                 weight_staging=weight_staging,
-                activation_staging=_enum(
+                activation_staging=enum_value(
                     global_memory,
                     "ActivationStaging",
                     ForwardActivationStaging,
                 ),
                 global_read_cache_policy=(
-                    _string(
+                    string(
                         global_memory,
                         "GlobalReadCachePolicy",
                     )
@@ -1850,20 +1852,20 @@ class ForwardKernelSpec:
                 ),
             ),
             lds=LdsSpec(
-                address_hoist=_string(lds, "AddressHoist"),
+                address_hoist=string(lds, "AddressHoist"),
                 layout=lds_layout,
                 pad_a=lds_pad_a,
                 pad_b=lds_pad_b,
                 block_size_per_pad=lds_block_size_per_pad,
             ),
             decode=DecodeSpec(
-                metadata_conversion=_string(decode, "MetadataConversion"),
+                metadata_conversion=string(decode, "MetadataConversion"),
                 policy=decode_policy,
             ),
             epilogue=EpilogueSpec(pipeline=epilogue_pipeline),
             instruction_policy=InstructionPolicy(
                 accumulator_initialization=(
-                    _string(
+                    string(
                         instruction,
                         "AccumulatorInitialization",
                     )
@@ -1871,7 +1873,7 @@ class ForwardKernelSpec:
                     else None
                 ),
                 dependency_delay_mode=(
-                    _string(
+                    string(
                         instruction,
                         "DependencyDelayMode",
                     )
@@ -1879,12 +1881,12 @@ class ForwardKernelSpec:
                     else None
                 ),
                 physical_plan=(
-                    _string(instruction, "PhysicalPlan")
+                    string(instruction, "PhysicalPlan")
                     if "PhysicalPlan" in instruction
                     else None
                 ),
                 bf16_rounding=(
-                    _string(instruction, "Bf16Rounding")
+                    string(instruction, "Bf16Rounding")
                     if "Bf16Rounding" in instruction
                     else "RNEPreserveNaN"
                 ),
@@ -2387,7 +2389,7 @@ class ForwardKernelCandidate:
 
     @classmethod
     def from_mapping(cls, value: object) -> "ForwardKernelCandidate":
-        item = _strict_mapping(
+        item = strict_mapping(
             value,
             name="ForwardKernelCandidate",
             keys=frozenset({"KernelFamily", "Target", "ProblemType", "KernelSpec"}),

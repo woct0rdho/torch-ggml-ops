@@ -7,9 +7,9 @@ from typing import Any, Protocol
 
 import rocisa
 from rocisa import code  # ty: ignore[missing-module-member]
-from rocisa.enum import SignatureValueKind as SVK  # ty: ignore[import-not-found]
+from rocisa.enum import SignatureValueKind  # ty: ignore[import-not-found]
 
-from tools.mmq_abi import KernelAbi, KernelArgumentKind
+from tools.hip_module import KernelAbi, KernelArgumentKind
 
 from .digest import sha256_hex
 
@@ -197,14 +197,14 @@ def add_kernel_abi_arguments(signature: _Signature, abi: KernelAbi) -> None:
         if argument.kind is KernelArgumentKind.GlobalBuffer:
             signature.addArg(
                 argument.name,
-                SVK.SIG_GLOBALBUFFER,
+                SignatureValueKind.SIG_GLOBALBUFFER,
                 argument.value_type.value,
                 "generic",
             )
         else:
             signature.addArg(
                 argument.name,
-                SVK.SIG_VALUE,
+                SignatureValueKind.SIG_VALUE,
                 argument.value_type.value,
             )
 

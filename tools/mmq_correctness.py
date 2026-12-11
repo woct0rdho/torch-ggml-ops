@@ -180,7 +180,7 @@ def _half_bytes(value: float) -> bytes:
 
 
 # Byte offsets of the fp16 global scale (and the K-quant minimum scale) inside
-# one packed block. Used only to normalise synthetic blocks to a realistic
+# one packed block. Used only to normalize synthetic blocks to a realistic
 # magnitude. The kernel itself reads the same bytes as from a checkpoint.
 _SCALE_OFFSETS: dict[str, tuple[int, int | None]] = {
     "Q8_0": (0, None),
@@ -210,12 +210,12 @@ def _write_half(block: bytearray, offset: int, value: float) -> None:
     block[offset : offset + 2] = _half_bytes(value)
 
 
-def _synthetic_block(
+def synthetic_block(
     quant_type: str, rng: np.random.Generator, target_rms: float = _SYNTHETIC_RMS
 ) -> np.ndarray:
     """Build one valid packed block with a varied, non-degenerate bit pattern.
 
-    The payload bytes are drawn uniformly, the block scale is then normalised so
+    The payload bytes are drawn uniformly, the block scale is then normalized so
     the decoded weights have the root-mean-square of a real checkpoint, and the
     residual scale variation across blocks stays log-normal. The kernel's speed
     does not depend on these values. The reference is the decoded form of the
@@ -340,7 +340,7 @@ def synthetic_packed(
     blocks_per_row = row_bytes // fmt.block_bytes
     rng = np.random.default_rng(seed & 0x7FFFFFFF)
     patterns = [
-        np.tile(_synthetic_block(quant_type, rng), blocks_per_row) for _ in range(8)
+        np.tile(synthetic_block(quant_type, rng), blocks_per_row) for _ in range(8)
     ]
     rows = np.empty((planes * out_features, row_bytes), dtype=np.uint8)
     for index, pattern in enumerate(patterns):

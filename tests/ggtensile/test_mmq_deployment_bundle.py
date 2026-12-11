@@ -5,13 +5,16 @@ from tools.ggtensile.grouped_mmq_bwd_pair_model import (
 from tools.ggtensile.grouped_mmq_fwd_pair_model import (
     GroupedForwardPairProblem,
 )
+from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.kernel_instance import KernelInstance
+from tools.mmb_deployment import deployed_rows
 from tools.mmq_deployment_bundle import kernels
 from tools.mmq_deployment_spec import (
-    _routed_hip_deployments,
     deployments,
     header_text,
     hip_only_keys,
+    quant_type_id,
+    routed_hip_deployments,
 )
 from tools.mmq_deployment_spec import kernels as public_kernels
 from tools.mmq_hip_deployment import select_hip_kernel
@@ -27,7 +30,7 @@ def _hip_selected_symbols() -> set[str]:
     hip_only = set(hip_only_keys())
     symbols = {
         entry.symbol
-        for entry in _routed_hip_deployments()
+        for entry in routed_hip_deployments()
         if (entry.operation, entry.quant_type, entry.m, entry.n, entry.k) in hip_only
     }
     for key in hip_only:
@@ -50,13 +53,15 @@ def test_bundle_retains_hip_only_for_quantization_and_task_setup() -> None:
     ggtensile = [kernel for kernel in bundle[7:] if kernel.instance is not None]
     assert ggtensile
     assert all(isinstance(kernel.instance, KernelInstance) for kernel in ggtensile)
-    # The remaining artifacts are exactly the HIP kernels the resolution
-    # selects, one artifact per kernel symbol.
+    # The remaining artifacts are exactly the HIP kernels the resolution selects
+    # plus the prepacked family's rows, which carry their own record array.
     support = {kernel.cpp_id for kernel in bundle[:7]}
     symbols = {
         kernel.symbol
         for kernel in bundle
-        if kernel.instance is None and kernel.cpp_id not in support
+        if kernel.instance is None
+        and kernel.cpp_id not in support
+        and kernel.mmb is None
     }
     assert symbols == _hip_selected_symbols()
     assert hip_only_keys()
@@ -128,3 +133,26 @@ def test_bundle_symbols_are_exact_and_unique() -> None:
         kernel.instance is None or kernel.symbol == instance_name(kernel.instance)
         for kernel in bundle
     )
+
+
+def test_every_prepacked_row_has_its_artifact_and_its_record() -> None:
+    """A deployed prepacked row the wheel cannot load would fail at a launch."""
+
+    bundle = kernels()
+    shipped = {kernel.symbol for kernel in bundle}
+    rows = deployed_rows()
+    assert rows
+    assert {row.symbol for row in rows} <= shipped
+    # One artifact per row, and every row names a distinct symbol.
+    assert len({row.symbol for row in rows}) == len(rows)
+    # The native launch resolves the row from the generated record array, so the
+    # record is there with the same shape, range and stride.
+    header = header_text(bundle)
+    assert f"std::array<MMBDeploymentRecord, {len(rows)}> kMMBDeployments" in header
+    for row in rows:
+        assert (
+            f"{{{list(KernelFamily).index(KernelFamily[row.operation])}, "
+            f"{quant_type_id(row.quant_type)}, {row.out_features}, "
+            f"{row.in_features}, {row.rows_min}, "
+            f"{0 if row.rows_max is None else row.rows_max}, "
+        ) in header

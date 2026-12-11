@@ -15,6 +15,7 @@ from pathlib import Path
 
 import torch
 
+from tools.hip_module import HIPModule, HIPRuntimeError, PackedKernelArguments
 from tools.mmq_abi import (
     DENSE_BACKWARD_SPLIT_K_ABI,
     FIXED_GROUPED_BACKWARD_ABI,
@@ -24,16 +25,15 @@ from tools.mmq_abi import (
     ORDINARY_BACKWARD_ABI,
     ORDINARY_FORWARD_ABI,
     SPLIT_K_REDUCE_ABI,
-    PackedKernelArguments,
 )
 from tools.mmq_hip_deployment import SPLIT_K_REDUCE_SYMBOL, split_k_reduce_configuration
 from tools.mmq_hip_row_task import GroupedForwardPairRowTaskWorkspace
 from tools.mmq_launch_plan import CaseGeometry, LaunchPlan
 from tools.mmq_ownership import Ownership
-from tools.mmq_runtime import HIPRuntimeError, _find_installed_kernel, _HIPModule
+from tools.mmq_runtime import find_installed_kernel
 
 
-class _PlannedModule(_HIPModule):
+class _PlannedModule(HIPModule):
     """Base of every plan-driven module: tensor checks, packing and one launch."""
 
     def __init__(
@@ -46,7 +46,7 @@ class _PlannedModule(_HIPModule):
         self.plan = plan
         self.geometry = geometry
         super().__init__(
-            code_object or _find_installed_kernel(plan.symbol),
+            code_object or find_installed_kernel(plan.symbol),
             hip_library,
             plan.symbol,
         )
@@ -368,7 +368,7 @@ class HipFixedGroupedBackwardModule(_PlannedModule):
         )
 
 
-class InstalledSplitKReduceModule(_HIPModule):
+class InstalledSplitKReduceModule(HIPModule):
     """Sum split-contraction partial tiles in ascending slice order."""
 
     def __init__(
@@ -376,7 +376,7 @@ class InstalledSplitKReduceModule(_HIPModule):
         code_object: Path | None = None,
         hip_library: Path | None = None,
     ) -> None:
-        selected = code_object or _find_installed_kernel(SPLIT_K_REDUCE_SYMBOL)
+        selected = code_object or find_installed_kernel(SPLIT_K_REDUCE_SYMBOL)
         super().__init__(selected, hip_library, SPLIT_K_REDUCE_SYMBOL)
 
     def launch(

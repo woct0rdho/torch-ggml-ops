@@ -14,6 +14,8 @@ from tools.ggtensile.family_registry import (
 from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.kernel_instance import KernelInstance
 from tools.ggtensile.toolchain import Toolchain
+from tools.mmb_deployment import deployed_rows
+from tools.mmb_kernels import MmbKernel
 from tools.mmq_bundle_wrapper_source import (
     DenseBackwardConfig,
     ForwardConfig,
@@ -30,8 +32,10 @@ from tools.mmq_hip_deployment import (
     select_routed_kernel,
     split_k_chunk,
 )
+from tools.mmq_hip_kernel_spec import mmb_config
 from tools.mmq_launch_plan import LaunchPlan, launch_plan
 from tools.mmq_ownership import Ownership
+from torch_ggml_ops.mmb_prepack import BLOCK_BYTES, QUANT_TYPE_NAMES
 from torch_ggml_ops.runtime_contract import paired_row_task_capacity
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,6 +48,32 @@ CONFIG = ROOT / "tools/ggtensile/configs"
 IMPLEMENTATION_GGTENSILE = 0
 IMPLEMENTATION_HIP = 1
 
+# The prepacked family's quantization types are the package's, because the
+# prepack that produces their blocks is what the public API hands the caller.
+PREPACKED_QUANT_TYPES = {
+    name: identifier for identifier, name in QUANT_TYPE_NAMES.items()
+}
+
+
+def quant_type_id(name: str) -> int:
+    """Return the GGML id of one deployed quantization type, of either family."""
+
+    if name in PREPACKED_QUANT_TYPES:
+        return PREPACKED_QUANT_TYPES[name]
+    return QuantType[name].value
+
+
+def prepacked_quant_types() -> dict[str, int]:
+    """Return the prepacked quantization types by name and GGML id."""
+
+    return PREPACKED_QUANT_TYPES
+
+
+def packed_block_bytes(name: str) -> int:
+    """Return the canonical packed bytes of one 256-value prepacked block."""
+
+    return BLOCK_BYTES[name]
+
 
 @dataclass(frozen=True)
 class BundleKernel:
@@ -51,6 +81,9 @@ class BundleKernel:
     symbol: str
     instance: KernelInstance | None
     hip_config: KernelConfig | None = None
+    # A prepacked artifact has no GGTensile instance and no MMQ record: its row is
+    # the MMB catalog row itself, which is what emits its own record array.
+    mmb: MmbKernel | None = None
 
     @property
     def operation(self) -> str | None:
@@ -170,7 +203,7 @@ def kernels() -> tuple[BundleKernel, ...]:
     selected: dict[str, BundleKernel] = {}
     routed = {
         (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry
-        for entry in _routed_hip_deployments()
+        for entry in routed_hip_deployments()
     }
     for key in hip_only_keys():
         routed_entry = routed.get(key)
@@ -190,6 +223,21 @@ def kernels() -> tuple[BundleKernel, ...]:
             config,
         )
     result.extend(selected.values())
+    # The prepacked family's kernels are part of the wheel too. They are not
+    # records of the host table - a prepacked launch resolves its own catalog row
+    # in Python and loads the artifact by symbol - but the artifact has to be
+    # installed, so it is built from the same inventory and copied by the same
+    # step. Appending them last keeps every index above stable.
+    result.extend(
+        BundleKernel(
+            f"Kernel{len(result) + index:03d}",
+            kernel.symbol,
+            None,
+            mmb_config(kernel),
+            mmb=kernel,
+        )
+        for index, kernel in enumerate(deployed_rows())
+    )
     symbols = [item.symbol for item in result]
     if len(symbols) != len(set(symbols)):
         raise ValueError("deployment bundle contains duplicate symbols")
@@ -270,7 +318,7 @@ class HipDeployment:
         return self.plan.symbol
 
 
-def _routed_hip_deployments() -> tuple[HipDeployment, ...]:
+def routed_hip_deployments() -> tuple[HipDeployment, ...]:
     """Materialize one record per declared routed row count.
 
     A routed family declares the aggregate row counts it is deployed for (the
@@ -359,7 +407,7 @@ def hip_only_keys() -> tuple[tuple[str, str, int, int, int], ...]:
         if operation not in {"OrdinaryForward", "OrdinaryBackward"}:
             raise ValueError(f"deployed {operation} key {key} has no GGTensile kernel")
         result.append(key)
-    for entry in _routed_hip_deployments():
+    for entry in routed_hip_deployments():
         key = (entry.operation, entry.quant_type, entry.m, entry.n, entry.k)
         if key in covered:
             continue
@@ -376,7 +424,7 @@ def deployments(items: tuple[BundleKernel, ...]) -> tuple[DeploymentEntry, ...]:
     inventory = kernel_inventory()
     routed = {
         (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry
-        for entry in _routed_hip_deployments()
+        for entry in routed_hip_deployments()
     }
     result: list[DeploymentEntry] = []
     for instance in _gt_catalog_instances():
@@ -534,11 +582,37 @@ def python_contract_text(items: tuple[BundleKernel, ...]) -> str:
     split_lines = "\n".join(
         f"    {literal(key)}: {value}," for key, value in sorted(split_slices.items())
     )
+    # A prepacked row refines the batch range rather than naming one batch, so its
+    # task tile is keyed by the top of the range it serves: `0` is the row that
+    # serves every batch of its shape.
+    prepacked_tiles: dict[tuple[str, int, int, int, int], int] = {}
+    for item in items:
+        if item.mmb is None:
+            continue
+        row = item.mmb
+        prepacked_tiles[
+            (
+                row.operation,
+                quant_type_id(row.quant_type),
+                row.out_features,
+                row.in_features,
+                0 if row.rows_max is None else row.rows_max,
+            )
+        ] = row.row_tile
+    prepacked_lines = "\n".join(
+        f"    {literal(key)}: {value},"
+        for key, value in sorted(prepacked_tiles.items())
+    )
     return f'''"""Generated by tools/mmq_deployment_bundle.py. Do not edit directly.
 
-Device row-task tiles and split-contraction slice counts of the exact public
-records, keyed by `(operation, quant_type, rows, out_features, in_features)`.
+Device row-task tiles and split-contraction slice counts of the public records,
+keyed by `(operation, quant_type, rows, out_features, in_features)`.
 A missing key means the record runs as one launch over the route bank.
+
+`MMB_ROW_TASK_TILES` is keyed by `(operation, quant_type, out_features,
+in_features, rows_max)` instead, because a prepacked row serves a batch range:
+the entry whose top covers the batch wins, and `0` is the row that serves every
+batch of its shape.
 """
 
 # KernelFamily member names, spelled exactly as the generated host table.
@@ -549,7 +623,43 @@ ROW_TASK_TILES: dict[tuple[str, int, int, int, int], int] = {{
 SPLIT_SLICES: dict[tuple[str, int, int, int, int], int] = {{
 {split_lines}
 }}
+
+MMB_ROW_TASK_TILES: dict[tuple[str, int, int, int, int], int] = {{
+{prepacked_lines}
+}}
 '''
+
+
+def _mmb_record(item: BundleKernel, index: int) -> tuple[int, ...]:
+    """Return one prepacked deployment record.
+
+    A prepacked row is keyed by the shape and the batch range it serves, and its
+    launch geometry is the row itself: one written-axis tile per workgroup in X,
+    one task in Y, and the row tile its task bank is sized for in Python.
+    """
+
+    row = item.mmb
+    assert row is not None
+    written = row.out_features if row.forward else row.in_features
+    # A paired forward puts the bank in the low bit of the fastest axis, which is
+    # what doubles the grid.
+    banks = 2 if row.operation == "GroupedForwardPair" else 1
+    grid_x = banks * written // (row.n_tiles * 16)
+    return (
+        list(KernelFamily).index(KernelFamily[row.operation]),
+        quant_type_id(row.quant_type),
+        row.out_features,
+        row.in_features,
+        row.rows_min,
+        0 if row.rows_max is None else row.rows_max,
+        index,
+        grid_x,
+        row.threads,
+        row.row_tile,
+        row.out_features
+        * (row.in_features // 256)
+        * packed_block_bytes(row.quant_type),
+    )
 
 
 def header_text(items: tuple[BundleKernel, ...]) -> str:
@@ -557,6 +667,19 @@ def header_text(items: tuple[BundleKernel, ...]) -> str:
     records = [_record(entry) for entry in deployments(items)]
     rows = "\n".join("    {" + ", ".join(map(str, record)) + "}," for record in records)
     indices = {item.cpp_id: index for index, item in enumerate(items)}
+    symbol_indices = {item.symbol: index for index, item in enumerate(items)}
+    prepacked = [
+        _mmb_record(item, symbol_indices[item.symbol])
+        for item in items
+        if item.mmb is not None
+    ]
+    prepacked_rows = "\n".join(
+        "    {" + ", ".join(map(str, record)) + "}," for record in prepacked
+    )
+    prepacked_quant_constants = "\n".join(
+        f"inline constexpr int kQuantPrepacked{name} = {identifier};"
+        for name, identifier in sorted(prepacked_quant_types().items())
+    )
     operation_constants = "\n".join(
         f"inline constexpr int k{family.value} = {index};"
         for index, family in enumerate(KernelFamily)
@@ -575,6 +698,7 @@ inline constexpr int kImplementationGGTensile = {IMPLEMENTATION_GGTENSILE};
 inline constexpr int kImplementationHip = {IMPLEMENTATION_HIP};
 {operation_constants}
 {quant_constants}
+{prepacked_quant_constants}
 inline constexpr MMQKernelIndex kQuantizeQ81F32D4 = {indices["QuantizeQ81F32D4"]};
 inline constexpr MMQKernelIndex kQuantizeQ81F16D4S4 = {indices["QuantizeQ81F16D4S4"]};
 inline constexpr MMQKernelIndex kQuantizeQ81F16D2S6 = {indices["QuantizeQ81F16D2S6"]};
@@ -612,6 +736,26 @@ struct MMQDeploymentRecord {{
 }};
 inline constexpr std::array<MMQDeploymentRecord, {len(records)}> kMMQDeployments{{{{
 {rows}
+}}}};
+// A prepacked row: the shape, the batch range it serves (zero at the top means
+// every batch), and the kernel and geometry it launches with. `bytes_per_expert`
+// is the canonical packed size of one expert, which the launch validates the
+// bank against instead of trusting the caller's shape.
+struct MMBDeploymentRecord {{
+    int operation;
+    int quant_type;
+    int n;
+    int k;
+    int rows_min;
+    int rows_max;
+    MMQKernelIndex kernel;
+    unsigned int grid_x;
+    unsigned int block_x;
+    int row_task_rows;
+    std::int64_t bytes_per_expert;
+}};
+inline constexpr std::array<MMBDeploymentRecord, {len(prepacked)}> kMMBDeployments{{{{
+{prepacked_rows}
 }}}};
 }} // namespace torch_ggml_ops::mmq_bundle
 """

@@ -5,12 +5,12 @@ import ctypes
 import pytest
 import torch
 
+from tools.hip_module import HIPModule
+from tools.mmq_abi import Q8_1_QUANTIZER_ABI
 from tools.mmq_runtime import (
-    Q8_1_QUANTIZER_ABI,
     FixedQ81F16D4S4QuantizerModule,
     FixedQ81F32D4QuantizerModule,
-    _find_installed_kernel,
-    _HIPModule,
+    find_installed_kernel,
 )
 
 _PRODUCERS = (FixedQ81F32D4QuantizerModule, FixedQ81F16D4S4QuantizerModule)
@@ -21,8 +21,7 @@ def _launch_row_producer(
     source: torch.Tensor,
     output: torch.Tensor,
 ) -> None:
-    row = _HIPModule(_find_installed_kernel(module.SYMBOL), None, module.SYMBOL)
-    try:
+    with HIPModule(find_installed_kernel(module.SYMBOL), None, module.SYMBOL) as row:
         arguments = Q8_1_QUANTIZER_ABI.pack(
             {
                 "input": source.data_ptr(),
@@ -48,8 +47,6 @@ def _launch_row_producer(
             ),
             "hipModuleLaunchKernel",
         )
-    finally:
-        row.close()
 
 
 @pytest.mark.parametrize("producer", _PRODUCERS)
@@ -59,8 +56,7 @@ def test_q8_1_producer_dispatch_matches_the_row_producer(
     if not torch.cuda.is_available():
         pytest.skip("the Q8_1 producers need a HIP device")
     torch.manual_seed(0)
-    module = producer()
-    try:
+    with producer() as module:
         source = torch.randn(512, 1024, dtype=torch.bfloat16, device="cuda") * 0.25
         assert module._uses_grouped_producer(*source.shape)
         workspace = module.allocate(source)
@@ -71,21 +67,16 @@ def test_q8_1_producer_dispatch_matches_the_row_producer(
         # The grouped body keeps the row body's arithmetic, so the workspace
         # must be bitwise identical and the dispatch costs nothing in accuracy.
         assert torch.equal(reference, workspace)
-    finally:
-        module.close()
 
 
 @pytest.mark.parametrize("producer", _PRODUCERS)
 def test_q8_1_producer_dispatch_keeps_the_row_body_for_large_rows(
     producer: type[FixedQ81F32D4QuantizerModule | FixedQ81F16D4S4QuantizerModule],
 ) -> None:
-    module = producer()
-    try:
+    with producer() as module:
         assert not module._uses_grouped_producer(32768, 2048)
         assert not module._uses_grouped_producer(8192, 2048)
         assert module._uses_grouped_producer(2048, 2048)
         assert module._uses_grouped_producer(2048, 4096)
         # The threshold is on the activation bytes the producer reads.
         assert module.GROUPED_MAX_INPUT_BYTES == 20 * 1024 * 1024
-    finally:
-        module.close()

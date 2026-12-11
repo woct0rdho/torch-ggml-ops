@@ -12,11 +12,7 @@ from .mmq_bwd_spec import (
     backward_mechanism_contract,
 )
 from .model import ProblemSize
-from .schema import SchemaError
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import strict_mapping_optional as _strict_mapping_optional
-from .schema import string as _string
+from .schema import SchemaError, enum_value, integer, strict_mapping_optional, string
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -34,14 +30,14 @@ class GroupedBackwardOwnership:
 
     @classmethod
     def from_mapping(cls, value: object) -> "GroupedBackwardOwnership":
-        item = _strict_mapping_optional(
+        item = strict_mapping_optional(
             value,
             name="GroupedBackwardKernelSpec.Ownership",
             required=frozenset({"Kind", "EmptyTilePolicy"}),
             optional=frozenset({"RouteSplitFactor"}),
         )
-        kind = _string(item, "Kind")
-        policy = _enum(
+        kind = string(item, "Kind")
+        policy = enum_value(
             item,
             "EmptyTilePolicy",
             GroupedBackwardEmptyTilePolicy,
@@ -52,7 +48,7 @@ class GroupedBackwardOwnership:
             return cls(kind, 1, policy)
         if kind != "RouteSplit" or "RouteSplitFactor" not in item:
             raise SchemaError("route split ownership requires RouteSplitFactor")
-        factor = _integer(item, "RouteSplitFactor")
+        factor = integer(item, "RouteSplitFactor")
         if factor <= 1 or factor & (factor - 1):
             raise SchemaError("ownership split factor must be a power of two above one")
         return cls(kind, factor, policy)
@@ -75,21 +71,21 @@ class GroupedBackwardRowTail:
 
     @classmethod
     def from_mapping(cls, value: object) -> "GroupedBackwardRowTail":
-        item = _strict_mapping_optional(
+        item = strict_mapping_optional(
             value,
             name="GroupedBackwardKernelSpec.RowTail",
             required=frozenset({"Kind"}),
             optional=frozenset({"ThresholdRows", "TileRows"}),
         )
-        kind = _string(item, "Kind")
+        kind = string(item, "Kind")
         if kind == "Masked":
             if any(name in item for name in ("ThresholdRows", "TileRows")):
                 raise SchemaError("masked row tail has no secondary tile parameters")
             return cls(kind)
         if kind != "SecondaryTile":
             raise SchemaError(f"unsupported RowTail.Kind {kind!r}")
-        threshold = _integer(item.get("ThresholdRows"), "RowTail.ThresholdRows")
-        tile_rows = _integer(item.get("TileRows"), "RowTail.TileRows")
+        threshold = integer(item.get("ThresholdRows"), "RowTail.ThresholdRows")
+        tile_rows = integer(item.get("TileRows"), "RowTail.TileRows")
         if threshold <= 0 or tile_rows <= 0:
             raise SchemaError("row-tail dimensions must be positive")
         if threshold > _U32_MAX or tile_rows > _U32_MAX:
@@ -187,7 +183,7 @@ class GroupedBackwardKernelSpec:
 
     @classmethod
     def from_mapping(cls, value: object, quant_type: str):
-        item = _strict_mapping_optional(
+        item = strict_mapping_optional(
             value,
             name="GroupedBackwardKernelSpec",
             required=frozenset(

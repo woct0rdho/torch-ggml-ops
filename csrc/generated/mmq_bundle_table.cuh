@@ -27,12 +27,16 @@ inline constexpr int kQuantQ5_K = 13;
 inline constexpr int kQuantQ6_K = 14;
 inline constexpr int kQuantIQ2_XXS = 16;
 inline constexpr int kQuantIQ2_S = 22;
+inline constexpr int kQuantPrepackedIQ2_S = 22;
+inline constexpr int kQuantPrepackedIQ2_XS = 17;
+inline constexpr int kQuantPrepackedIQ2_XXS = 16;
+inline constexpr int kQuantPrepackedIQ3_XXS = 18;
 inline constexpr MMQKernelIndex kQuantizeQ81F32D4 = 0;
 inline constexpr MMQKernelIndex kQuantizeQ81F16D4S4 = 1;
 inline constexpr MMQKernelIndex kQuantizeQ81F16D2S6 = 2;
 inline constexpr MMQKernelIndex kGroupedRowTaskSetup = 3;
 inline constexpr MMQKernelIndex kDenseBackwardSplitKReduce = 6;
-inline constexpr std::array<const char *, 250> kMMQKernelSymbols{{
+inline constexpr std::array<const char *, 264> kMMQKernelSymbols{{
     "quantize_bf16_q8_1_f32_d4",
     "quantize_bf16_q8_1_f16_d4s4",
     "quantize_bf16_q8_1_f16_d2s6",
@@ -283,6 +287,20 @@ inline constexpr std::array<const char *, 250> kMMQKernelSymbols{{
     "grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64",
     "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
     "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
+    "grouped_mmb_forward_iq2_s_n2048_k512",
+    "grouped_mmb_backward_iq2_s_n2048_k512",
+    "grouped_mmb_pair_forward_iq2_s_n512_k2048",
+    "grouped_mmb_pair_backward_iq2_s_n512_k2048",
+    "grouped_mmb_pair_forward_iq2_xxs_n512_k2048",
+    "grouped_mmb_pair_backward_iq2_xxs_n512_k2048",
+    "grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1",
+    "grouped_mmb_forward_iq2_xs_n2048_k512",
+    "grouped_mmb_backward_iq2_xs_n2048_k512",
+    "grouped_mmb_pair_forward_iq2_xs_n512_k2048",
+    "grouped_mmb_pair_backward_iq2_xs_n512_k2048",
+    "grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1",
+    "grouped_mmb_forward_iq3_xxs_n2048_k512",
+    "grouped_mmb_backward_iq3_xxs_n2048_k512",
 }};
 inline constexpr const char * mmq_kernel_symbol(MMQKernelIndex index) {
     return kMMQKernelSymbols[index];
@@ -761,5 +779,38 @@ inline constexpr std::array<MMQDeploymentRecord, 449> kMMQDeployments{{
     {5, 16, 16384, 512, 2048, 248, 32, 0, 1, 128, 1, 1, 0, 1, 128, 384, 1, 1, 0, 0, 0, 0},
     {5, 16, 65536, 512, 2048, 248, 32, 0, 1, 128, 1, 1, 0, 1, 128, 768, 1, 1, 0, 0, 0, 0},
     {5, 16, 262144, 512, 2048, 249, 32, 0, 1, 256, 1, 1, 0, 1, 256, 1280, 1, 1, 0, 0, 0, 0},
+}};
+// A prepacked row: the shape, the batch range it serves (zero at the top means
+// every batch), and the kernel and geometry it launches with. `bytes_per_expert`
+// is the canonical packed size of one expert, which the launch validates the
+// bank against instead of trusting the caller's shape.
+struct MMBDeploymentRecord {
+    int operation;
+    int quant_type;
+    int n;
+    int k;
+    int rows_min;
+    int rows_max;
+    MMQKernelIndex kernel;
+    unsigned int grid_x;
+    unsigned int block_x;
+    int row_task_rows;
+    std::int64_t bytes_per_expert;
+};
+inline constexpr std::array<MMBDeploymentRecord, 14> kMMBDeployments{{
+    {2, 22, 2048, 512, 0, 0, 250, 32, 128, 128, 335872},
+    {3, 22, 2048, 512, 0, 0, 251, 8, 128, 128, 335872},
+    {4, 22, 512, 2048, 0, 0, 252, 16, 128, 128, 335872},
+    {5, 22, 512, 2048, 0, 0, 253, 32, 128, 128, 335872},
+    {4, 16, 512, 2048, 0, 0, 254, 16, 128, 128, 270336},
+    {5, 16, 512, 2048, 0, 0, 255, 32, 128, 128, 270336},
+    {4, 16, 512, 2048, 0, 65535, 256, 16, 128, 64, 270336},
+    {2, 17, 2048, 512, 0, 0, 257, 32, 128, 128, 303104},
+    {3, 17, 2048, 512, 0, 0, 258, 8, 128, 128, 303104},
+    {4, 17, 512, 2048, 0, 0, 259, 16, 128, 128, 303104},
+    {5, 17, 512, 2048, 0, 0, 260, 32, 128, 128, 303104},
+    {4, 17, 512, 2048, 0, 65535, 261, 16, 128, 64, 303104},
+    {2, 18, 2048, 512, 0, 0, 262, 32, 128, 128, 401408},
+    {3, 18, 2048, 512, 0, 0, 263, 8, 128, 128, 401408},
 }};
 } // namespace torch_ggml_ops::mmq_bundle

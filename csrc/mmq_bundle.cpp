@@ -54,6 +54,113 @@ void launch_record(
         arguments);
 }
 
+// A prepacked record serves a batch range rather than one batch, so the lookup
+// takes the most specific row that covers the batch: the highest lower bound,
+// and among equals the narrowest upper bound. That is the same rule the
+// catalog's own selector states, and it is what makes a key that splits its
+// batch range resolve to one body.
+const MMBDeploymentRecord & prepacked_record(
+        int operation,
+        std::int32_t quant_type,
+        int rows,
+        int n,
+        int k) {
+    const MMBDeploymentRecord * best = nullptr;
+    for (const MMBDeploymentRecord & record : kMMBDeployments) {
+        if (record.operation != operation || record.quant_type != quant_type ||
+            record.n != n || record.k != k) {
+            continue;
+        }
+        if (rows < record.rows_min) {
+            continue;
+        }
+        if (record.rows_max != 0 && rows > record.rows_max) {
+            continue;
+        }
+        const bool narrower =
+            best == nullptr || record.rows_min > best->rows_min ||
+            (record.rows_min == best->rows_min && record.rows_max != 0 &&
+             (best->rows_max == 0 || record.rows_max < best->rows_max));
+        if (narrower) {
+            best = &record;
+        }
+    }
+    if (best == nullptr) {
+        fail(
+            "unsupported prepacked deployment key operation=" +
+            std::to_string(operation) + " quant_type=" +
+            std::to_string(quant_type) + " M=" + std::to_string(rows) +
+            " N=" + std::to_string(n) + " K=" + std::to_string(k));
+    }
+    return *best;
+}
+
+// Fill the route's task bank for the record that will read it, and check that
+// the bank the caller allocated is the one this record's row tile needs. The
+// capacity is the tile's, so a bank sized for another geometry is a hard error
+// rather than a launch that writes past its own descriptors.
+int launch_prepacked_row_task_setup(
+        const MMBDeploymentRecord & record,
+        std::int64_t bytes_per_expert,
+        const std::int64_t * expert_indices,
+        const std::int32_t * expert_offsets,
+        int num_experts,
+        int num_groups,
+        int rows,
+        std::int64_t expected_bytes_per_expert,
+        int task_capacity,
+        void * task_count,
+        void * task_experts,
+        void * task_row_starts,
+        void * task_row_ends,
+        hipStream_t stream) {
+    if (bytes_per_expert != expected_bytes_per_expert) {
+        fail(
+            "the prepacked bank holds " + std::to_string(bytes_per_expert) +
+            " bytes per expert, but the deployed row is " +
+            std::to_string(expected_bytes_per_expert));
+    }
+    const int expected_capacity =
+        (rows + record.row_task_rows - 1) / record.row_task_rows + num_groups;
+    if (task_capacity != expected_capacity) {
+        fail(
+            "the prepacked task bank holds " + std::to_string(task_capacity) +
+            " descriptors, but the deployed row tile needs " +
+            std::to_string(expected_capacity));
+    }
+    launch_grouped_row_task_setup(
+        expert_indices,
+        expert_offsets,
+        static_cast<std::int32_t *>(task_count),
+        static_cast<std::int32_t *>(task_experts),
+        static_cast<std::int32_t *>(task_row_starts),
+        static_cast<std::int32_t *>(task_row_ends),
+        num_experts,
+        num_groups,
+        rows,
+        record.row_task_rows,
+        stream);
+    return task_capacity;
+}
+
+void launch_prepacked_record(
+        const MMBDeploymentRecord & record,
+        int task_capacity,
+        hipStream_t stream,
+        void ** arguments) {
+    detail::launch_kernel(
+        record.kernel,
+        record.grid_x,
+        static_cast<unsigned int>(task_capacity),
+        1,
+        record.block_x,
+        1,
+        1,
+        0,
+        stream,
+        arguments);
+}
+
 } // namespace
 
 void require_exact_deployment(
@@ -544,6 +651,198 @@ void launch_grouped_pair_backward_row_tasks(
     };
     launch_record(
         record, static_cast<unsigned int>(task_capacity), stream, arguments);
+}
+
+void require_prepacked_deployment(
+        int operation,
+        std::int32_t quant_type,
+        int rows,
+        int n,
+        int k) {
+    const MMBDeploymentRecord & record = prepacked_record(operation, quant_type, rows, n, k);
+    (void)record;
+}
+
+void launch_grouped_mmb_row_tasks(
+        std::int32_t quant_type,
+        const void * activations,
+        const char * prepacked_weight,
+        void * output,
+        const std::int64_t * expert_indices,
+        const std::int32_t * expert_offsets,
+        int num_experts,
+        int num_groups,
+        int rows,
+        int out_features,
+        int in_features,
+        std::int64_t bytes_per_expert,
+        void * task_count,
+        void * task_experts,
+        void * task_row_starts,
+        void * task_row_ends,
+        int task_capacity,
+        hipStream_t stream) {
+    const MMBDeploymentRecord & record = prepacked_record(
+        kGroupedForward, quant_type, rows, out_features, in_features);
+    const int capacity = launch_prepacked_row_task_setup(
+        record,
+        bytes_per_expert,
+        expert_indices,
+        expert_offsets,
+        num_experts,
+        num_groups,
+        rows,
+        record.bytes_per_expert,
+        task_capacity,
+        task_count,
+        task_experts,
+        task_row_starts,
+        task_row_ends,
+        stream);
+    void * arguments[]{
+        &activations, &prepacked_weight, &output,
+        &task_count, &task_experts, &task_row_starts, &task_row_ends,
+        &bytes_per_expert,
+    };
+    launch_prepacked_record(record, capacity, stream, arguments);
+}
+
+void launch_grouped_mmb_grad_input_row_tasks(
+        std::int32_t quant_type,
+        const void * grad_output,
+        const char * prepacked_weight,
+        void * grad_input,
+        const std::int64_t * expert_indices,
+        const std::int32_t * expert_offsets,
+        int num_experts,
+        int num_groups,
+        int rows,
+        int out_features,
+        int in_features,
+        std::int64_t bytes_per_expert,
+        void * task_count,
+        void * task_experts,
+        void * task_row_starts,
+        void * task_row_ends,
+        int task_capacity,
+        hipStream_t stream) {
+    const MMBDeploymentRecord & record = prepacked_record(
+        kGroupedBackward, quant_type, rows, out_features, in_features);
+    const int capacity = launch_prepacked_row_task_setup(
+        record,
+        bytes_per_expert,
+        expert_indices,
+        expert_offsets,
+        num_experts,
+        num_groups,
+        rows,
+        record.bytes_per_expert,
+        task_capacity,
+        task_count,
+        task_experts,
+        task_row_starts,
+        task_row_ends,
+        stream);
+    void * arguments[]{
+        &grad_output, &prepacked_weight, &grad_input,
+        &task_count, &task_experts, &task_row_starts, &task_row_ends,
+        &bytes_per_expert,
+    };
+    launch_prepacked_record(record, capacity, stream, arguments);
+}
+
+void launch_grouped_mmb_pair_forward_row_tasks(
+        std::int32_t quant_type,
+        const void * activations,
+        const char * first_prepacked_weight,
+        const char * second_prepacked_weight,
+        void * first_output,
+        void * second_output,
+        const std::int64_t * expert_indices,
+        const std::int32_t * expert_offsets,
+        int num_experts,
+        int num_groups,
+        int rows,
+        int out_features,
+        int in_features,
+        std::int64_t bytes_per_expert,
+        void * task_count,
+        void * task_experts,
+        void * task_row_starts,
+        void * task_row_ends,
+        int task_capacity,
+        hipStream_t stream) {
+    const MMBDeploymentRecord & record = prepacked_record(
+        kGroupedForwardPair, quant_type, rows, out_features, in_features);
+    const int capacity = launch_prepacked_row_task_setup(
+        record,
+        bytes_per_expert,
+        expert_indices,
+        expert_offsets,
+        num_experts,
+        num_groups,
+        rows,
+        record.bytes_per_expert,
+        task_capacity,
+        task_count,
+        task_experts,
+        task_row_starts,
+        task_row_ends,
+        stream);
+    void * arguments[]{
+        &first_prepacked_weight, &second_prepacked_weight, &activations,
+        &first_output, &second_output,
+        &task_count, &task_experts, &task_row_starts, &task_row_ends,
+        &bytes_per_expert,
+    };
+    launch_prepacked_record(record, capacity, stream, arguments);
+}
+
+void launch_grouped_mmb_pair_backward_row_tasks(
+        std::int32_t quant_type,
+        const void * first_grad_output,
+        const void * second_grad_output,
+        const char * first_prepacked_weight,
+        const char * second_prepacked_weight,
+        void * grad_input,
+        const std::int64_t * expert_indices,
+        const std::int32_t * expert_offsets,
+        int num_experts,
+        int num_groups,
+        int rows,
+        int out_features,
+        int in_features,
+        std::int64_t bytes_per_expert,
+        void * task_count,
+        void * task_experts,
+        void * task_row_starts,
+        void * task_row_ends,
+        int task_capacity,
+        hipStream_t stream) {
+    const MMBDeploymentRecord & record = prepacked_record(
+        kGroupedBackwardPair, quant_type, rows, out_features, in_features);
+    const int capacity = launch_prepacked_row_task_setup(
+        record,
+        bytes_per_expert,
+        expert_indices,
+        expert_offsets,
+        num_experts,
+        num_groups,
+        rows,
+        record.bytes_per_expert,
+        task_capacity,
+        task_count,
+        task_experts,
+        task_row_starts,
+        task_row_ends,
+        stream);
+    void * arguments[]{
+        &first_grad_output, &second_grad_output,
+        &first_prepacked_weight, &second_prepacked_weight, &grad_input,
+        &task_count, &task_experts, &task_row_starts, &task_row_ends,
+        &bytes_per_expert,
+    };
+    launch_prepacked_record(record, capacity, stream, arguments);
 }
 
 void launch_dense_backward_split(

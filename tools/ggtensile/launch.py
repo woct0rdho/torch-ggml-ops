@@ -53,7 +53,7 @@ class LaunchMetadata:
     route_split_factor: int = 1
 
 
-def _derive_launch_metadata(instance: KernelInstance) -> LaunchMetadata:
+def derive_launch_metadata(instance: KernelInstance) -> LaunchMetadata:
     abi, _ = abi_for_instance(instance)
     family = instance.family
     problem = instance.problem

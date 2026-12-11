@@ -21,8 +21,7 @@ from .mmq_bwd_spec import (
     backward_mechanism_contract,
 )
 from .model import ProblemSize
-from .schema import strict_mapping as _mapping
-from .schema import string as _string
+from .schema import strict_mapping, string
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -96,12 +95,12 @@ class FixedBackwardKernelSpec:
 
     @classmethod
     def from_mapping(cls, value: object):
-        item = _mapping(
+        item = strict_mapping(
             value,
             "FixedBackwardKernelSpec",
             frozenset({"Compute", "Addressing", "Epilogue"}),
         )
-        addressing = _mapping(
+        addressing = strict_mapping(
             item["Addressing"],
             "Addressing",
             frozenset(
@@ -113,14 +112,16 @@ class FixedBackwardKernelSpec:
                 }
             ),
         )
-        epilogue = _mapping(item["Epilogue"], "Epilogue", frozenset({"StoreSchedule"}))
+        epilogue = strict_mapping(
+            item["Epilogue"], "Epilogue", frozenset({"StoreSchedule"})
+        )
         return cls(
             BackwardKernelSpec.from_mapping(item["Compute"], "Q8_0"),
-            _string(addressing, "WorkGroupOrder"),
-            _string(epilogue, "StoreSchedule"),
-            _string(addressing, "GroupAxis"),
-            _string(addressing, "RowLayout"),
-            _string(addressing, "PackedWeightLayout"),
+            string(addressing, "WorkGroupOrder"),
+            string(epilogue, "StoreSchedule"),
+            string(addressing, "GroupAxis"),
+            string(addressing, "RowLayout"),
+            string(addressing, "PackedWeightLayout"),
         )
 
     def to_mapping(self) -> dict[str, object]:

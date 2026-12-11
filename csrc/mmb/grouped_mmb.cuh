@@ -2,7 +2,7 @@
 // and the input gradient differ only in which weight axis the loop walks, so one
 // body covers both, and the quantization type is a format trait of the same
 // body: IQ2_S needs ten bytes per thirty-two values and IQ2_XXS needs eight. The
-// formats are `tools/mmb_prepack.py`.
+// formats are `torch_ggml_ops/_mmb_prepack.py`.
 
 #pragma once
 
@@ -588,7 +588,7 @@ static __device__ __forceinline__ void grouped_mmb_body(
             return;
         }
         auto one_fragment = [&](int k_tile, int k_index, int n_tile) {
-            // The reader fills all four chunks, so this needs no initialiser.
+            // The reader fills all four chunks, so this needs no initializer.
             bf16_fragment b;
             tile.load_fragment_vector(
                 b,

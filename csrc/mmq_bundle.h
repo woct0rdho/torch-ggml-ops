@@ -261,4 +261,100 @@ void launch_dense_backward_split_reduce(
     int slices,
     hipStream_t stream);
 
+// The prepacked family. Its records are keyed by the shape and the batch range a
+// row serves, and it always runs device row tasks, so one call is the setup of
+// the bank followed by the multiply over it - the same two launches the MMQ
+// row-task entries run. The key is required before any buffer is inspected, so
+// an unsupported key is the error a caller sees.
+void require_prepacked_deployment(
+    int operation,
+    std::int32_t quant_type,
+    int rows,
+    int n,
+    int k);
+
+void launch_grouped_mmb_row_tasks(
+    std::int32_t quant_type,
+    const void * activations,
+    const char * prepacked_weight,
+    void * output,
+    const std::int64_t * expert_indices,
+    const std::int32_t * expert_offsets,
+    int num_experts,
+    int num_groups,
+    int rows,
+    int out_features,
+    int in_features,
+    std::int64_t bytes_per_expert,
+    void * task_count,
+    void * task_experts,
+    void * task_row_starts,
+    void * task_row_ends,
+    int task_capacity,
+    hipStream_t stream);
+
+void launch_grouped_mmb_pair_forward_row_tasks(
+    std::int32_t quant_type,
+    const void * activations,
+    const char * first_prepacked_weight,
+    const char * second_prepacked_weight,
+    void * first_output,
+    void * second_output,
+    const std::int64_t * expert_indices,
+    const std::int32_t * expert_offsets,
+    int num_experts,
+    int num_groups,
+    int rows,
+    int out_features,
+    int in_features,
+    std::int64_t bytes_per_expert,
+    void * task_count,
+    void * task_experts,
+    void * task_row_starts,
+    void * task_row_ends,
+    int task_capacity,
+    hipStream_t stream);
+
+void launch_grouped_mmb_pair_backward_row_tasks(
+    std::int32_t quant_type,
+    const void * first_grad_output,
+    const void * second_grad_output,
+    const char * first_prepacked_weight,
+    const char * second_prepacked_weight,
+    void * grad_input,
+    const std::int64_t * expert_indices,
+    const std::int32_t * expert_offsets,
+    int num_experts,
+    int num_groups,
+    int rows,
+    int out_features,
+    int in_features,
+    std::int64_t bytes_per_expert,
+    void * task_count,
+    void * task_experts,
+    void * task_row_starts,
+    void * task_row_ends,
+    int task_capacity,
+    hipStream_t stream);
+
+void launch_grouped_mmb_grad_input_row_tasks(
+    std::int32_t quant_type,
+    const void * grad_output,
+    const char * prepacked_weight,
+    void * grad_input,
+    const std::int64_t * expert_indices,
+    const std::int32_t * expert_offsets,
+    int num_experts,
+    int num_groups,
+    int rows,
+    int out_features,
+    int in_features,
+    std::int64_t bytes_per_expert,
+    void * task_count,
+    void * task_experts,
+    void * task_row_starts,
+    void * task_row_ends,
+    int task_capacity,
+    hipStream_t stream);
+
 } // namespace torch_ggml_ops::mmq_bundle

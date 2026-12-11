@@ -56,13 +56,9 @@ def test_every_deployed_key_derives_a_launch_configuration() -> None:
             continue
         kernel = select_hip_kernel(operation, quant_type, m, n, k)
         assert kernel.symbol == symbol
-        try:
-            kernel.launch_configuration(m, n, k)
-        except ValueError as error:  # pragma: no cover - failure path
-            raise AssertionError(
-                f"{symbol} cannot launch key {operation} {quant_type} "
-                f"M={m}, N={n}, K={k}: {error}"
-            ) from error
+        # A deployed key whose plan cannot be derived is the table's own
+        # inconsistency, and the geometry error names the shape it refused.
+        kernel.launch_configuration(m, n, k)
 
 
 _ROUTED_SYMBOL_PREFIXES = {

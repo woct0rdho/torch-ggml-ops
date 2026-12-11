@@ -6,6 +6,7 @@ from collections.abc import Iterator
 import pytest
 import torch
 
+from tools.hip_module import kernel_root
 from tools.mmq_correctness import (
     PreparedCase,
     assert_external_reference,
@@ -18,7 +19,6 @@ from tools.mmq_deployment_cases import (
     operation_counts,
 )
 from tools.mmq_deployment_runner import run_implementation
-from tools.mmq_hip_paths import kernel_root
 
 CASES = mmq_cases()
 CASE_IDS = tuple(

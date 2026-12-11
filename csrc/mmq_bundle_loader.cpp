@@ -95,7 +95,7 @@ LoadedKernel & resolve_kernel(MMQKernelIndex index) {
 } // namespace
 
 [[noreturn]] void fail(const std::string & message) {
-    throw std::runtime_error("MMQ gfx1151 bundle: " + message);
+    throw std::runtime_error("gfx1151 kernel bundle: " + message);
 }
 
 void launch_kernel(

@@ -20,10 +20,10 @@ from tools.mmq_deployment_runner import run_implementation
 from tools.mmq_deployment_spec import (
     IMPLEMENTATION_GGTENSILE,
     IMPLEMENTATION_HIP,
-    _routed_hip_deployments,
     deployments,
     hip_only_keys,
     kernels,
+    routed_hip_deployments,
 )
 from tools.mmq_hip_deployment import select_hip_kernel
 
@@ -123,7 +123,7 @@ def test_every_hip_artifact_is_a_selected_kernel() -> None:
 
     routed = {
         (entry.operation, entry.quant_type, entry.m, entry.n, entry.k): entry.symbol
-        for entry in _routed_hip_deployments()
+        for entry in routed_hip_deployments()
     }
     for entry in HIP_ENTRIES:
         key = (entry.operation, entry.quant_type, entry.m, entry.n, entry.k)

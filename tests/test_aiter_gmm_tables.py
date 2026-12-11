@@ -17,8 +17,8 @@ from collections.abc import Iterator
 import pytest
 
 from tools.aiter_gmm_heuristics import (
-    _GMM_CONFIGS,
-    _PTGMM_CONFIGS,
+    GMM_CONFIGS,
+    PTGMM_CONFIGS,
     gmm_config,
     ptgmm_config,
 )
@@ -134,8 +134,8 @@ def installed(
 ) -> tuple[set[tuple[int, int, int, bool]], set[tuple[int, int, int]]]:
     """The `(rows, K, N, transposed)` and `(rows, K, N)` keys the table holds for one prior."""
 
-    gmm = {(key[1], key[2], key[3], key[4]) for key in _GMM_CONFIGS if key[0] == prior}
-    ptgmm = {(key[1], key[2], key[3]) for key in _PTGMM_CONFIGS if key[0] == prior}
+    gmm = {(key[1], key[2], key[3], key[4]) for key in GMM_CONFIGS if key[0] == prior}
+    ptgmm = {(key[1], key[2], key[3]) for key in PTGMM_CONFIGS if key[0] == prior}
     return gmm, ptgmm
 
 
@@ -272,7 +272,7 @@ def test_a_prior_without_entries_is_rejected():
 
 
 def test_every_table_value_is_a_config():
-    for key, values in (*_GMM_CONFIGS.items(), *_PTGMM_CONFIGS.items()):
+    for key, values in (*GMM_CONFIGS.items(), *PTGMM_CONFIGS.items()):
         assert isinstance(values, tuple), key
         assert len(values) == len(CONFIG_FIELDS), key
         assert all(isinstance(value, int) and value >= 1 for value in values), key

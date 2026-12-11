@@ -124,7 +124,7 @@ def _backward_static_wmma_count(state: DerivedBackwardState) -> int:
     return count
 
 
-def _forward_static_wmma_count(state: DerivedForwardState) -> int:
+def forward_static_wmma_count(state: DerivedForwardState) -> int:
     physical = state.physical_plan
     if isinstance(physical, Q6StructuredPhysicalPlan):
         return 8 * physical.layout.output_tile_rows
@@ -165,14 +165,14 @@ def inspect_artifact(
         raise InspectionError(f"code object does not exist: {code_object}")
     readelf = toolchain.readelf_output(code_object)
     disassembly = toolchain.disassembly_output(code_object)
-    metadata = _metadata(readelf)
+    elf_metadata = metadata(readelf)
     kernel_name = instance_name(instance)
-    kernel = _kernel_metadata(metadata, kernel_name)
-    instructions = _instructions(disassembly)
+    kernel = kernel_metadata(elf_metadata, kernel_name)
+    disassembled = instructions(disassembly)
 
-    assert _elf_value(readelf, "ABI Version") == "3"
-    assert _elf_value(readelf, "Flags").endswith("gfx1151")
-    functions = _global_function_symbols(readelf)
+    assert elf_value(readelf, "ABI Version") == "3"
+    assert elf_value(readelf, "Flags").endswith("gfx1151")
+    functions = global_function_symbols(readelf)
     assert functions == {kernel_name}
     family = instance.family
     problem = instance.problem
@@ -220,13 +220,13 @@ def inspect_artifact(
         fixed_forward_state=fixed_forward_state,
     )
 
-    mnemonics = tuple(instruction.split(None, 1)[0] for instruction in instructions)
+    mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
     wmma_count = sum(
         mnemonic in {"v_wmma_f32_16x16x16_bf16", "v_wmma_i32_16x16x16_iu8"}
         for mnemonic in mnemonics
     )
     barrier_count = mnemonics.count("s_barrier")
-    vopd_count = sum(" :: " in instruction for instruction in instructions)
+    vopd_count = sum(" :: " in instruction for instruction in disassembled)
     valu_issue_count = sum(
         mnemonic.startswith("v_") and not mnemonic.startswith("v_wmma_")
         for mnemonic in mnemonics
@@ -249,7 +249,7 @@ def inspect_artifact(
         elif fixed_forward_state is not None:
             expected_wmmas = fixed_forward_state.spec.macro_tile_tokens // 2
         elif forward_state is not None:
-            expected_wmmas = _forward_static_wmma_count(forward_state)
+            expected_wmmas = forward_static_wmma_count(forward_state)
         elif backward_state is not None or grouped_state is not None:
             primary_state = (
                 grouped_state.primary if grouped_state is not None else backward_state
@@ -312,10 +312,10 @@ def inspect_artifact(
         call_mnemonics.remove("s_getpc_b64")
     assert not call_mnemonics
 
-    max_vgpr = _max_register_index(disassembly, "v")
-    max_sgpr = _max_register_index(disassembly, "s")
-    vgpr_count = _integer(kernel, ".vgpr_count")
-    sgpr_count = _integer(kernel, ".sgpr_count")
+    max_vgpr = max_register_index(disassembly, "v")
+    max_sgpr = max_register_index(disassembly, "s")
+    vgpr_count = integer(kernel, ".vgpr_count")
+    sgpr_count = integer(kernel, ".sgpr_count")
     assert max_vgpr < vgpr_count
     assert max_sgpr < sgpr_count
 
@@ -323,15 +323,15 @@ def inspect_artifact(
         kernel_name=kernel_name,
         code_object_version=5,
         target="gfx1151",
-        kernarg_segment_size=_integer(kernel, ".kernarg_segment_size"),
-        wavefront_size=_integer(kernel, ".wavefront_size"),
-        max_flat_workgroup_size=_integer(kernel, ".max_flat_workgroup_size"),
-        lds_num_bytes=_integer(kernel, ".group_segment_fixed_size"),
+        kernarg_segment_size=integer(kernel, ".kernarg_segment_size"),
+        wavefront_size=integer(kernel, ".wavefront_size"),
+        max_flat_workgroup_size=integer(kernel, ".max_flat_workgroup_size"),
+        lds_num_bytes=integer(kernel, ".group_segment_fixed_size"),
         vgpr_count=vgpr_count,
         sgpr_count=sgpr_count,
-        private_segment_bytes=_integer(kernel, ".private_segment_fixed_size"),
-        vgpr_spill_count=_integer(kernel, ".vgpr_spill_count"),
-        sgpr_spill_count=_integer(kernel, ".sgpr_spill_count"),
+        private_segment_bytes=integer(kernel, ".private_segment_fixed_size"),
+        vgpr_spill_count=integer(kernel, ".vgpr_spill_count"),
+        sgpr_spill_count=integer(kernel, ".sgpr_spill_count"),
         max_vgpr_index=max_vgpr,
         max_sgpr_index=max_sgpr,
         wmma_count=wmma_count,
@@ -348,7 +348,7 @@ def inspect_artifact(
     )
 
 
-def _metadata(readelf: str) -> Mapping[str, Any]:
+def metadata(readelf: str) -> Mapping[str, Any]:
     marker = "AMDGPU Metadata:\n        ---\n"
     start = readelf.index(marker) + len("AMDGPU Metadata:\n        ")
     end = readelf.index("\n...\n", start) + len("\n...")
@@ -358,9 +358,7 @@ def _metadata(readelf: str) -> Mapping[str, Any]:
     return parsed
 
 
-def _kernel_metadata(
-    metadata: Mapping[str, Any], kernel_name: str
-) -> Mapping[str, Any]:
+def kernel_metadata(metadata: Mapping[str, Any], kernel_name: str) -> Mapping[str, Any]:
     kernels = metadata.get("amdhsa.kernels")
     if not isinstance(kernels, list) or len(kernels) != 1:
         raise InspectionError("metadata must contain exactly one kernel")
@@ -415,7 +413,7 @@ def _validate_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == ORDINARY_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == ORDINARY_BACKWARD_ABI.metadata_arguments
 
 
 def _validate_fixed_backward_metadata(
@@ -440,7 +438,7 @@ def _validate_fixed_backward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == FIXED_GROUPED_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == FIXED_GROUPED_BACKWARD_ABI.metadata_arguments
 
 
 def _validate_grouped_backward_metadata(
@@ -464,7 +462,7 @@ def _validate_grouped_backward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == GROUPED_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == GROUPED_BACKWARD_ABI.metadata_arguments
 
 
 def _validate_forward_metadata(
@@ -493,7 +491,7 @@ def _validate_forward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == ORDINARY_FORWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == ORDINARY_FORWARD_ABI.metadata_arguments
 
 
 def _validate_fixed_forward_metadata(
@@ -517,10 +515,10 @@ def _validate_fixed_forward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert _metadata_arguments(kernel) == FIXED_GROUPED_FORWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == FIXED_GROUPED_FORWARD_ABI.metadata_arguments
 
 
-def _metadata_arguments(
+def metadata_arguments(
     kernel: Mapping[str, Any],
 ) -> tuple[tuple[object, object, object, object, object], ...]:
     arguments = kernel.get(".args")
@@ -539,21 +537,21 @@ def _metadata_arguments(
     )
 
 
-def _integer(mapping: Mapping[str, Any], key: str) -> int:
+def integer(mapping: Mapping[str, Any], key: str) -> int:
     value = mapping.get(key)
     if type(value) is not int:
         raise InspectionError(f"metadata field {key} is not an integer")
     return value
 
 
-def _elf_value(readelf: str, field: str) -> str:
+def elf_value(readelf: str, field: str) -> str:
     match = re.search(rf"^\s*{re.escape(field)}:\s*(.+?)\s*$", readelf, re.MULTILINE)
     if match is None:
         raise InspectionError(f"cannot find ELF field {field}")
     return match.group(1)
 
 
-def _global_function_symbols(readelf: str) -> set[str]:
+def global_function_symbols(readelf: str) -> set[str]:
     return set(
         re.findall(
             r"^\s*\d+:\s+[0-9a-f]+\s+\d+\s+FUNC\s+GLOBAL\s+PROTECTED\s+\d+\s+(\S+)\s*$",
@@ -563,7 +561,7 @@ def _global_function_symbols(readelf: str) -> set[str]:
     )
 
 
-def _instructions(disassembly: str) -> tuple[str, ...]:
+def instructions(disassembly: str) -> tuple[str, ...]:
     result = []
     for line in disassembly.splitlines():
         if not line.startswith("\t") or "//" not in line:
@@ -574,7 +572,7 @@ def _instructions(disassembly: str) -> tuple[str, ...]:
     return tuple(result)
 
 
-def _max_register_index(disassembly: str, prefix: str) -> int:
+def max_register_index(disassembly: str, prefix: str) -> int:
     values: list[int] = []
     pattern = re.compile(rf"\b{prefix}(?:\[(\d+):(\d+)\]|(\d+))\b")
     for match in pattern.finditer(disassembly):

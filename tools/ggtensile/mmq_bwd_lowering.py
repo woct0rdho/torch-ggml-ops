@@ -14,10 +14,10 @@ from .kernel_writer_assembly import (
     emit_scale_u32,
 )
 from .mmq_bwd_emission import (
+    Assembly,
     BackwardDiagnosticMode,
     BackwardTileAccess,
     PendingZeroPairableOp,
-    _Assembly,
 )
 from .mmq_bwd_lowering_quant import (
     BackwardQuantLowering,
@@ -57,7 +57,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         return f"{suffix}{self.label_suffix}"
 
     def ordinary_body(self, kernel_name: str) -> str:
-        asm = _Assembly()
+        asm = Assembly()
         r = self.registers
 
         asm.comment("Flatten gfx11 packed workitem X/Y before v0 becomes C storage.")
@@ -85,20 +85,20 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
     def ordinary_emission(self, kernel_name: str) -> LoweringResult:
         return LoweringResult(self.ordinary_body(kernel_name), self.trailing_sections())
 
-    def emit_quant_constants(self, asm: _Assembly) -> None:
+    def emit_quant_constants(self, asm: Assembly) -> None:
         self._emit_quant_constants(asm)
 
-    def emit_quant_codebook_stage(self, asm: _Assembly) -> None:
+    def emit_quant_codebook_stage(self, asm: Assembly) -> None:
         self._emit_quant_codebook_stage(asm)
 
-    def emit_static_coordinates(self, asm: _Assembly) -> None:
+    def emit_static_coordinates(self, asm: Assembly) -> None:
         self._emit_static_packed_coordinates(asm)
 
-    def emit_tile(self, asm: _Assembly) -> None:
+    def emit_tile(self, asm: Assembly) -> None:
         self._defer_accumulator_zero(asm)
         self._emit_compute_tile(asm)
 
-    def _defer_accumulator_zero(self, asm: _Assembly) -> None:
+    def _defer_accumulator_zero(self, asm: Assembly) -> None:
         if self.diagnostic_mode == BackwardDiagnosticMode.DECODE_FLOOR:
             return
         r = self.registers
@@ -110,7 +110,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.comment("Pair accumulator zeroing with independent pre-loop address VALU.")
         asm.defer_zero_moves(range(r.accum, r.accum + accumulator_count))
 
-    def _emit_static_packed_coordinates(self, asm: _Assembly) -> None:
+    def _emit_static_packed_coordinates(self, asm: Assembly) -> None:
         r = self.registers
         quant_format = self.state.contract.quant_format
         n_per_block = self.state.spec.geometry.macro_tile1
@@ -174,7 +174,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 f"{quant_tile_shift}"
             )
 
-    def _emit_compute_tile(self, asm: _Assembly) -> None:
+    def _emit_compute_tile(self, asm: Assembly) -> None:
         r = self.registers
         size = self.state.contract.problem_size
         asm.inst(f"s_mov_b32 s{r.loop_counter}, 0")
@@ -228,7 +228,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         if store_output:
             self._emit_store(asm)
 
-    def _emit_wmma_floor(self, asm: _Assembly) -> None:
+    def _emit_wmma_floor(self, asm: Assembly) -> None:
         r = self.registers
         size = self.state.contract.problem_size
         geometry = self.state.spec.geometry
@@ -258,7 +258,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst(f"s_branch {self._label('WmmaFloorLoop')}")
         asm.label(self._label("WmmaFloorDone"))
 
-    def _emit_decode_floor(self, asm: _Assembly) -> None:
+    def _emit_decode_floor(self, asm: Assembly) -> None:
         r = self.registers
         size = self.state.contract.problem_size
         geometry = self.state.spec.geometry
@@ -276,7 +276,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
         asm.inst(f"s_cbranch_scc1 {self._label('DecodeFloorLoop')}")
 
-    def _emit_packed_weight_pipeline(self, asm: _Assembly) -> None:
+    def _emit_packed_weight_pipeline(self, asm: Assembly) -> None:
         r = self.registers
         size = self.state.contract.problem_size
         geometry = self.state.spec.geometry
@@ -325,7 +325,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst(f"s_branch {self._label('PackedDepthULoop')}")
         asm.label(self._label("PackedDepthUDone"))
 
-    def _emit_decoded_b_pipeline(self, asm: _Assembly) -> None:
+    def _emit_decoded_b_pipeline(self, asm: Assembly) -> None:
         r = self.registers
         size = self.state.contract.problem_size
         geometry = self.state.spec.geometry
@@ -407,7 +407,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst("s_waitcnt vmcnt(0)")
         self._emit_wmma(asm, pipeline=True)
 
-    def _emit_next_a_half(self, asm: _Assembly, k_half: int) -> None:
+    def _emit_next_a_half(self, asm: Assembly, k_half: int) -> None:
         r = self.registers
         geometry = self.state.spec.geometry
         m_tiles = geometry.matrix_instruction[5]
@@ -431,7 +431,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             for m_tile, pointer in enumerate(pointers):
                 asm.inst(f"v_mov_b32 v{r.address + m_tile}, v{pointer}")
 
-    def _emit_toggle_lds_write_buffer(self, asm: _Assembly) -> None:
+    def _emit_toggle_lds_write_buffer(self, asm: Assembly) -> None:
         r = self.registers
         buffer_bytes = self.physical.lds.num_bytes // 2
         if self.state.spec.memory.lds_swizzle_chunk_b:
@@ -441,7 +441,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             lds_address = self.physical.address.lds
             asm.inst(f"v_xor_b32 v{lds_address}, {buffer_bytes}, v{lds_address}")
 
-    def _emit_swap_lds_buffers(self, asm: _Assembly) -> None:
+    def _emit_swap_lds_buffers(self, asm: Assembly) -> None:
         buffer_bytes = self.physical.lds.num_bytes // 2
         lds_address = self.physical.address.pipeline_read_lds
         if lds_address is None:
@@ -449,7 +449,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst(f"v_xor_b32 v{lds_address}, {buffer_bytes}, v{lds_address}")
         self._emit_toggle_lds_write_buffer(asm)
 
-    def _emit_pipeline_lds_read_addresses(self, asm: _Assembly, k_tile: int) -> None:
+    def _emit_pipeline_lds_read_addresses(self, asm: Assembly, k_tile: int) -> None:
         r = self.registers
         row_stride = self.physical.lds.row_stride_bytes
         first = r.quant_dm
@@ -478,7 +478,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         else:
             asm.inst(f"v_add_nc_u32 v{first}, {2 * k_tile}, v{temporary}")
 
-    def _emit_static_thread_coordinates(self, asm: _Assembly) -> None:
+    def _emit_static_thread_coordinates(self, asm: Assembly) -> None:
         r = self.registers
         a = r.address
         t = r.temporary
@@ -660,7 +660,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_wmma(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         pipeline: bool = False,
         after_pair: Callable[[int, int], None] | None = None,
@@ -895,7 +895,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_lds_read_arguments(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         k_tile: int,
         *,
         pipeline: bool,
@@ -969,7 +969,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     @staticmethod
     def _emit_lds_pair(
-        asm: _Assembly,
+        asm: Assembly,
         n_tile: int,
         first: int,
         second: int,
@@ -1018,7 +1018,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_prefetched_wmma_pairs(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         n_tiles: int,
         lds_arguments: tuple[int, tuple[int, ...], int, int, int, int],
     ) -> None:
@@ -1057,7 +1057,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_prefetched_wmma_pair(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         n_tile: int,
         first: int,
         second: int,
@@ -1088,7 +1088,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_sia3_wmma_pair(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         n_tile: int,
         first: int,
         second: int,
@@ -1126,7 +1126,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_wmma_pair(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         n_tile: int,
         valu_b: int,
         *,
@@ -1142,7 +1142,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
     def _emit_wmma_instruction(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         m_tile: int,
         n_tile: int,
         valu_a: int,
@@ -1157,7 +1157,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             f"v[{accum}:{accum + 7}]"
         )
 
-    def _emit_store(self, asm: _Assembly) -> None:
+    def _emit_store(self, asm: Assembly) -> None:
         r = self.registers
         geometry = self.state.spec.geometry
         m_tiles = geometry.matrix_instruction[5]
@@ -1232,14 +1232,14 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         if self.state.spec.store.raises_priority:
             asm.inst("s_setprio 0")
 
-    def _emit_store_row_begin(self, asm: _Assembly, row: int) -> None:
+    def _emit_store_row_begin(self, asm: Assembly, row: int) -> None:
         self.access.emit_store_row_begin(asm, self.registers, row)
 
-    def _emit_store_row_mask_begin(self, asm: _Assembly) -> None:
+    def _emit_store_row_mask_begin(self, asm: Assembly) -> None:
         self.access.emit_store_row_mask_begin(asm, self.registers)
 
-    def _emit_store_row_mask_end(self, asm: _Assembly) -> None:
+    def _emit_store_row_mask_end(self, asm: Assembly) -> None:
         self.access.emit_store_row_mask_end(asm, self.registers)
 
-    def _emit_store_row_advance(self, asm: _Assembly) -> None:
+    def _emit_store_row_advance(self, asm: Assembly) -> None:
         self.access.emit_store_row_advance(asm, self.registers)

@@ -144,7 +144,7 @@ def test_backward_emission_inherits_ordinary_instruction_formatting() -> None:
     assembly = next(
         node
         for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "_Assembly"
+        if isinstance(node, ast.ClassDef) and node.name == "Assembly"
     )
     methods = {node.name for node in assembly.body if isinstance(node, ast.FunctionDef)}
     assert "inst" not in methods

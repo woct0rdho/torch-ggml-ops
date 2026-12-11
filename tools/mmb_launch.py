@@ -6,6 +6,12 @@ ignores the Q8_1 workspace the MMQ bodies need. Everything else it shares with t
 MMQ launch path - the device row-task bank, the caller-owned outputs, the case's
 route selection - so this module gives it the same launcher surface and `bench/`
 times it with one protocol.
+
+The prepack and the launch are the package's (`torch_ggml_ops.mmb_prepack` and
+`tools.mmb_hip_launch`), because the public API runs exactly them. What is
+here is the case, the prepared weights and the exit stack the benchmark owns, plus
+a `--hip-root` override so a screening build's artifacts can be timed before
+they are deployed.
 """
 
 import contextlib
@@ -16,11 +22,11 @@ from typing import Any
 
 import torch
 
-from tools.mmb_hip import InstalledMmbKernel, InstalledMmbPairKernel
-from tools.mmb_kernels import MmbKernel, mmb_catalog, select_mmb_kernel
-from tools.mmb_prepack import prepack_experts
+from tools.hip_module import resolve_code_object
+from tools.mmb_hip_launch import InstalledMmbKernel, InstalledMmbPairKernel
+from tools.mmb_kernels import MmbKernel, select_mmb_kernel
 from tools.mmq_hip_row_task import RowTaskWorkspace, build_task_bank
-from tools.mmq_runtime import HIPRuntimeError, _resolve_code_object
+from torch_ggml_ops.mmb_prepack import prepack_experts
 
 
 @dataclass(frozen=True)
@@ -152,25 +158,14 @@ def build_mmb_launcher(
     is sized per route in `prepare_route`.
     """
 
-    try:
-        spec = select_mmb_kernel(
-            case.operation,
-            case.quant_type,
-            case.out_features,
-            case.in_features,
-            case.rows,
-        )
-    except ValueError as error:
-        served = ", ".join(
-            f"{row.operation} {row.quant_type} N={row.out_features} K={row.in_features}"
-            for row in mmb_catalog()
-        )
-        raise HIPRuntimeError(
-            f"MMB does not serve {case.operation} {case.quant_type} "
-            f"M={case.rows} N={case.out_features} K={case.in_features}. "
-            f"Its rows are {served}"
-        ) from error
-    code_object = _resolve_code_object(root, spec.symbol) if root is not None else None
+    spec = select_mmb_kernel(
+        case.operation,
+        case.quant_type,
+        case.out_features,
+        case.in_features,
+        case.rows,
+    )
+    code_object = resolve_code_object(root, spec.symbol) if root is not None else None
     module_type = InstalledMmbPairKernel if spec.pair else InstalledMmbKernel
     module = stack.enter_context(module_type(spec, code_object))
     banks = tuple(

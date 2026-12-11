@@ -15,7 +15,7 @@ from tests.ggtensile.ordinary_forward_fixtures import (
 )
 from tests.ggtensile.support import ordinary_forward_instance
 from tools.ggtensile.family_registry import instance_name, mapping_for_instance
-from tools.ggtensile.inspection import _forward_static_wmma_count
+from tools.ggtensile.inspection import forward_static_wmma_count
 from tools.ggtensile.kernel_writer_assembly import Assembly, emit_bf16_conversion
 from tools.ggtensile.kernel_writer_assembly_mmq_fwd import ForwardKernelWriterAssembly
 from tools.ggtensile.mmq_fwd_physical import (
@@ -403,7 +403,7 @@ def test_small_m_inspection_wmma_count_follows_typed_layout() -> None:
         source = _writer("Q8_0", size, spec, toolchain).source()
         state = DerivedForwardState.from_problem_spec(size, "Q8_0", spec)
         assert source.count("v_wmma_i32_16x16x16_iu8") == macro_tile_m // 2
-        assert _forward_static_wmma_count(state) == macro_tile_m // 2
+        assert forward_static_wmma_count(state) == macro_tile_m // 2
 
 
 def test_physical_plan_is_the_resource_authority() -> None:

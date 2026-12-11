@@ -54,17 +54,17 @@ def _build_input_digest(
     ).stdout
     for path in (
         Path(__file__),
-        ROOT / "tools/mmq_hip_kernel_spec.py",
-        ROOT / "tools/mmq_bundle_wrapper_source.py",
-        ROOT / "tools/configs/hip_kernel_catalog.json",
-        ROOT / "tools/configs/hip_deployment.json",
-        ROOT / "tools/mmb_prepack.py",
-        ROOT / "tools/mmb_kernels.py",
-        ROOT / "tools/configs/mmb_catalog.json",
+        *sorted((ROOT / "csrc/ck").rglob("*.cuh")),
         *sorted((ROOT / "csrc/mmb").rglob("*.cuh")),
         ROOT / "csrc/mmq_core.cuh",
-        *sorted((ROOT / "csrc/ck").rglob("*.cuh")),
         *sorted((ROOT / "csrc/vendor/llama_cpp").rglob("*.cuh")),
+        ROOT / "tools/configs/hip_deployment.json",
+        ROOT / "tools/configs/hip_kernel_catalog.json",
+        ROOT / "tools/configs/mmb_catalog.json",
+        ROOT / "tools/mmb_kernels.py",
+        ROOT / "tools/mmq_bundle_wrapper_source.py",
+        ROOT / "tools/mmq_hip_kernel_spec.py",
+        ROOT / "torch_ggml_ops/mmb_prepack.py",
     ):
         payload += path.relative_to(ROOT).as_posix().encode()
         payload += path.read_bytes()

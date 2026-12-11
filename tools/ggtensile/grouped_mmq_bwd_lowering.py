@@ -19,7 +19,7 @@ from .kernel_writer_assembly import (
     emit_pointer_kernarg_loads,
     emit_scale_sgpr_u32,
 )
-from .mmq_bwd_emission import BackwardTileAccess, _Assembly
+from .mmq_bwd_emission import Assembly, BackwardTileAccess
 from .mmq_bwd_lowering import BackwardTileComputeEmitter
 from .mmq_bwd_lowering_quant import emit_unbounded_a_global_loads
 from .mmq_bwd_physical import BackwardRegisterPlan
@@ -37,7 +37,7 @@ class GroupedBackwardTileAccess:
 
     def emit_a_global_loads(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         registers: BackwardRegisterPlan,
         valu_a: int,
         address: int,
@@ -63,25 +63,25 @@ class GroupedBackwardTileAccess:
         asm.inst(f"s_mov_b32 exec_lo, s{self.route.saved_exec}")
 
     def emit_store_row_begin(
-        self, asm: _Assembly, registers: BackwardRegisterPlan, row: int
+        self, asm: Assembly, registers: BackwardRegisterPlan, row: int
     ) -> None:
         asm.inst(f"v_mov_b32 v{registers.temporary + 3}, v{row}")
 
     def emit_store_row_mask_begin(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         tracker = registers.temporary + 3
         asm.inst(f"v_cmp_gt_u32_e32 vcc_lo, s{self.route.route_rows}, v{tracker}")
         asm.inst(f"s_and_saveexec_b32 s{self.route.saved_exec}, vcc_lo")
 
     def emit_store_row_mask_end(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         del registers
         asm.inst(f"s_mov_b32 exec_lo, s{self.route.saved_exec}")
 
     def emit_store_row_advance(
-        self, asm: _Assembly, registers: BackwardRegisterPlan
+        self, asm: Assembly, registers: BackwardRegisterPlan
     ) -> None:
         tracker = registers.temporary + 3
         asm.inst(f"v_add_nc_u32 v{tracker}, 2, v{tracker}")
@@ -122,7 +122,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         self._consumer_label_index += 1
         return self._label(f"GroupedBackward{stem}{index}")
 
-    def emit_tile(self, asm: _Assembly) -> None:
+    def emit_tile(self, asm: Assembly) -> None:
         if not self.enabled:
             super().emit_tile(asm)
             return
@@ -148,7 +148,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         asm.inst(f"s_cselect_b32 s{active}, {m_tiles}, s{active}")
         super().emit_tile(asm)
 
-    def _emit_wmma(self, asm: _Assembly, **kwargs) -> None:
+    def _emit_wmma(self, asm: Assembly, **kwargs) -> None:
         if not self.enabled:
             super()._emit_wmma(asm, **kwargs)
             return
@@ -160,7 +160,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
 
     def _emit_wmma_instruction(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         m_tile: int,
         n_tile: int,
         valu_a: int,
@@ -178,7 +178,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         super()._emit_wmma_instruction(asm, m_tile, n_tile, valu_a, valu_b)
         asm.label(done)
 
-    def _emit_store(self, asm: _Assembly) -> None:
+    def _emit_store(self, asm: Assembly) -> None:
         if not self.enabled:
             super()._emit_store(asm)
             return
@@ -229,7 +229,7 @@ class GroupedBackwardKernelLowering:
         )
 
     def body(self) -> str:
-        asm = _Assembly()
+        asm = Assembly()
         r = self.primary.registers
         route = self.physical.route
 
@@ -308,7 +308,7 @@ class GroupedBackwardKernelLowering:
     def emission(self) -> LoweringResult:
         return LoweringResult(self.body(), self.primary.trailing_sections())
 
-    def _emit_main_route_tiles(self, asm: _Assembly, split_factor: int) -> None:
+    def _emit_main_route_tiles(self, asm: Assembly, split_factor: int) -> None:
         route = self.physical.route
         asm.label(".LGroupedBackwardRowTile")
         self.primary.emit_tile(asm)
@@ -320,7 +320,7 @@ class GroupedBackwardKernelLowering:
         asm.inst(f"s_cmp_lt_u32 s{route.tile_end}, s{route.route_rows}")
         asm.inst("s_cbranch_scc1 .LGroupedBackwardRowTile")
 
-    def _emit_kernarg_loads(self, asm: _Assembly) -> None:
+    def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.primary.registers
         route = self.physical.route
         abi = GROUPED_BACKWARD_ABI
@@ -345,7 +345,7 @@ class GroupedBackwardKernelLowering:
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
 
-    def _emit_exact_shape_guard(self, asm: _Assembly) -> None:
+    def _emit_exact_shape_guard(self, asm: Assembly) -> None:
         route = self.physical.route
         contract = self.state.contract
         bytes_per_expert = (
@@ -363,7 +363,7 @@ class GroupedBackwardKernelLowering:
             asm.inst(f"s_cmp_lg_u32 s{register}, {expected}")
             asm.inst(f"s_cbranch_scc1 {self.EXIT_LABEL}")
 
-    def _emit_route_load_and_guard(self, asm: _Assembly) -> None:
+    def _emit_route_load_and_guard(self, asm: Assembly) -> None:
         route = self.physical.route
         gemm = route.gemm_index
         offset = route.tile_end
@@ -416,7 +416,7 @@ class GroupedBackwardKernelLowering:
                 f"s{route.route_rows}, {row_stride_bytes.bit_length() - 1}"
             )
 
-    def _emit_pointer_rebase(self, asm: _Assembly) -> None:
+    def _emit_pointer_rebase(self, asm: Assembly) -> None:
         r = self.primary.registers
         route = self.physical.route
         temporary = route.pointer_temporary

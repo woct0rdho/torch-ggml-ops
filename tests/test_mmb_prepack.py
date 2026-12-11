@@ -4,10 +4,13 @@ Every format the category deploys is checked the same way: the same bytes, the
 exact inverse, and one contiguous tile span per direction.
 """
 
+import pytest
 import torch
 
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
-from tools.mmb_prepack import (
+from tools.mmq_bundle_wrapper_source import render_wrapper
+from tools.mmq_hip_kernel_spec import mmb_config
+from torch_ggml_ops.mmb_prepack import (
     IQ2_S_BLOCK_BYTES,
     IQ2_XS_BLOCK_BYTES,
     IQ2_XS_TILE_BYTES,
@@ -36,8 +39,6 @@ from tools.mmb_prepack import (
     unpack_iq2_xxs,
     unpack_iq3_xxs,
 )
-from tools.mmq_bundle_wrapper_source import render_wrapper
-from tools.mmq_hip_kernel_spec import mmb_config
 
 
 def _random_blocks(experts: int, out_features: int, in_features: int) -> torch.Tensor:
@@ -212,13 +213,12 @@ def test_tile_is_one_contiguous_span_for_both_directions() -> None:
     )
 
 
-def test_a_shape_that_does_not_tile_fails_closed() -> None:
-    for out_features, in_features in ((2040, 512), (2048, 480)):
-        try:
-            prepacked_bytes(1, out_features, in_features, "IQ2_S")
-        except ValueError:
-            continue
-        raise AssertionError(f"({out_features}, {in_features}) should not tile")
+@pytest.mark.parametrize(("out_features", "in_features"), ((2040, 512), (2048, 480)))
+def test_a_shape_that_does_not_tile_fails_closed(
+    out_features: int, in_features: int
+) -> None:
+    with pytest.raises(ValueError):
+        prepacked_bytes(1, out_features, in_features, "IQ2_S")
 
 
 def test_the_category_names_the_deployed_bodies() -> None:
@@ -262,12 +262,8 @@ def test_the_category_names_the_deployed_bodies() -> None:
 
 
 def test_the_category_fails_closed_off_the_shape() -> None:
-    try:
+    with pytest.raises(ValueError, match="no deployed MMB kernel"):
         select_mmb_kernel("GroupedForward", "IQ2_S", 512, 2048)
-    except ValueError as error:
-        assert "no deployed MMB kernel" in str(error)
-        return
-    raise AssertionError("an unpacksupported key must fail closed")
 
 
 def test_the_catalog_layout_reaches_the_rendered_kernel() -> None:

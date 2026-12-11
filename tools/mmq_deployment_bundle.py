@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CSRC = ROOT / "csrc"
 PACKAGE_DIR = ROOT / "torch_ggml_ops/kernels/gfx1151"
 HEADER = CSRC / "generated/mmq_bundle_table.cuh"
-PYTHON_CONTRACT = ROOT / "torch_ggml_ops/_deployment_records.py"
+PYTHON_CONTRACT = ROOT / "torch_ggml_ops/deployment_records.py"
 SOURCE_DIR = ROOT / "build/mmq_bundle_sources/gfx1151"
 ARCH = "gfx1151"
 

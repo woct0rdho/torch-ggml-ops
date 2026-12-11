@@ -26,13 +26,15 @@ from .grouped_mmq_fwd_pair_physical import (
 from .mmq_fwd_spec import QuantForwardSemantics
 from .model import ProblemSize
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
-from .schema import SchemaError
-from .schema import boolean as _boolean
-from .schema import enum_value as _enum
-from .schema import integer as _integer
-from .schema import integer_tuple as _integer_tuple
-from .schema import strict_mapping as _mapping
-from .schema import strict_mapping_optional as _mapping_optional
+from .schema import (
+    SchemaError,
+    boolean,
+    enum_value,
+    integer,
+    integer_tuple,
+    strict_mapping,
+    strict_mapping_optional,
+)
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -195,24 +197,24 @@ class GroupedForwardPairKernelSpec:
         keys = {"Geometry", "Lowering", "Projection"}
         if contract.quant_type != "IQ2_S":
             keys.add("Decode")
-        item = _mapping(
+        item = strict_mapping(
             value,
             "GroupedForwardPairKernelSpec",
             frozenset(keys),
         )
-        geometry_item = _mapping(
+        geometry_item = strict_mapping(
             item["Geometry"],
             "GroupedForwardPairKernelSpec.Geometry",
             frozenset({"WorkGroup", "MatrixInstruction", "MacroTile", "DepthU"}),
         )
-        macro_tile = _integer_tuple(geometry_item, "MacroTile", 2)
+        macro_tile = integer_tuple(geometry_item, "MacroTile", 2)
         geometry = GroupedForwardPairGeometry(
-            _integer_tuple(geometry_item, "WorkGroup", 3),
-            _integer_tuple(geometry_item, "MatrixInstruction", 9),
+            integer_tuple(geometry_item, "WorkGroup", 3),
+            integer_tuple(geometry_item, "MatrixInstruction", 9),
             (macro_tile[0], macro_tile[1]),
-            _integer(geometry_item, "DepthU"),
+            integer(geometry_item, "DepthU"),
         )
-        lowering = _mapping_optional(
+        lowering = strict_mapping_optional(
             item["Lowering"],
             name="GroupedForwardPairKernelSpec.Lowering",
             required=frozenset(
@@ -220,7 +222,7 @@ class GroupedForwardPairKernelSpec:
             ),
             optional=frozenset({"RowTaskRows"}),
         )
-        projection = _mapping(
+        projection = strict_mapping(
             item["Projection"],
             "GroupedForwardPairKernelSpec.Projection",
             frozenset({"Interleave"}),
@@ -232,19 +234,19 @@ class GroupedForwardPairKernelSpec:
                 "IQ2_XXS": ("FusedGridSelector", GroupedPairIQ2XXSDecodePolicy),
                 "Q3_K": ("VariableBitfieldExtraction", GroupedPairQ3DecodePolicy),
             }[contract.quant_type]
-            decode = _mapping(
+            decode = strict_mapping(
                 item["Decode"],
                 "GroupedForwardPairKernelSpec.Decode",
                 frozenset({decode_key}),
             )
-            decode_policy = decode_type(_boolean(decode, decode_key))
-        route_ownership = _enum(
+            decode_policy = decode_type(boolean(decode, decode_key))
+        route_ownership = enum_value(
             lowering,
             "RouteOwnership",
             GroupedPairRouteOwnership,
         )
         row_task_rows = (
-            _integer(lowering, "RowTaskRows") if "RowTaskRows" in lowering else None
+            integer(lowering, "RowTaskRows") if "RowTaskRows" in lowering else None
         )
         if route_ownership is GroupedPairRouteOwnership.SerialRoutes:
             if row_task_rows is not None:
@@ -253,15 +255,17 @@ class GroupedForwardPairKernelSpec:
             raise SchemaError("paired device row tasks require row_task_rows")
         return cls(
             geometry=geometry,
-            weight_staging=_enum(lowering, "WeightStaging", GroupedPairWeightStaging),
-            projection_interleave=_enum(
+            weight_staging=enum_value(
+                lowering, "WeightStaging", GroupedPairWeightStaging
+            ),
+            projection_interleave=enum_value(
                 projection,
                 "Interleave",
                 GroupedPairProjectionInterleave,
             ),
             route_ownership=route_ownership,
             row_task_rows=row_task_rows,
-            activation_staging=_enum(
+            activation_staging=enum_value(
                 lowering,
                 "ActivationStaging",
                 GroupedActivationStaging,

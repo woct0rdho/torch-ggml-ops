@@ -14,18 +14,21 @@ outputs, the gradient accumulates both projections into one.
 """
 
 import contextlib
+import subprocess
+from pathlib import Path
 
 import pytest
 import torch
 
-from tools.mmb_hip import launch_plan
+from tools.mmb_deployment import deployed_rows
+from tools.mmb_hip_launch import launch_plan
 from tools.mmb_kernels import mmb_catalog, select_mmb_kernel
 from tools.mmb_launch import build_mmb_launcher
-from tools.mmq_deployment_cases import DeploymentCase
-from tools.mmq_deployment_cases import _key_identity as key_identity
+from tools.mmq_deployment_cases import DeploymentCase, key_identity
 from tools.mmq_launch import output_tensors
 from tools.workload_data import RouteSelection, prepare_input
 from tools.workload_prior import PRIOR_FAMILIES, parse_expert_prior
+from torch_ggml_ops import deployment_records
 
 ROWS = 4096
 
@@ -176,3 +179,35 @@ def test_the_small_batch_row_is_the_narrow_tile() -> None:
     # Two rows for one key are only legal when their batch ranges do not meet.
     assert small.symbol != large.symbol
     assert not small.serves(262144)
+
+
+def test_the_generated_tables_are_a_fresh_render_of_the_catalog() -> None:
+    """Both sides of the deployment come from the catalog file, unedited."""
+
+    from tools.mmq_deployment_bundle import kernels
+    from tools.mmq_deployment_spec import header_text, python_contract_text
+
+    items = kernels()
+    rows = [item.mmb for item in items if item.mmb is not None]
+    assert [row.symbol for row in rows] == [row.symbol for row in deployed_rows()]
+    header = header_text(items)
+    contract = python_contract_text(items)
+    # The native records and the Python task tiles are one resolution, so a
+    # checked-in copy that is not a fresh render is a stale build.
+    assert (
+        Path("csrc/generated/mmq_bundle_table.cuh").read_text(encoding="utf-8")
+        == header
+    )
+    assert Path(deployment_records.__file__).read_text(encoding="utf-8") == contract
+    # A generated table has to survive the formatter untouched, or every build
+    # would leave the tree changed.
+    for generated in (header, contract):
+        formatted = subprocess.run(
+            ["ruff", "format", "--check", "--quiet", "-"],
+            input=generated,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if generated is contract:
+            assert formatted.returncode == 0, "the generated table is not formatted"

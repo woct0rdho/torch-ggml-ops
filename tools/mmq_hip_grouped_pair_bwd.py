@@ -10,19 +10,16 @@ from typing import ClassVar
 
 import torch
 
+from tools.hip_module import HIPModule, HIPRuntimeError
 from tools.mmq_abi import (
     GROUPED_BACKWARD_PAIR_ABI,
     GROUPED_BACKWARD_PAIR_ROW_TASK_ABI,
 )
 from tools.mmq_hip_row_task import RowTaskWorkspace
-from tools.mmq_runtime import (
-    HIPRuntimeError,
-    _find_installed_kernel,
-    _HIPModule,
-)
+from tools.mmq_runtime import find_installed_kernel
 
 
-class _InstalledGroupedBackwardPairRouteKernel(_HIPModule):
+class _InstalledGroupedBackwardPairRouteKernel(HIPModule):
     """Launch one installed paired-backward body that walks the route bank.
 
     Geometry is read from the arguments instead of being declared per symbol:
@@ -49,7 +46,7 @@ class _InstalledGroupedBackwardPairRouteKernel(_HIPModule):
             )
         self.symbol = symbol
         super().__init__(
-            code_object or _find_installed_kernel(symbol),
+            code_object or find_installed_kernel(symbol),
             hip_library,
             symbol,
         )
@@ -200,7 +197,7 @@ class InstalledGroupedBackwardPairIQ2XXSKernel(
     )
 
 
-class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
+class InstalledGroupedBackwardPairRowTaskKernel(HIPModule):
     """Launch one installed device row-task paired-backward body.
 
     The body consumes the task descriptor bank built by
@@ -313,7 +310,7 @@ class InstalledGroupedBackwardPairRowTaskKernel(_HIPModule):
             )
         self.symbol = symbol
         super().__init__(
-            code_object or _find_installed_kernel(symbol),
+            code_object or find_installed_kernel(symbol),
             hip_library,
             symbol,
         )

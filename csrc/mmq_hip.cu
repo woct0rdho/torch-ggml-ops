@@ -7,6 +7,8 @@
 #undef __HIP_NO_HALF_CONVERSIONS__
 #endif
 
+#include "mmb_grouped_pair_routes.cuh"
+#include "mmb_grouped_routes.cuh"
 #include "mmq_bundle.h"
 #include "mmq_dense_fixed_routes.cuh"
 #include "mmq_dense_split.cuh"
@@ -61,6 +63,29 @@ STABLE_TORCH_LIBRARY(torch_ggml_ops, m) {
           "Tensor expert_indices, Tensor expert_offsets, int quant_type, int in_features, "
           "Tensor(a!) grad_input, Tensor(b!) task_count, Tensor(c!) task_experts, "
           "Tensor(d!) task_row_starts, Tensor(e!) task_row_ends) -> ()");
+    m.def("_grouped_mmb_launch(Tensor input, Tensor prepacked_weight, "
+          "Tensor expert_indices, Tensor expert_offsets, int quant_type, "
+          "int out_features, Tensor(a!) output, Tensor(b!) task_count, "
+          "Tensor(c!) task_experts, Tensor(d!) task_row_starts, "
+          "Tensor(e!) task_row_ends) -> ()");
+    m.def("_grouped_mmb_grad_input_launch(Tensor grad_output, "
+          "Tensor prepacked_weight, Tensor expert_indices, Tensor expert_offsets, "
+          "int quant_type, int out_features, int in_features, "
+          "Tensor(a!) grad_input, Tensor(b!) task_count, Tensor(c!) task_experts, "
+          "Tensor(d!) task_row_starts, Tensor(e!) task_row_ends) -> ()");
+    m.def("_grouped_mmb_pair_launch(Tensor input, Tensor first_prepacked_weight, "
+          "Tensor second_prepacked_weight, Tensor expert_indices, "
+          "Tensor expert_offsets, int quant_type, int out_features, "
+          "Tensor(a!) first_output, Tensor(b!) second_output, Tensor(c!) task_count, "
+          "Tensor(d!) task_experts, Tensor(e!) task_row_starts, "
+          "Tensor(f!) task_row_ends) -> ()");
+    m.def("_grouped_mmb_pair_grad_input_launch(Tensor first_grad_output, "
+          "Tensor second_grad_output, Tensor first_prepacked_weight, "
+          "Tensor second_prepacked_weight, Tensor expert_indices, "
+          "Tensor expert_offsets, int quant_type, int out_features, "
+          "int in_features, Tensor(a!) grad_input, Tensor(b!) task_count, "
+          "Tensor(c!) task_experts, Tensor(d!) task_row_starts, "
+          "Tensor(e!) task_row_ends) -> ()");
     m.def("_grouped_mmq_pair_grad_input_row_task_launch(Tensor first_grad_output, "
           "Tensor second_grad_output, Tensor first_packed_weight, Tensor second_packed_weight, "
           "Tensor expert_indices, Tensor expert_offsets, int quant_type, int in_features, "
@@ -81,6 +106,10 @@ STABLE_TORCH_LIBRARY_IMPL(torch_ggml_ops, CUDA, m) {
     m.impl("_mmq_grad_input_split_reduce_launch", TORCH_BOX(&mmq_grad_input_split_reduce_launch_cuda));
     m.impl("_grouped_mmq_grad_input_row_task_launch", TORCH_BOX(&grouped_mmq_grad_input_row_task_launch_cuda));
     m.impl("_grouped_mmq_pair_grad_input_row_task_launch", TORCH_BOX(&grouped_mmq_pair_grad_input_row_task_launch_cuda));
+    m.impl("_grouped_mmb_launch", TORCH_BOX(&grouped_mmb_launch_cuda));
+    m.impl("_grouped_mmb_grad_input_launch", TORCH_BOX(&grouped_mmb_grad_input_launch_cuda));
+    m.impl("_grouped_mmb_pair_launch", TORCH_BOX(&grouped_mmb_pair_launch_cuda));
+    m.impl("_grouped_mmb_pair_grad_input_launch", TORCH_BOX(&grouped_mmb_pair_grad_input_launch_cuda));
 }
 
 extern "C" PyObject * PyInit__C(void) {

@@ -10,20 +10,22 @@ from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, QuantFormat
 from tools.mmq_work_group_mapping import work_group_mapping_shift
 
 from .model import ProblemSize
-from .schema import SchemaError
-from .schema import boolean as _boolean
-from .schema import integer as _integer
-from .schema import integer_tuple as _integer_tuple
-from .schema import strict_mapping as _strict_mapping
-from .schema import strict_mapping_optional as _strict_mapping_optional
-from .schema import string as _string
+from .schema import (
+    SchemaError,
+    boolean,
+    integer,
+    integer_tuple,
+    strict_mapping,
+    strict_mapping_optional,
+    string,
+)
 from .tuning_policy import LdsBuffering
 
 EnumT = TypeVar("EnumT", bound=Enum)
 
 
 def _serialized_enum(enum_type: type[EnumT], value: object, name: str) -> EnumT:
-    serialized = _string(value, name)
+    serialized = string(value, name)
     if serialized not in enum_type._value2member_map_:
         raise SchemaError(f"invalid {name}: {serialized!r}")
     return enum_type(serialized)
@@ -598,7 +600,7 @@ class BackwardKernelSpec:
             "IQ2_XXS",
         )
         decode_optional = quant_type in ("Q2_K", "Q4_K")
-        item = _strict_mapping_optional(
+        item = strict_mapping_optional(
             value,
             name="BackwardKernelSpec",
             required=frozenset(
@@ -607,13 +609,13 @@ class BackwardKernelSpec:
             ),
             optional=frozenset({"Decode"}) if decode_optional else frozenset(),
         )
-        geometry = _strict_mapping(
+        geometry = strict_mapping(
             item["Geometry"],
             name="BackwardKernelSpec.Geometry",
             keys=frozenset({"WorkGroup", "MIWaveTile", "DepthU", "WorkGroupMapping"}),
         )
-        work_group = _integer_tuple(geometry, "WorkGroup", 3)
-        mi_wave_tile = _integer_tuple(geometry, "MIWaveTile", 2)
+        work_group = integer_tuple(geometry, "WorkGroup", 3)
+        mi_wave_tile = integer_tuple(geometry, "MIWaveTile", 2)
         if min(*work_group, *mi_wave_tile) <= 0:
             raise SchemaError("backward workgroup and wave tile must be positive")
         thread_count = work_group[0] * work_group[1] * work_group[2]
@@ -631,7 +633,7 @@ class BackwardKernelSpec:
             wave_count,
             1,
         )
-        memory_item = _strict_mapping(
+        memory_item = strict_mapping(
             item["Memory"],
             name="BackwardKernelSpec.Memory",
             keys=frozenset({"LdsLayout"}),
@@ -639,25 +641,25 @@ class BackwardKernelSpec:
         lds_layout_value = memory_item["LdsLayout"]
         if not isinstance(lds_layout_value, dict):
             raise SchemaError("BackwardKernelSpec.Memory.LdsLayout must be a mapping")
-        kind = _string(lds_layout_value.get("Kind"), "LdsLayout.Kind")
+        kind = string(lds_layout_value.get("Kind"), "LdsLayout.Kind")
         if kind == "Padded":
-            layout_item = _strict_mapping(
+            layout_item = strict_mapping(
                 lds_layout_value,
                 name="BackwardKernelSpec.Memory.LdsLayout",
                 keys=frozenset({"Kind", "LdsPadB"}),
             )
-            lds_pad_b = _integer(layout_item, "LdsPadB")
+            lds_pad_b = integer(layout_item, "LdsPadB")
             lds_swizzle_chunk_b = 0
         elif kind == "Swizzled":
-            layout_item = _strict_mapping(
+            layout_item = strict_mapping(
                 lds_layout_value,
                 name="BackwardKernelSpec.Memory.LdsLayout",
                 keys=frozenset({"Kind", "LdsSwizzleChunkB"}),
             )
             lds_pad_b = 0
-            lds_swizzle_chunk_b = _integer(layout_item, "LdsSwizzleChunkB")
+            lds_swizzle_chunk_b = integer(layout_item, "LdsSwizzleChunkB")
         elif kind == "Linear":
-            _strict_mapping(
+            strict_mapping(
                 lds_layout_value,
                 name="BackwardKernelSpec.Memory.LdsLayout",
                 keys=frozenset({"Kind"}),
@@ -666,7 +668,7 @@ class BackwardKernelSpec:
             lds_swizzle_chunk_b = 0
         else:
             raise SchemaError(f"invalid backward LDS layout kind {kind!r}")
-        pipeline_item = _strict_mapping(
+        pipeline_item = strict_mapping(
             item["Pipeline"],
             name="BackwardKernelSpec.Pipeline",
             keys=frozenset(
@@ -683,19 +685,19 @@ class BackwardKernelSpec:
             ),
         )
         pipeline = BackwardPipelineSpec(
-            global_read_prefetch=_integer(pipeline_item, "PrefetchGlobalRead"),
-            local_read_prefetch=_integer(pipeline_item, "PrefetchLocalRead"),
+            global_read_prefetch=integer(pipeline_item, "PrefetchGlobalRead"),
+            local_read_prefetch=integer(pipeline_item, "PrefetchLocalRead"),
             lds_buffering=_serialized_enum(
                 LdsBuffering,
                 pipeline_item["LdsBuffering"],
                 "Pipeline.LdsBuffering",
             ),
             iteration=BackwardIterationPolicy(
-                prefetch_activation=_boolean(pipeline_item, "PrefetchActivation"),
-                interleave_wmma_waits=_boolean(pipeline_item, "InterleaveWmmaWaits"),
+                prefetch_activation=boolean(pipeline_item, "PrefetchActivation"),
+                interleave_wmma_waits=boolean(pipeline_item, "InterleaveWmmaWaits"),
             ),
-            prefetch_packed_weight=_boolean(pipeline_item, "PrefetchPackedWeight"),
-            prefetch_next_packed_weight=_boolean(
+            prefetch_packed_weight=boolean(pipeline_item, "PrefetchPackedWeight"),
+            prefetch_next_packed_weight=boolean(
                 pipeline_item, "PrefetchNextPackedWeight"
             ),
             packed_load_grouping=_serialized_enum(
@@ -706,18 +708,18 @@ class BackwardKernelSpec:
         )
         decode = BackwardDecodeSpec(decoder_width=16)
         if quant_type in {"Q2_K", "Q4_K"} and "Decode" in item:
-            decode_item = _strict_mapping(
+            decode_item = strict_mapping(
                 item["Decode"],
                 name="BackwardKernelSpec.Decode",
                 keys=frozenset({"DecodeDependencyWidth"}),
             )
-            dependency_width = _integer(decode_item, "DecodeDependencyWidth")
+            dependency_width = integer(decode_item, "DecodeDependencyWidth")
             if dependency_width != 4:
                 raise SchemaError("decode dependency width must be 4 when specified")
             decode = BackwardDecodeSpec(16, dependency_width=dependency_width)
         elif decode_required:
             if quant_type == "Q3_K":
-                decode_item = _strict_mapping_optional(
+                decode_item = strict_mapping_optional(
                     item["Decode"],
                     name="BackwardKernelSpec.Decode",
                     required=frozenset({"PayloadExtraction"}),
@@ -750,7 +752,7 @@ class BackwardKernelSpec:
                     pairing=pairing,
                 )
             elif quant_type == "Q5_K":
-                decode_item = _strict_mapping(
+                decode_item = strict_mapping(
                     item["Decode"],
                     name="BackwardKernelSpec.Decode",
                     keys=frozenset(
@@ -780,7 +782,7 @@ class BackwardKernelSpec:
                     ),
                 )
             elif quant_type in {"Q6_K", "Q8_0"}:
-                decode_item = _strict_mapping(
+                decode_item = strict_mapping(
                     item["Decode"],
                     name="BackwardKernelSpec.Decode",
                     keys=frozenset({"PayloadExtraction"}),
@@ -795,7 +797,7 @@ class BackwardKernelSpec:
                 )
             else:
                 raise SchemaError(f"unsupported backward quant type {quant_type!r}")
-        store_item = _strict_mapping(
+        store_item = strict_mapping(
             item["Store"],
             name="BackwardKernelSpec.Store",
             keys=frozenset({"Priority"}),
@@ -808,8 +810,8 @@ class BackwardKernelSpec:
                 matrix_instruction=matrix_instruction,
                 macro_tile0=16 * wave_count * mi_wave_tile[0],
                 macro_tile1=16 * mi_wave_tile[1],
-                depth_u=_integer(geometry, "DepthU"),
-                work_group_mapping=_integer(geometry, "WorkGroupMapping"),
+                depth_u=integer(geometry, "DepthU"),
+                work_group_mapping=integer(geometry, "WorkGroupMapping"),
             ),
             memory=BackwardMemorySpec(lds_pad_b, lds_swizzle_chunk_b),
             pipeline=pipeline,

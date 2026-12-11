@@ -4,9 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.ggtensile.grouped_backward_pair_fixtures import (
-    GroupedBackwardPairTestSolutions as _Solutions,
-)
-from tests.ggtensile.grouped_backward_pair_fixtures import (
+    GroupedBackwardPairTestSolutions,
     grouped_backward_pair_problem,
 )
 from tools.ggtensile.family_registry import (
@@ -109,19 +107,29 @@ def _inspect(instance: KernelInstance, code_object: Path, toolchain: Toolchain):
 
 
 def _key(rows: int = 16_384, tile: int = 64) -> KernelInstance:
-    solution = _Solutions.iq2_s_m64_n64() if tile == 64 else _Solutions.iq2_s_m128_n64()
+    solution = (
+        GroupedBackwardPairTestSolutions.iq2_s_m64_n64()
+        if tile == 64
+        else GroupedBackwardPairTestSolutions.iq2_s_m128_n64()
+    )
     return _instance(grouped_backward_pair_problem("IQ2_S", rows), solution)
 
 
 def _iq2_xxs_key(rows: int = 12_288, tile: int = 64) -> KernelInstance:
     solution = (
-        _Solutions.iq2_xxs_m64_n64() if tile == 64 else _Solutions.iq2_xxs_m128_n64()
+        GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64()
+        if tile == 64
+        else GroupedBackwardPairTestSolutions.iq2_xxs_m128_n64()
     )
     return _instance(grouped_backward_pair_problem("IQ2_XXS", rows), solution)
 
 
 def _q3_k_key(rows: int = 16_384, tile: int = 64) -> KernelInstance:
-    solution = _Solutions.q3_k_m64_n64() if tile == 64 else _Solutions.q3_k_m128_n64()
+    solution = (
+        GroupedBackwardPairTestSolutions.q3_k_m64_n64()
+        if tile == 64
+        else GroupedBackwardPairTestSolutions.q3_k_m128_n64()
+    )
     return _instance(grouped_backward_pair_problem("Q3_K", rows), solution)
 
 
@@ -170,7 +178,7 @@ def test_q3_k_backward_pair_identity_roundtrip(rows: int, tile: int) -> None:
 def test_iq2_xxs_staged_schedule_identity_and_physical_plan(
     constructor: str, expected_vgprs: int
 ) -> None:
-    solution = getattr(_Solutions, constructor)()
+    solution = getattr(GroupedBackwardPairTestSolutions, constructor)()
     key = _instance(grouped_backward_pair_problem("IQ2_XXS", 35), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -217,7 +225,7 @@ def test_iq2_xxs_m64_staged_schedule_identity_and_physical_plan(
     prefetch_a: bool,
     expected_vgprs: int,
 ) -> None:
-    solution = _Solutions.iq2_xxs_m64_n64()
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64()
     solution = replace(
         solution,
         compute=replace(
@@ -245,7 +253,7 @@ def test_iq2_xxs_m64_staged_schedule_identity_and_physical_plan(
 
 
 def test_iq2_xxs_m64_prefetch_a_swizzle8_selected_physical_plan() -> None:
-    solution = _Solutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a()
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a()
     assert solution.compute.pipeline.global_read_prefetch == 2
     assert solution.compute.pipeline.iteration.prefetch_activation
     assert not solution.compute.pipeline.iteration.interleave_wmma_waits
@@ -266,9 +274,7 @@ def test_iq2_xxs_m64_prefetch_a_swizzle8_selected_physical_plan() -> None:
 
 
 def test_iq2_xxs_m64_direct_pointers_reuse_addresses_without_swaps() -> None:
-    solution = (
-        _Solutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
-    )
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
     key = _instance(grouped_backward_pair_problem("IQ2_XXS", 35), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -297,7 +303,7 @@ def test_iq2_xxs_m64_direct_pointers_reuse_addresses_without_swaps() -> None:
 
 
 def test_iq2_xxs_m128_direct_pointers_swizzle8_identity_and_source() -> None:
-    solution = _Solutions.iq2_xxs_m128_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m128_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
     compute = solution.compute
     assert compute.geometry.matrix_instruction == (16, 16, 16, 1, 1, 2, 4, 4, 1)
     assert (
@@ -332,7 +338,7 @@ def test_iq2_xxs_m128_direct_pointers_swizzle8_identity_and_source() -> None:
 
 
 def test_iq2_xxs_m192_lower_state_identity_physical_plan_and_source() -> None:
-    solution = _Solutions.iq2_xxs_m192_n64_dual_lds_full_tile_split_direct_pointers_overlap_second_read_prefetch_a()
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m192_n64_dual_lds_full_tile_split_direct_pointers_overlap_second_read_prefetch_a()
     compute = solution.compute
     assert compute.geometry.matrix_instruction == (16, 16, 16, 1, 1, 3, 4, 4, 1)
     assert (
@@ -371,7 +377,7 @@ def test_iq2_xxs_m192_lower_state_identity_physical_plan_and_source() -> None:
 
 
 def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
-    solution = _Solutions.iq2_xxs_m64_n64_sia5_dual_lds_full_tile_split_k_pipeline()
+    solution = GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_sia5_dual_lds_full_tile_split_k_pipeline()
     compute = solution.compute
     assert compute.geometry.matrix_instruction == (16, 16, 16, 1, 1, 1, 4, 4, 1)
     assert (
@@ -482,7 +488,7 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
 
 def test_iq2_xxs_prefetch_a_wait_frontier_tracks_m_tiles() -> None:
     toolchain = Toolchain.discover()
-    m64 = _Solutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a()
+    m64 = GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a()
     sources = {
         64: _writer(
             _instance(grouped_backward_pair_problem("IQ2_XXS", 35), m64),
@@ -491,7 +497,7 @@ def test_iq2_xxs_prefetch_a_wait_frontier_tracks_m_tiles() -> None:
         128: _writer(
             _instance(
                 grouped_backward_pair_problem("IQ2_XXS", 35),
-                _Solutions.iq2_xxs_m128_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a(),
+                GroupedBackwardPairTestSolutions.iq2_xxs_m128_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a(),
             ),
             toolchain,
         ).source(),
@@ -594,7 +600,7 @@ def test_q3_k_backward_pair_physical_and_source(
 def test_q3_k_backward_pair_dual_lds_physical_and_source() -> None:
     key = _instance(
         grouped_backward_pair_problem("Q3_K", 35),
-        _Solutions.q3_k_m128_n64_dual_lds(),
+        GroupedBackwardPairTestSolutions.q3_k_m128_n64_dual_lds(),
     )
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -614,7 +620,7 @@ def test_q3_k_backward_pair_dual_lds_physical_and_source() -> None:
 
 
 def test_q3_k_backward_pair_dual_lds_full_tile_split() -> None:
-    solution = _Solutions.q3_k_m128_n64_dual_lds_full_tile_split()
+    solution = GroupedBackwardPairTestSolutions.q3_k_m128_n64_dual_lds_full_tile_split()
     key = _instance(grouped_backward_pair_problem("Q3_K", 257), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -632,7 +638,7 @@ def test_q3_k_backward_pair_dual_lds_full_tile_split() -> None:
 
 
 def test_q3_k_backward_pair_full_tile_direct_pointers() -> None:
-    solution = _Solutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers()
+    solution = GroupedBackwardPairTestSolutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers()
     key = _instance(grouped_backward_pair_problem("Q3_K", 257), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -652,9 +658,7 @@ def test_q3_k_backward_pair_full_tile_direct_pointers() -> None:
 
 
 def test_q3_k_backward_pair_serial_reads_prefetch_a() -> None:
-    solution = (
-        _Solutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
-    )
+    solution = GroupedBackwardPairTestSolutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
     key = _instance(grouped_backward_pair_problem("Q3_K", 257), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -676,9 +680,7 @@ def test_q3_k_backward_pair_serial_reads_prefetch_a() -> None:
 
 
 def test_q3_k_backward_pair_m64_serial_reads_prefetch_a() -> None:
-    solution = (
-        _Solutions.q3_k_m64_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
-    )
+    solution = GroupedBackwardPairTestSolutions.q3_k_m64_n64_dual_lds_full_tile_split_direct_pointers_prefetch_a()
     key = _instance(grouped_backward_pair_problem("Q3_K", 257), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -701,7 +703,7 @@ def test_q3_k_backward_pair_m64_serial_reads_prefetch_a() -> None:
 
 
 def test_q3_k_backward_pair_overlap_second_read_prefetch_a() -> None:
-    solution = _Solutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers_overlap_second_read_prefetch_a()
+    solution = GroupedBackwardPairTestSolutions.q3_k_m128_n64_dual_lds_full_tile_split_direct_pointers_overlap_second_read_prefetch_a()
     key = _instance(grouped_backward_pair_problem("Q3_K", 257), solution)
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -729,7 +731,7 @@ def test_q3_k_backward_pair_overlap_second_read_prefetch_a() -> None:
 def test_backward_pair_k_pipeline_identity_and_synchronized_tail() -> None:
     key = _instance(
         grouped_backward_pair_problem("IQ2_S", 35),
-        _Solutions.iq2_s_m128_n64_dual_lds_full_tile_split_k_pipeline(),
+        GroupedBackwardPairTestSolutions.iq2_s_m128_n64_dual_lds_full_tile_split_k_pipeline(),
     )
     assert parse_instance(mapping_for_instance(key)) == key
     _validate(key)
@@ -764,7 +766,7 @@ def test_backward_pair_k_pipeline_identity_and_synchronized_tail() -> None:
 def test_backward_pair_sia5_global_codebook_packed_split_routes_8() -> None:
     key = _instance(
         grouped_backward_pair_problem("IQ2_S", 257),
-        _Solutions.iq2_s_m128_n64_sia5_global_codebook_packed_split_routes_8(),
+        GroupedBackwardPairTestSolutions.iq2_s_m128_n64_sia5_global_codebook_packed_split_routes_8(),
     )
     _validate(key)
 
@@ -785,7 +787,7 @@ def test_backward_pair_sia5_global_codebook_packed_split_routes_8() -> None:
 def test_backward_pair_global_codebook_source() -> None:
     key = _instance(
         grouped_backward_pair_problem("IQ2_S", 16_384),
-        _Solutions.iq2_s_m128_n64_dual_lds_global_codebook(),
+        GroupedBackwardPairTestSolutions.iq2_s_m128_n64_dual_lds_global_codebook(),
     )
     state = _state(key)
     physical = derive_grouped_backward_pair_physical_plan(state)
@@ -851,7 +853,7 @@ def test_iq2_xxs_m64_sia5_pipeline_build_is_deterministic_and_inspectable(
 ) -> None:
     key = _instance(
         grouped_backward_pair_problem("IQ2_XXS", 35),
-        _Solutions.iq2_xxs_m64_n64_sia5_dual_lds_full_tile_split_k_pipeline(),
+        GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_sia5_dual_lds_full_tile_split_k_pipeline(),
     )
     toolchain = Toolchain.discover()
     build_images = []

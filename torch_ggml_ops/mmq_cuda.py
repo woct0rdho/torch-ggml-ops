@@ -1,6 +1,6 @@
 import torch
 
-from ._deployment_records import ROW_TASK_TILES, SPLIT_SLICES
+from .deployment_records import ROW_TASK_TILES, SPLIT_SLICES
 from .runtime_contract import paired_row_task_capacity, quant_workspace_elements
 
 # Both tables are generated with the host records, so a launch and the buffers

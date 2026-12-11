@@ -25,7 +25,7 @@ class BackwardTileAccess(Protocol):
 
     def emit_a_global_loads(
         self,
-        asm: "_Assembly",
+        asm: "Assembly",
         registers: BackwardRegisterPlan,
         valu_a: int,
         address: int,
@@ -36,19 +36,19 @@ class BackwardTileAccess(Protocol):
     ) -> None: ...
 
     def emit_store_row_begin(
-        self, asm: "_Assembly", registers: BackwardRegisterPlan, row: int
+        self, asm: "Assembly", registers: BackwardRegisterPlan, row: int
     ) -> None: ...
 
     def emit_store_row_mask_begin(
-        self, asm: "_Assembly", registers: BackwardRegisterPlan
+        self, asm: "Assembly", registers: BackwardRegisterPlan
     ) -> None: ...
 
     def emit_store_row_mask_end(
-        self, asm: "_Assembly", registers: BackwardRegisterPlan
+        self, asm: "Assembly", registers: BackwardRegisterPlan
     ) -> None: ...
 
     def emit_store_row_advance(
-        self, asm: "_Assembly", registers: BackwardRegisterPlan
+        self, asm: "Assembly", registers: BackwardRegisterPlan
     ) -> None: ...
 
 
@@ -58,7 +58,7 @@ class PendingZeroPairableOp(str, Enum):
     AND_B32 = "and_b32"
 
 
-class _Assembly(Assembly):
+class Assembly(Assembly):
     def __init__(self) -> None:
         super().__init__()
         self._pending_zero_moves: dict[int, list[int]] = {0: [], 1: []}

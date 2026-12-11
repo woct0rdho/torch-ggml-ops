@@ -1,6 +1,6 @@
 import torch
 
-from ._mmq_cuda import (
+from .mmq_cuda import (
     fixed_grouped_mmq_cuda,
     fixed_grouped_mmq_grad_input,
     grouped_mmq_cuda,

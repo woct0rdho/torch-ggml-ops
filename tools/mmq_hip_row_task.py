@@ -1,23 +1,24 @@
-"""Device-only row-task descriptors shared by the grouped kernels.
+"""The device route-task bank: its layout, its setup kernel, and the bench builder.
 
-The setup kernel turns cumulative route offsets into explicit
-`(expert, row_start, row_end)` tasks, one task per `row_task_rows` rows of each
-active group, so the consumer bodies can be launched without host-side route
-walking. The workspace is the only allocation the row-task path needs. Its
-capacity covers every valid expert partition of the aggregate row count.
+A routed body reads one descriptor per tile of one expert's rows, so a route has
+to be turned into that bank on the device before the multiply. The direct
+launchers that `bench/` and the screens run fill it from here. The public API has
+its native launch run the same setup kernel from C++.
 """
 
 import contextlib
-import ctypes
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Self
 
 import torch
 
-from tools.mmq_abi import GROUPED_ROW_TASK_SETUP_ABI
-from tools.mmq_runtime import HIPRuntimeError, _find_installed_kernel, _HIPModule
+from tools.hip_module import HIPModule, HIPRuntimeError, find_kernel
+from tools.mmq_abi import ROW_TASK_SETUP_ABI
 from torch_ggml_ops.runtime_contract import paired_row_task_capacity
+
+ROW_TASK_MAX_ROUTE_ENTRIES = 512
+ROW_TASK_MAX_ROWS = 256
 
 
 @dataclass(frozen=True)
@@ -59,13 +60,13 @@ class RowTaskWorkspace:
         """
 
         aggregate_rows = int(reference.shape[0])
-        if route_entries <= 0 or route_entries > 512:
+        if route_entries <= 0 or route_entries > ROW_TASK_MAX_ROUTE_ENTRIES:
             raise HIPRuntimeError("row-task route entry count is outside the contract")
         if expert_bound <= 0 or expert_bound < route_entries:
             raise HIPRuntimeError("row-task expert bound is outside the contract")
-        if aggregate_rows <= 0 or not 0 < row_tile <= 256:
+        if aggregate_rows <= 0 or not 0 < row_tile <= ROW_TASK_MAX_ROWS:
             raise HIPRuntimeError(
-                "row-task workspace requires positive rows and at most M128 tiles"
+                "row-task workspace requires positive rows and at most M256 tiles"
             )
         # One task per tile of each active group plus one per active group.
         capacity = paired_row_task_capacity(aggregate_rows, route_entries, row_tile)
@@ -88,43 +89,28 @@ class RowTaskWorkspace:
         )
 
 
-def build_task_bank(
-    reference: torch.Tensor,
-    route: Any,
-    *,
-    expert_bound: int,
-    row_tile: int,
-    workspace_type: type[RowTaskWorkspace],
-    stack: contextlib.ExitStack,
-) -> RowTaskWorkspace:
-    """Return the device row-task bank for one route, in the caller's stack.
+def check_expert_bound(expert_indices: torch.Tensor, experts: int) -> None:
+    """Fail if a route names an expert at or above the bank's expert count.
 
-    Every family that reads a task bank - the HIP bodies and the prepacked ones -
-    allocates it here, so the expert bound and the row tile cannot drift between
-    them. The bound is the deployed bank's expert count, not the route's group
-    count: the setup kernel drops every group whose id is at or above it, and a
-    route names a subset of the bank. `workspace_type` stays the caller's choice
-    because a paired kernel caps its tile lower than the general one.
+    The setup kernel drops every group whose id is at or above the bound, so a
+    route that exceeds it would lose rows silently rather than go wrong loudly.
+    The check reads the route back to the host, which is why it is the caller's
+    decision and not part of a launch: once per route, before a timed region, it
+    costs a synchronisation. Once per call in a training loop it would drain the
+    stream on every layer.
     """
 
-    setup = stack.enter_context(InstalledGroupedRowTaskSetup())
-    tasks = workspace_type.allocate(
-        reference,
-        route_entries=int(route.expert_indices.numel()),
-        expert_bound=expert_bound,
-        row_tile=row_tile,
-    )
-    setup.launch(
-        route.expert_indices,
-        route.expert_offsets,
-        tasks,
-        stream=torch.cuda.current_stream().cuda_stream,
-    )
-    return tasks
+    if not expert_indices.numel():
+        return
+    highest = int(expert_indices.max())
+    if highest >= experts:
+        raise HIPRuntimeError(
+            f"row-task route names expert {highest} but the bank holds {experts}"
+        )
 
 
-class InstalledGroupedRowTaskSetup(_HIPModule):
-    """Launch the installed device-only cumulative-route task builder."""
+class RowTaskSetup(HIPModule):
+    """The installed device-only cumulative-route task builder."""
 
     SYMBOL = "grouped_row_task_setup"
 
@@ -134,7 +120,7 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
         hip_library: Path | None = None,
     ) -> None:
         super().__init__(
-            code_object or _find_installed_kernel(self.SYMBOL),
+            code_object or find_kernel(self.SYMBOL),
             hip_library,
             self.SYMBOL,
         )
@@ -174,18 +160,7 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
             raise HIPRuntimeError("row-task workspace capacity does not match")
         if len({tensor.device for tensor in tensors}) != 1:
             raise HIPRuntimeError("row-task setup tensors must share one device")
-        # The setup kernel drops every group whose id is at or above the expert
-        # bound, which is how a route naming a subset of a 256-expert bank lost
-        # half its rows to a bound of eight. The route is in hand here, so the
-        # drop becomes an error instead. This runs once per route bank, before
-        # any timed region.
-        highest = int(expert_indices.max()) if route_entries else -1
-        if highest >= workspace.expert_bound:
-            raise HIPRuntimeError(
-                f"row-task route names expert {highest} but the workspace expert "
-                f"bound is {workspace.expert_bound}"
-            )
-        packed_arguments = GROUPED_ROW_TASK_SETUP_ABI.pack(
+        packed_arguments = ROW_TASK_SETUP_ABI.pack(
             {
                 "expert_indices": expert_indices.data_ptr(),
                 "expert_offsets": expert_offsets.data_ptr(),
@@ -199,22 +174,45 @@ class InstalledGroupedRowTaskSetup(_HIPModule):
                 "row_tile": workspace.row_task_rows,
             }
         )
-        self._check(
-            self._lib.hipModuleLaunchKernel(
-                self._function,
-                1,
-                1,
-                1,
-                256,
-                1,
-                1,
-                0,
-                ctypes.c_void_p(stream),
-                packed_arguments.parameters,
-                None,
-            ),
-            "hipModuleLaunchKernel",
-        )
+        self.launch_kernel((1, 1, 1), (256, 1, 1), 0, packed_arguments, stream)
+
+
+def build_task_bank(
+    reference: torch.Tensor,
+    route: Any,
+    *,
+    expert_bound: int,
+    row_tile: int,
+    workspace_type: type[RowTaskWorkspace],
+    stack: contextlib.ExitStack,
+) -> RowTaskWorkspace:
+    """Return the device row-task bank for one route, in the caller's stack.
+
+    Every family that reads a task bank - the HIP bodies and the prepacked ones -
+    allocates it here, so the expert bound and the row tile cannot drift between
+    them. The bound is the deployed bank's expert count, not the route's group
+    count: the setup kernel drops every group whose id is at or above it, and a
+    route names a subset of the bank. `workspace_type` stays the caller's choice
+    because a paired kernel caps its tile lower than the general one.
+    """
+
+    setup = stack.enter_context(RowTaskSetup())
+    # Once per route, outside every timed region, the route is checked against
+    # the bank: the setup kernel would drop an out-of-range group instead.
+    check_expert_bound(route.expert_indices, expert_bound)
+    tasks = workspace_type.allocate(
+        reference,
+        route_entries=int(route.expert_indices.numel()),
+        expert_bound=expert_bound,
+        row_tile=row_tile,
+    )
+    setup.launch(
+        route.expert_indices,
+        route.expert_offsets,
+        tasks,
+        stream=torch.cuda.current_stream().cuda_stream,
+    )
+    return tasks
 
 
 class GroupedForwardPairRowTaskWorkspace(RowTaskWorkspace):
@@ -239,6 +237,3 @@ class GroupedForwardPairRowTaskWorkspace(RowTaskWorkspace):
             expert_bound=expert_bound,
             row_tile=row_tile,
         )
-
-
-InstalledGroupedForwardRowTaskSetup = InstalledGroupedRowTaskSetup

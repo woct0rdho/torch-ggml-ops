@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from typing import cast
 
+from tools.hip_module import KernelAbi
 from tools.mmq_abi import (
     FIXED_GROUPED_BACKWARD_ABI,
     FIXED_GROUPED_FORWARD_ABI,
@@ -14,7 +15,6 @@ from tools.mmq_abi import (
     GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
     ORDINARY_BACKWARD_ABI,
     ORDINARY_FORWARD_ABI,
-    KernelAbi,
 )
 
 from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
@@ -567,9 +567,9 @@ def abi_for_instance(instance: KernelInstance) -> tuple[KernelAbiName, "KernelAb
 
 def launch_for_instance(instance: KernelInstance):
     # Local import: .launch imports this module at module scope.
-    from .launch import _derive_launch_metadata
+    from .launch import derive_launch_metadata
 
-    return _derive_launch_metadata(instance)
+    return derive_launch_metadata(instance)
 
 
 def writer_for_instance(

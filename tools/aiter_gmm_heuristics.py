@@ -48,7 +48,7 @@ _CONFIG_KEYS = (
 # row-major input gradient with the same logical K and N. Keys are
 # (expert prior, total routed rows, K, N, transposed RHS) for GMM and
 # (expert prior, total routed rows, K, N) for PTGMM. Values follow _CONFIG_KEYS.
-_GMM_CONFIGS: dict[tuple[str, int, int, int, bool], ConfigValues] = {
+GMM_CONFIGS: dict[tuple[str, int, int, int, bool], ConfigValues] = {
     ("qwen-learned", 16384, 4, 512, False): (32, 16, 64, 1, 256, 2, 2),
     ("qwen-learned", 16384, 4, 1024, True): (32, 16, 64, 1, 160, 2, 1),
     ("qwen-learned", 16384, 4, 2048, False): (16, 16, 64, 1, 160, 1, 2),
@@ -220,7 +220,7 @@ _GMM_CONFIGS: dict[tuple[str, int, int, int, bool], ConfigValues] = {
 }
 
 # PTGMM uses a transposed row-major lhs.
-_PTGMM_CONFIGS: dict[tuple[str, int, int, int], ConfigValues] = {
+PTGMM_CONFIGS: dict[tuple[str, int, int, int], ConfigValues] = {
     ("qwen-learned", 16384, 4, 1024): (32, 16, 128, 2, 256, 2, 1),
     ("qwen-learned", 16384, 4, 2048): (16, 16, 256, 8, 160, 4, 1),
     ("qwen-learned", 16384, 512, 4): (64, 256, 16, 1, 80, 8, 1),
@@ -323,7 +323,7 @@ def gmm_config(
 
     prior = expert_prior
     key = (prior, m, k, n, transposed_rhs)
-    values = _GMM_CONFIGS.get(key)
+    values = GMM_CONFIGS.get(key)
     if values is None:
         layout = "transposed" if transposed_rhs else "row-major"
         raise ValueError(
@@ -338,7 +338,7 @@ def ptgmm_config(m: int, k: int, n: int, expert_prior: str) -> dict[str, int]:
 
     prior = expert_prior
     key = (prior, m, k, n)
-    values = _PTGMM_CONFIGS.get(key)
+    values = PTGMM_CONFIGS.get(key)
     if values is None:
         raise ValueError(
             f"No tuned gfx1151 AITER PTGMM config for "

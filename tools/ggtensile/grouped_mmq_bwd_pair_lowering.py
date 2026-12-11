@@ -17,7 +17,7 @@ from .kernel_writer_assembly import (
     emit_kernel_trailer,
     emit_scale_sgpr_u32,
 )
-from .mmq_bwd_emission import _Assembly
+from .mmq_bwd_emission import Assembly
 from .mmq_bwd_lowering_quant import UnboundedBackwardTileAccess
 
 
@@ -62,7 +62,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         self._pipeline_wait_index = 0
         self.second_projection: GroupedBackwardPairTileComputeEmitter | None = None
 
-    def _emit_compute_tile(self, asm: _Assembly) -> None:
+    def _emit_compute_tile(self, asm: Assembly) -> None:
         if self.second_projection is not None:
             self._emit_dual_lds_compute_tile(asm, self.second_projection)
             return
@@ -85,7 +85,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_dual_lds_compute_tile(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
     ) -> None:
         if self.k_pipeline:
@@ -163,7 +163,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_dual_lds_k_pipeline(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
     ) -> None:
         r = self.registers
@@ -267,7 +267,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_k_pipeline_wait(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         *,
         active_vmcnt: int,
         inactive_vmcnt: int,
@@ -287,7 +287,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         asm.inst(f"s_waitcnt vmcnt({inactive_vmcnt})")
         asm.label(done)
 
-    def _emit_a_half_with_safe_pointers(self, asm: _Assembly, k_half: int) -> None:
+    def _emit_a_half_with_safe_pointers(self, asm: Assembly, k_half: int) -> None:
         r = self.registers
         m_tiles = self.state.spec.geometry.matrix_instruction[5]
         pointers = tuple(r.temporary + 4 + m_tile for m_tile in range(m_tiles))
@@ -307,7 +307,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_concurrent_projection_decodes(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
     ) -> None:
         asm.comment("Issue both packed projection reads before either decode.")
@@ -364,7 +364,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_concurrent_iq2_xxs_codebook_decodes(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
         *,
         a_load_count: int,
@@ -394,7 +394,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_batched_global_codebook_issue(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
     ) -> None:
         self._emit_packed_load_grouping(asm)
@@ -408,7 +408,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
     def _emit_batched_global_codebook_finish(
         self,
-        asm: _Assembly,
+        asm: Assembly,
         second: "GroupedBackwardPairTileComputeEmitter",
     ) -> None:
         self._emit_iq2_s_decode_prepare_finish(asm)
@@ -416,7 +416,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         second._emit_iq2_s_decode_prepare_finish(asm)
         second._emit_iq2_s_decode_chunks(asm)
 
-    def _emit_projection_decode(self, asm: _Assembly, name: str) -> None:
+    def _emit_projection_decode(self, asm: Assembly, name: str) -> None:
         asm.comment(f"Decode the {name.lower()} pair projection into disjoint LDS.")
         self._emit_quant_global_reads(asm, wait_for_reads=True)
         self._emit_packed_load_grouping(asm)
@@ -425,7 +425,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             label_suffix=self._decode_label_suffix(f"Pair{name}"),
         )
 
-    def _emit_projection(self, asm: _Assembly, name: str) -> None:
+    def _emit_projection(self, asm: Assembly, name: str) -> None:
         asm.comment(f"Decode and accumulate the {name.lower()} pair projection.")
         self._emit_quant_global_reads(asm, wait_for_reads=True)
         self._emit_packed_load_grouping(asm)
@@ -439,7 +439,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
 
-    def _swap_projection_pointers(self, asm: _Assembly) -> None:
+    def _swap_projection_pointers(self, asm: Assembly) -> None:
         r = self.registers
         route = self.pair_route
         temporary = route.pointer_temporary
@@ -456,7 +456,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 f"s_mov_b64 s[{second}:{second + 1}], s[{temporary}:{temporary + 1}]"
             )
 
-    def _swap_grad_output_pointer(self, asm: _Assembly) -> None:
+    def _swap_grad_output_pointer(self, asm: Assembly) -> None:
         asm.comment("Swap only the active gradient pointer pair.")
         self._swap_pointer_pair(
             asm,
@@ -464,7 +464,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             self.pair_route.second_grad_output,
         )
 
-    def _swap_packed_weight_pointer(self, asm: _Assembly) -> None:
+    def _swap_packed_weight_pointer(self, asm: Assembly) -> None:
         asm.comment("Swap only the active packed-bank pointer pair.")
         self._swap_pointer_pair(
             asm,
@@ -472,7 +472,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             self.pair_route.second_packed_weight,
         )
 
-    def _swap_pointer_pair(self, asm: _Assembly, first: int, second: int) -> None:
+    def _swap_pointer_pair(self, asm: Assembly, first: int, second: int) -> None:
         temporary = self.pair_route.pointer_temporary
         asm.inst(f"s_mov_b64 s[{temporary}:{temporary + 1}], s[{first}:{first + 1}]")
         asm.inst(f"s_mov_b64 s[{first}:{first + 1}], s[{second}:{second + 1}]")
@@ -569,7 +569,7 @@ class GroupedBackwardPairKernelLowering:
             self.full_compute.second_projection = self.full_second_compute
 
     def body(self) -> str:
-        asm = _Assembly()
+        asm = Assembly()
         r = self.compute.registers
         route = self.physical.scalar
 
@@ -654,7 +654,7 @@ class GroupedBackwardPairKernelLowering:
             self.compute.trailing_sections(),
         )
 
-    def _emit_full_and_tail_route_tiles(self, asm: _Assembly) -> None:
+    def _emit_full_and_tail_route_tiles(self, asm: Assembly) -> None:
         if self.full_compute is None:
             raise RuntimeError("full-tile split emitter is not configured")
         route = self.physical.scalar
@@ -678,7 +678,7 @@ class GroupedBackwardPairKernelLowering:
         self.compute.emit_tile(asm)
         asm.label(done_label)
 
-    def _emit_split_full_and_tail_route_tiles(self, asm: _Assembly) -> None:
+    def _emit_split_full_and_tail_route_tiles(self, asm: Assembly) -> None:
         if self.full_compute is None:
             raise RuntimeError("split full-tile emitter is not configured")
         route = self.physical.scalar
@@ -704,7 +704,7 @@ class GroupedBackwardPairKernelLowering:
         self.compute.emit_tile(asm)
         asm.label(done_label)
 
-    def _emit_kernarg_loads(self, asm: _Assembly) -> None:
+    def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.compute.registers
         route = self.physical.scalar
         abi = GROUPED_BACKWARD_PAIR_ABI
@@ -734,7 +734,7 @@ class GroupedBackwardPairKernelLowering:
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
 
-    def _emit_exact_shape_guard(self, asm: _Assembly) -> None:
+    def _emit_exact_shape_guard(self, asm: Assembly) -> None:
         route = self.physical.scalar
         asm.comment("Reject arguments outside this exact paired grouped key.")
         for register, expected in (
@@ -746,7 +746,7 @@ class GroupedBackwardPairKernelLowering:
             asm.inst(f"s_cmp_lg_u32 s{register}, {expected}")
             asm.inst(f"s_cbranch_scc1 {self.EXIT_LABEL}")
 
-    def _emit_route_load_and_guard(self, asm: _Assembly) -> None:
+    def _emit_route_load_and_guard(self, asm: Assembly) -> None:
         route = self.physical.scalar
         gemm = route.gemm_index
         offset = route.tile_end
@@ -793,7 +793,7 @@ class GroupedBackwardPairKernelLowering:
             f"{row_stride.bit_length() - 1}"
         )
 
-    def _emit_pointer_rebase(self, asm: _Assembly) -> None:
+    def _emit_pointer_rebase(self, asm: Assembly) -> None:
         r = self.compute.registers
         route = self.physical.scalar
         temporary = route.pointer_temporary

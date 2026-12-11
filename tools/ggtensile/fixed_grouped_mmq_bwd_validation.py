@@ -13,7 +13,7 @@ from .mmq_bwd_physical import derive_backward_physical_plan
 from .mmq_bwd_spec import DerivedBackwardState
 from .model import ProblemSize, ProblemType
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
-from .validation import _validate_backward_spec_record
+from .validation import validate_backward_spec_record
 
 
 def validate_fixed_backward_solution(
@@ -27,7 +27,7 @@ def validate_fixed_backward_solution(
     assert spec.group_axis == "WorkGroupZ"
     assert spec.row_layout == "TokenMajorGroupInterleaved"
     assert spec.packed_weight_layout == "GroupMajorRows"
-    _validate_backward_spec_record(
+    validate_backward_spec_record(
         ProblemType.mmq_backward("Q8_0"),
         ProblemSize(
             problem.tokens,

@@ -18,7 +18,7 @@ from bench.benchmark_common import (
     write_report,
 )
 from bench.benchmark_kernels import prepare_direct_implementations
-from tools.mmq_hip_paths import kernel_root
+from tools.hip_module import kernel_root
 from tools.workload_cases import OPERATIONS, select_cases
 from tools.workload_data import RouteSelection, input_mapping, prepare_input
 

@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 
 from tests.ggtensile.grouped_forward_fixtures import (
-    GroupedForwardTestSolutions as _Solutions,
+    GroupedForwardTestSolutions,
+    grouped_forward_problem,
 )
-from tests.ggtensile.grouped_forward_fixtures import grouped_forward_problem
 from tools.ggtensile.family_registry import (
     instance_hash,
     instance_name,
@@ -51,7 +51,7 @@ def _instance(
 def _key(aggregate_rows: int = 16384) -> KernelInstance:
     return _instance(
         grouped_forward_problem("Q4_K", aggregate_rows),
-        _Solutions.q4_k_serial_direct(),
+        GroupedForwardTestSolutions.q4_k_serial_direct(),
     )
 
 
@@ -61,7 +61,7 @@ def _decoded_key(
 ) -> KernelInstance:
     return _instance(
         grouped_forward_problem("Q4_K", aggregate_rows),
-        solution or _Solutions.q4_k_serial_decoded_lds(),
+        solution or GroupedForwardTestSolutions.q4_k_serial_decoded_lds(),
     )
 
 
@@ -71,7 +71,7 @@ def _q5_key(
 ) -> KernelInstance:
     return _instance(
         grouped_forward_problem("Q5_K", aggregate_rows),
-        solution or _Solutions.q5_k_serial_decoded_lds(),
+        solution or GroupedForwardTestSolutions.q5_k_serial_decoded_lds(),
     )
 
 
@@ -87,21 +87,21 @@ def _q2_key(
 
 def _q2_selected_solution(aggregate_rows: int) -> GroupedForwardKernelSpec:
     if aggregate_rows == 196_608:
-        return _Solutions.q2_k_serial_decoded_lds_64_hip_distributed()
-    return _Solutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16()
+        return GroupedForwardTestSolutions.q2_k_serial_decoded_lds_64_hip_distributed()
+    return GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16()
 
 
 def _iq2_s_key(aggregate_rows: int = 16_384) -> KernelInstance:
     return _instance(
         grouped_forward_problem("IQ2_S", aggregate_rows),
-        _Solutions.iq2_s_serial_full_weight_lds_64(),
+        GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64(),
     )
 
 
 def _iq2_s_linear_key(aggregate_rows: int = 16_384) -> KernelInstance:
     return _instance(
         grouped_forward_problem("IQ2_S", aggregate_rows),
-        _Solutions.iq2_s_serial_full_weight_lds_64_linear_activation(),
+        GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64_linear_activation(),
     )
 
 
@@ -110,7 +110,7 @@ def _iq2_s_payload_prefetch_key(
 ) -> KernelInstance:
     return _instance(
         grouped_forward_problem("IQ2_S", aggregate_rows),
-        _Solutions.iq2_s_serial_full_weight_lds_64_linear_payload_prefetch(),
+        GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64_linear_payload_prefetch(),
     )
 
 
@@ -224,7 +224,7 @@ def test_grouped_row_dispatch_policy_derives_body_order(
 
 
 def test_grouped_decoded_writer_emits_an_arbitrary_row_partition() -> None:
-    base = _Solutions.q4_k_serial_decoded_lds()
+    base = GroupedForwardTestSolutions.q4_k_serial_decoded_lds()
     spec = replace(
         base,
         geometry=replace(base.geometry, tail_macro_tile0=16),
@@ -333,7 +333,7 @@ def test_grouped_q2_k_exact_production_keys_derive(
 
 
 def test_grouped_q2_k_writer_emits_f16_d2s6_unrolled_groups() -> None:
-    solution = _Solutions.q2_k_serial_decoded_lds_32_unrolled()
+    solution = GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_unrolled()
     source = _writer(
         _q2_key(solution, aggregate_rows=35), Toolchain.discover()
     ).source()
@@ -346,7 +346,7 @@ def test_grouped_q2_k_writer_emits_f16_d2s6_unrolled_groups() -> None:
 
 
 def test_grouped_q2_k_writer_emits_distributed_mixed_tail() -> None:
-    solution = _Solutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16()
+    solution = GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16()
     source = _writer(
         _q2_key(solution, aggregate_rows=35), Toolchain.discover()
     ).source()
@@ -365,31 +365,31 @@ def test_grouped_q2_k_writer_emits_distributed_mixed_tail() -> None:
     "solution, expected_vgprs, expected_lds, expected_wmmas",
     (
         (
-            _Solutions.q2_k_serial_decoded_lds_32(),
+            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32(),
             135,
             25_600,
             12,
         ),
         (
-            _Solutions.q2_k_serial_decoded_lds_32_unrolled(),
+            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_unrolled(),
             135,
             25_600,
             40,
         ),
         (
-            _Solutions.q2_k_serial_decoded_lds_64_unrolled(),
+            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_64_unrolled(),
             159,
             30_208,
             80,
         ),
         (
-            _Solutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16(),
+            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16(),
             135,
             25_600,
             60,
         ),
         (
-            _Solutions.q2_k_serial_decoded_lds_64_hip_distributed(),
+            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_64_hip_distributed(),
             159,
             30_208,
             80,
@@ -447,7 +447,7 @@ def test_grouped_q2_k_selected_rebuild_is_deterministic(
 def test_grouped_q2_k_rejects_cross_format_solution() -> None:
     key = _instance(
         grouped_forward_problem("Q2_K", 35),
-        _Solutions.q4_k_serial_decoded_lds(),
+        GroupedForwardTestSolutions.q4_k_serial_decoded_lds(),
     )
     with pytest.raises(AssertionError):
         _validate(key)
@@ -469,7 +469,7 @@ def test_grouped_q5_k_exact_production_keys_derive(
 
 
 def test_grouped_q5_k_writer_emits_high_bit_decode() -> None:
-    solution = _Solutions.q5_k_serial_decoded_lds_scheduled_a1d2p2()
+    solution = GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_a1d2p2()
     source = _writer(
         _q5_key(solution, aggregate_rows=35), Toolchain.discover()
     ).source()
@@ -483,7 +483,7 @@ def test_grouped_q5_k_writer_emits_high_bit_decode() -> None:
 
 
 def test_grouped_q5_k_writer_emits_three_way_row_dispatch() -> None:
-    solution = _Solutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2()
+    solution = GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2()
     source = _writer(
         _q5_key(solution, aggregate_rows=388), Toolchain.discover()
     ).source()
@@ -501,31 +501,31 @@ def test_grouped_q5_k_writer_emits_three_way_row_dispatch() -> None:
     "solution, expected_vgprs, expected_lds, expected_wmmas",
     (
         (
-            _Solutions.q5_k_serial_decoded_lds_scheduled_a1d2p2(),
+            GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_a1d2p2(),
             239,
             38_400,
             32,
         ),
         (
-            _Solutions.q5_k_serial_decoded_lds_scheduled_mixed64_a1d2p2(),
+            GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_a1d2p2(),
             239,
             38_400,
             48,
         ),
         (
-            _Solutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2(),
+            GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2(),
             239,
             38_400,
             56,
         ),
         (
-            _Solutions.q5_k_serial_decoded_lds_64_scheduled_a1d4p2(),
+            GroupedForwardTestSolutions.q5_k_serial_decoded_lds_64_scheduled_a1d4p2(),
             159,
             29_184,
             16,
         ),
         (
-            _Solutions.q5_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
+            GroupedForwardTestSolutions.q5_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             159,
             29_184,
             24,
@@ -560,7 +560,7 @@ def test_grouped_q5_k_artifact_passes_strict_inspection(
 
 def test_grouped_q5_k_selected_rebuild_is_deterministic(tmp_path: Path) -> None:
     key = _q5_key(
-        _Solutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2(),
+        GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2(),
         aggregate_rows=65536,
     )
     toolchain = Toolchain.discover()
@@ -583,7 +583,7 @@ def test_grouped_q5_k_selected_rebuild_is_deterministic(tmp_path: Path) -> None:
 def test_grouped_q5_k_accepts_shared_decoded_spec() -> None:
     key = _instance(
         grouped_forward_problem("Q5_K", 35),
-        _Solutions.q4_k_serial_decoded_lds(),
+        GroupedForwardTestSolutions.q4_k_serial_decoded_lds(),
     )
     _validate(key)
     assert parse_instance(mapping_for_instance(key)) == key
@@ -591,10 +591,10 @@ def test_grouped_q5_k_accepts_shared_decoded_spec() -> None:
 
 def test_grouped_q4_k_decoded_plans_cover_row_tiles() -> None:
     cases = (
-        (_Solutions.q4_k_serial_decoded_lds(), 239, 38_400, 32),
-        (_Solutions.q4_k_serial_decoded_lds_64(), 159, 29_184, 16),
+        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds(), 239, 38_400, 32),
+        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64(), 159, 29_184, 16),
         (
-            _Solutions.q4_k_serial_decoded_lds_64_scheduled_mixed32(),
+            GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32(),
             159,
             29_184,
             24,
@@ -623,7 +623,7 @@ def test_grouped_q4_k_decoded_plans_cover_row_tiles() -> None:
 
 
 def test_grouped_q4_k_decoded_writer_emits_tail_and_schedule_controls() -> None:
-    solution = _Solutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2()
+    solution = GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2()
     source = _writer(
         _decoded_key(solution, aggregate_rows=35), Toolchain.discover()
     ).source()
@@ -639,13 +639,13 @@ def test_grouped_q4_k_decoded_writer_emits_tail_and_schedule_controls() -> None:
     "solution, expected_vgprs, expected_lds, expected_wmmas",
     (
         (
-            _Solutions.q4_k_serial_decoded_lds_scheduled_a1d2p2(),
+            GroupedForwardTestSolutions.q4_k_serial_decoded_lds_scheduled_a1d2p2(),
             239,
             38_400,
             32,
         ),
         (
-            _Solutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
+            GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             159,
             29_184,
             24,
@@ -680,7 +680,7 @@ def test_grouped_q4_k_decoded_artifact_passes_strict_inspection(
 
 def test_grouped_q4_k_mixed_artifact_rebuild_is_deterministic(tmp_path: Path) -> None:
     key = _decoded_key(
-        _Solutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
+        GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
         aggregate_rows=35,
     )
     toolchain = Toolchain.discover()
@@ -705,7 +705,7 @@ def test_grouped_q4_k_identity_round_trips_strict_mapping() -> None:
 
 
 def test_grouped_q4_k_rejects_inactive_solution_fields() -> None:
-    solution = _Solutions.q4_k_serial_direct()
+    solution = GroupedForwardTestSolutions.q4_k_serial_direct()
     key = _instance(
         grouped_forward_problem("Q4_K", 35),
         replace(
@@ -724,7 +724,7 @@ def test_grouped_q4_k_launch_geometries_match_each_mechanism() -> None:
     decoded = GroupedForwardModule.__new__(GroupedForwardModule)
     decoded.state = _state(
         _decoded_key(
-            _Solutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
+            GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             aggregate_rows=35,
         )
     )

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import torch
 
+from tools.hip_module import HIPModule, HIPRuntimeError
 from tools.mmq_abi import (
     GROUPED_FORWARD_PAIR_ABI,
     GROUPED_FORWARD_PAIR_BANK_ROW_TASK_ABI,
@@ -17,7 +18,7 @@ from tools.mmq_abi import (
 from tools.mmq_bundle_wrapper_source import ForwardConfig, ForwardKind
 from tools.mmq_hip_deployment import GroupedForwardKernel, kernel_inventory
 from tools.mmq_hip_row_task import GroupedForwardPairRowTaskWorkspace
-from tools.mmq_runtime import HIPRuntimeError, _find_installed_kernel, _HIPModule
+from tools.mmq_runtime import find_installed_kernel
 from torch_ggml_ops.runtime_contract import QUANT_WORKSPACE_BLOCK_BYTES
 
 
@@ -39,7 +40,7 @@ def paired_forward_rows(activations: torch.Tensor) -> int:
     return int(activations.shape[1])
 
 
-class _InstalledGroupedForwardPairKernel(_HIPModule):
+class _InstalledGroupedForwardPairKernel(HIPModule):
     """Launch one fused paired grouped-forward body.
 
     The body takes both packed banks and both outputs and reads its bank from
@@ -68,7 +69,7 @@ class _InstalledGroupedForwardPairKernel(_HIPModule):
         self.in_features = in_features
         self.dynamic_lds_bytes = self.kernel.lds_bytes
         super().__init__(
-            code_object or _find_installed_kernel(symbol),
+            code_object or find_installed_kernel(symbol),
             hip_library,
             symbol,
         )

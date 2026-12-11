@@ -400,7 +400,7 @@ static __device__ __forceinline__ void grouped_mmq_pair_grad_input_staged_tile(
     };
 
     bf16_fragment a[K / 16][M_TILES];
-    // Only materialised when both projections are hoisted, which needs a second
+    // Only materialized when both projections are hoisted, which needs a second
     // fragment set. The optimizer drops it otherwise.
     bf16_fragment a_second[BOTH_A_BEFORE_BARRIER ? K / 16 : 1][M_TILES];
     // The second projection's head fragment, issued before the barrier so its

@@ -3,16 +3,15 @@
 Covers the GGTensile bundle artifacts and the installed HIP kernels alike: the
 shared HIP module lifetime, the family launchers the benchmark and the
 deployment runner use, and the installed-kernel wrappers that the HIP
-deployment catalog selects. Artifact lookup goes through `tools.mmq_hip_paths`.
+deployment catalog selects. The module lifetime, the error type and the artifact
+lookup are the package's (`tools.hip_module`), so a wheel and a checkout load
+and launch a kernel the same way.
 """
 
 import ctypes
 import ctypes.util
 import os
-import sysconfig
 from pathlib import Path
-from types import TracebackType
-from typing import Self
 
 import torch
 
@@ -50,6 +49,12 @@ from tools.ggtensile.validation import (
     validate_forward_solution,
     validate_grouped_backward_solution,
 )
+from tools.hip_module import (
+    HIPModule,
+    HIPRuntimeError,
+    locate_kernel,
+    resolve_code_object,
+)
 from tools.mmq_abi import (
     FIXED_GROUPED_BACKWARD_ABI,
     FIXED_GROUPED_FORWARD_ABI,
@@ -59,7 +64,6 @@ from tools.mmq_abi import (
     ORDINARY_FORWARD_ABI,
     Q8_1_QUANTIZER_ABI,
 )
-from tools.mmq_hip_paths import locate_kernel
 from tools.mmq_quant_formats import (
     BACKWARD_QUANT_FORMATS,
     Q8_1_F16_D2S6_BLOCK_BYTES,
@@ -69,169 +73,13 @@ from tools.mmq_quant_formats import (
 )
 from tools.mmq_work_group_mapping import mapped_grid_extent, mapped_m_tile_count
 
-
-class HIPRuntimeError(RuntimeError):
-    pass
-
-
 # The widest row tile a forward body can ask for is 128 rows, and a fragment
 # body addresses its whole row tile at once, so one padded tile covers every
 # fragment kernel's last partial tile.
 Q8_1_FRAGMENT_ROW_PAD = 128
 
 
-def _resolve_code_object(code_object: Path, kernel_name: str) -> Path:
-    located = locate_kernel(kernel_name, code_object)
-    if located is not None:
-        return located
-    if code_object.is_dir():
-        raise HIPRuntimeError(
-            f"code object directory does not contain {kernel_name}.hsaco: {code_object}"
-        )
-    raise HIPRuntimeError(f"code object does not exist: {code_object}")
-
-
-def find_kernel(symbol: str, code_object: Path | None = None) -> Path:
-    """Return the artifact path of one installed HIP kernel, failing closed.
-
-    An explicit `code_object` may be the artifact itself or a kernel
-    directory. Otherwise the shared kernel roots are searched.
-    """
-
-    if code_object is not None:
-        return _resolve_code_object(code_object, symbol)
-    located = locate_kernel(symbol)
-    if located is None:
-        raise HIPRuntimeError(
-            f"cannot find HIP kernel {symbol}. Pass --hip-code-object or set "
-            "GGTENSILE_HIP_KERNEL_ROOT"
-        )
-    return located
-
-
-# HIP defaults the dynamic LDS of a function to 48 KiB, and a tile above
-# that has to ask for the space it uses (`hipFuncAttributeMaxDynamicSharedMemorySize`
-# is attribute 8 in the HIP runtime API).
-_DEFAULT_DYNAMIC_SHARED_BYTES = 48 * 1024
-_HIP_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_MEMORY_SIZE = 8
-
-
-class _HIPModule:
-    """Shared HIP module lifetime and runtime API configuration."""
-
-    def __init__(
-        self,
-        code_object: Path,
-        hip_library: Path | None,
-        kernel_name: str,
-    ) -> None:
-        code_object = _resolve_code_object(code_object, kernel_name)
-        self.code_object = code_object
-        self._lib = ctypes.CDLL(str(hip_library or _find_hip_library()))
-        self._configure_api()
-        self._module = ctypes.c_void_p()
-        self._function = ctypes.c_void_p()
-        self._check(
-            self._lib.hipModuleLoad(
-                ctypes.byref(self._module), str(code_object).encode()
-            ),
-            "hipModuleLoad",
-        )
-        function_loaded = False
-        try:
-            self._check(
-                self._lib.hipModuleGetFunction(
-                    ctypes.byref(self._function),
-                    self._module,
-                    kernel_name.encode(),
-                ),
-                "hipModuleGetFunction",
-            )
-            function_loaded = True
-        finally:
-            if not function_loaded:
-                self.close()
-
-    def close(self) -> None:
-        if self._module:
-            self._check(self._lib.hipModuleUnload(self._module), "hipModuleUnload")
-            self._module = ctypes.c_void_p()
-            self._function = ctypes.c_void_p()
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(
-        self,
-        exception_type: type[BaseException] | None,
-        exception: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self.close()
-
-    def _check(self, status: int, operation: str) -> None:
-        if status:
-            message = self._lib.hipGetErrorString(status).decode()
-            raise HIPRuntimeError(f"{operation} failed ({status}): {message}")
-
-    def _set_dynamic_shared_bytes(self, shared_bytes: int) -> None:
-        """Raise the per-function dynamic LDS limit above the 48 KiB default.
-
-        A kernel whose tile needs more than the default must opt in before it
-        can be launched, and a tile of that size also fixes the occupancy at one
-        workgroup per compute unit.
-        """
-
-        if shared_bytes <= _DEFAULT_DYNAMIC_SHARED_BYTES:
-            return
-        self._check(
-            self._lib.hipFuncSetAttribute(
-                self._function,
-                _HIP_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_MEMORY_SIZE,
-                shared_bytes,
-            ),
-            "hipFuncSetAttribute",
-        )
-
-    def _configure_api(self) -> None:
-        self._lib.hipGetErrorString.argtypes = [ctypes.c_int]
-        self._lib.hipGetErrorString.restype = ctypes.c_char_p
-        self._lib.hipModuleLoad.argtypes = [
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_char_p,
-        ]
-        self._lib.hipModuleLoad.restype = ctypes.c_int
-        self._lib.hipModuleGetFunction.argtypes = [
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_void_p,
-            ctypes.c_char_p,
-        ]
-        self._lib.hipModuleGetFunction.restype = ctypes.c_int
-        self._lib.hipModuleLaunchKernel.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_uint,
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_void_p),
-            ctypes.c_void_p,
-        ]
-        self._lib.hipModuleLaunchKernel.restype = ctypes.c_int
-        self._lib.hipModuleUnload.argtypes = [ctypes.c_void_p]
-        self._lib.hipModuleUnload.restype = ctypes.c_int
-        self._lib.hipFuncSetAttribute.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_int,
-        ]
-        self._lib.hipFuncSetAttribute.restype = ctypes.c_int
-
-
-class _OrdinaryHIPModule(_HIPModule):
+class _OrdinaryHIPModule(HIPModule):
     """HIP module over explicit ordinary problem and specification values."""
 
     def __init__(
@@ -351,7 +199,7 @@ class BackwardModule(_OrdinaryHIPModule):
         )
 
 
-class GroupedBackwardModule(_HIPModule):
+class GroupedBackwardModule(HIPModule):
     """Direct launcher for the exact routed grouped backward ABI."""
 
     def __init__(
@@ -367,7 +215,7 @@ class GroupedBackwardModule(_HIPModule):
         self.problem_size = problem_size
         self.quant_type = quant_type
         self.kernel_spec = kernel_spec
-        _HIPModule.__init__(
+        HIPModule.__init__(
             self,
             code_object,
             hip_library,
@@ -586,7 +434,7 @@ class ForwardModule(_OrdinaryHIPModule):
         return (state.grid, state.kernel_spec.geometry.work_group, 0)
 
 
-class GroupedForwardModule(_HIPModule):
+class GroupedForwardModule(HIPModule):
     """Direct launcher for a routed grouped forward artifact."""
 
     def __init__(
@@ -698,7 +546,7 @@ class GroupedForwardModule(_HIPModule):
         return self.state.grid(route_entries)
 
 
-class FixedQ81F16D2S6QuantizerModule(_HIPModule):
+class FixedQ81F16D2S6QuantizerModule(HIPModule):
     """Direct launcher for the installed HIP Q8_1 F16_D2S6 producer."""
 
     SYMBOL = "quantize_bf16_q8_1_f16_d2s6"
@@ -708,7 +556,7 @@ class FixedQ81F16D2S6QuantizerModule(_HIPModule):
         code_object: Path | None = None,
         hip_library: Path | None = None,
     ) -> None:
-        selected = code_object or _find_installed_kernel(self.SYMBOL)
+        selected = code_object or find_installed_kernel(self.SYMBOL)
         super().__init__(selected, hip_library, self.SYMBOL)
 
     def allocate(self, input_tensor: torch.Tensor) -> torch.Tensor:
@@ -777,7 +625,7 @@ class FixedQ81F16D2S6QuantizerModule(_HIPModule):
         )
 
 
-class FixedGroupedQ8BackwardModule(_HIPModule):
+class FixedGroupedQ8BackwardModule(HIPModule):
     """Direct launcher for the fixed-group six-argument backward ABI."""
 
     def __init__(
@@ -858,7 +706,7 @@ class FixedGroupedQ8BackwardModule(_HIPModule):
         return (*self.state.grid, *geometry.work_group, 0)
 
 
-class FixedGroupedQ8ForwardModule(_HIPModule):
+class FixedGroupedQ8ForwardModule(HIPModule):
     """Direct prequantized launcher for the fixed-group six-argument ABI."""
 
     def __init__(
@@ -936,7 +784,7 @@ class FixedGroupedQ8ForwardModule(_HIPModule):
         return (*state.grid, *state.ordinary.kernel_spec.geometry.work_group, 0)
 
 
-class _Q81QuantizerModule(_HIPModule):
+class _Q81QuantizerModule(HIPModule):
     """Installed HIP Q8_1 producer with the size dispatch between the two bodies.
 
     The grouped producer gives a thread half a 32-value group: the group needs one
@@ -959,9 +807,9 @@ class _Q81QuantizerModule(_HIPModule):
         hip_library: Path | None = None,
         symbol: str | None = None,
     ) -> None:
-        self._grouped_module: _HIPModule | None = None
+        self._grouped_module: HIPModule | None = None
         self._hip_library = hip_library
-        selected = code_object or _find_installed_kernel(symbol or self.SYMBOL)
+        selected = code_object or find_installed_kernel(symbol or self.SYMBOL)
         super().__init__(selected, hip_library, symbol or self.SYMBOL)
 
     def allocate(self, input_tensor: torch.Tensor) -> torch.Tensor:
@@ -986,10 +834,10 @@ class _Q81QuantizerModule(_HIPModule):
     def _uses_grouped_producer(self, rows: int, k: int) -> bool:
         return rows * k * 2 <= self.GROUPED_MAX_INPUT_BYTES
 
-    def _grouped(self) -> _HIPModule:
+    def _grouped(self) -> HIPModule:
         if self._grouped_module is None:
-            self._grouped_module = _HIPModule(
-                _find_installed_kernel(self.GROUPED_SYMBOL),
+            self._grouped_module = HIPModule(
+                find_installed_kernel(self.GROUPED_SYMBOL),
                 self._hip_library,
                 self.GROUPED_SYMBOL,
             )
@@ -1075,25 +923,7 @@ class FixedQ81F32D4QuantizerModule(_Q81QuantizerModule):
     BLOCK_BYTES = Q8_1_F32_D4_BLOCK_BYTES
 
 
-def _find_hip_library() -> Path:
-    override = os.environ.get("GGTENSILE_HIP_LIBRARY")
-    if override:
-        candidate = Path(override)
-        if candidate.is_file():
-            return candidate
-        raise HIPRuntimeError(f"GGTENSILE_HIP_LIBRARY does not exist: {candidate}")
-    found = ctypes.util.find_library("amdhip64")
-    if found:
-        return Path(found)
-    purelib = Path(sysconfig.get_paths()["purelib"])
-    for package in ("_rocm_sdk_core", "_rocm_sdk_devel"):
-        candidate = purelib / package / "lib" / "libamdhip64.so"
-        if candidate.is_file():
-            return candidate
-    raise HIPRuntimeError("cannot find libamdhip64.so. Set GGTENSILE_HIP_LIBRARY")
-
-
-def _find_installed_kernel(symbol: str) -> Path:
+def find_installed_kernel(symbol: str) -> Path:
     override_name = (
         "GGTENSILE_Q8_1_F16_D4S4_CODE_OBJECT"
         if symbol == FixedQ81F16D4S4QuantizerModule.SYMBOL
@@ -1103,7 +933,7 @@ def _find_installed_kernel(symbol: str) -> Path:
     )
     override = os.environ.get(override_name)
     if override:
-        return _resolve_code_object(Path(override), symbol)
+        return resolve_code_object(Path(override), symbol)
     located = locate_kernel(symbol)
     if located is None:
         raise HIPRuntimeError(

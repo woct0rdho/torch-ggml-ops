@@ -9,12 +9,13 @@ the arithmetic contract.
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import Any
 
-from tools.mmb_prepack import MMB_TILE_ROWS, MMB_TILE_VALUES
+from torch_ggml_ops.mmb_prepack import MMB_TILE_ROWS, MMB_TILE_VALUES
 
 # One wave of the body is this many threads: `BACKWARD_WAVE_SIZE`.
 WAVE_SIZE = 32
@@ -163,7 +164,7 @@ def _candidate_paths() -> tuple[Path, ...]:
     return (Path(extra),) if extra else ()
 
 
-def _kernel(entry: dict, deployed: bool) -> MmbKernel:
+def _kernel(entry: Mapping[str, Any], deployed: bool) -> MmbKernel:
     """Return one table row as a kernel, or raise on an unknown operation."""
 
     operation = entry["operation"]
@@ -203,14 +204,23 @@ def _kernel(entry: dict, deployed: bool) -> MmbKernel:
     )
 
 
+def rows_from_entries(
+    entries: Iterable[Mapping[str, object]], *, deployed: bool
+) -> tuple[MmbKernel, ...]:
+    """Return table entries as rows, failing closed on an unknown operation."""
+
+    return tuple(_kernel(entry, deployed) for entry in entries)
+
+
 def mmb_catalog() -> tuple[MmbKernel, ...]:
     """Return every catalogued MMB kernel, the deployed rows first."""
 
-    kernels = [_kernel(entry, deployed=True) for entry in _entries(CATALOG_PATH)] + [
-        _kernel(entry, deployed=False)
-        for path in _candidate_paths()
-        for entry in _entries(path)
-    ]
+    kernels = list(rows_from_entries(_entries(CATALOG_PATH), deployed=True)) + list(
+        rows_from_entries(
+            [entry for path in _candidate_paths() for entry in _entries(path)],
+            deployed=False,
+        )
+    )
     symbols = [kernel.symbol for kernel in kernels]
     if len(set(symbols)) != len(symbols):
         raise ValueError("two MMB rows name the same symbol")

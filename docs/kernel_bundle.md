@@ -15,6 +15,15 @@ torch_ggml_ops.mmq
 torch_ggml_ops.grouped_mmq
 torch_ggml_ops.grouped_mmq_pair
 torch_ggml_ops.fixed_grouped_mmq
+torch_ggml_ops.grouped_mmb_prepacked
+torch_ggml_ops.grouped_mmb_prepacked_pair
+```
+
+One load-time function turns a weight bank into the layout the prepacked family reads:
+
+```python
+torch_ggml_ops.prepack_mmb_weight      # [..., out, packed_row] -> [..., bytes_per_expert]
+torch_ggml_ops.unpack_mmb_weight       # the exact inverse, for a check or a rewrite
 ```
 
 They retain PyTorch autograd for the input tensor. Packed weights and route metadata are nondifferentiable. Paired autograd always uses the fused paired input-gradient kernel, including when one output has no cotangent. Python supplies an explicit zero cotangent for the unused projection.
@@ -36,7 +45,7 @@ There are deliberately no public dispatcher operators with these names. Direct l
 
 ### Python allocation and autograd
 
-`torch_ggml_ops/_mmq_cuda.py` derives output and temporary sizes directly from tensor dimensions, allocates every tensor explicitly, and calls one private launch operator. The native operators allocate no tensors.
+`torch_ggml_ops/mmq_cuda.py` derives output and temporary sizes directly from tensor dimensions, allocates every tensor explicitly, and calls one private launch operator. The native operators allocate no tensors.
 
 Forward activation workspaces hold Q8_1 blocks and use:
 
@@ -52,7 +61,7 @@ ceil(aggregate_rows / task_rows) + route_entries
 
 Serial paired routes receive zero-length task tensors. Output, workspace, task-count, task-expert, and task-range tensors are all visible to the private native launch.
 
-`torch_ggml_ops/_mmq_autograd.py` owns the custom autograd functions. Backward passes autograd-owned cotangents directly to the native input-gradient kernels. It does not insert a copy or transpose. Cotangents may be aligned contiguous views, and native validation rejects invalid layouts rather than repairing them.
+`torch_ggml_ops/mmq_autograd.py` owns the custom autograd functions. Backward passes autograd-owned cotangents directly to the native input-gradient kernels. It does not insert a copy or transpose. Cotangents may be aligned contiguous views, and native validation rejects invalid layouts rather than repairing them.
 
 Python allocation is intentionally not a capability check. An unsupported request may allocate derived tensors first. The native launch validates the complete contract and exact deployment key before launching any GPU kernel.
 
@@ -73,11 +82,34 @@ C++ is authoritative for:
 
 Every failure occurs before quantization, task setup, or multiply launch. Native code never inserts a copy, creates a workspace, repairs a shape, or substitutes a kernel for the selected one.
 
+### The prepacked family
+
+`grouped_mmb_prepacked` and `grouped_mmb_prepacked_pair` are the prepacked category's public surface. They take the same argument list as `grouped_mmq` and `grouped_mmq_pair` - the routed activation, one or two packed banks, the route, the quantization type and `out_features` - and differ in what the bank is: an MMB body reads a byte permutation of the canonical blocks rather than the blocks, so the caller prepacks at load time.
+
+```python
+prepacked = torch_ggml_ops.prepack_mmb_weight(packed_weight, quant_type)
+output = torch_ggml_ops.grouped_mmb_prepacked(
+    input, prepacked, expert_indices, expert_offsets, quant_type, out_features
+)
+```
+
+The prepack is a permutation and nothing else: every canonical byte appears once, no value is requantized, the byte count is the canonical one, and one copy serves both directions. Its result is `[experts, bytes_per_expert]`, and a launch requires that rank, because the byte count alone cannot tell a prepacked bank from the canonical blocks it permutes - both are the same size. Passing the blocks straight in is therefore an error rather than a wrong answer. `quant_type` is the GGML quantization-type id in both functions, the same integer the MMQ surface takes, and the prepack dispatches on it - `IQ2_XXS` (16), `IQ2_XS` (17), `IQ3_XXS` (18) and `IQ2_S` (22) have a layout. A type without one fails closed, naming the types that have one.
+
+The launch is one private operator per signature, exactly like MMQ's: `_grouped_mmb_launch`, `_grouped_mmb_grad_input_launch`, `_grouped_mmb_pair_launch` and `_grouped_mmb_pair_grad_input_launch`. The native code resolves the deployment record by key, validates the contract, fills the route's device task bank with the same `grouped_row_task_setup` artifact the MMQ row-task bodies use, and multiplies over it. Python allocates the outputs and the task bank - sized from the generated row-tile table - and calls the operator. It validates nothing, because a second copy of the contract could only disagree with the one that matters. Being an operator, a prepacked launch also traces: `torch.compile(fullgraph=True)` captures it like an MMQ launch.
+
+The route, the row-task bank and the outputs are the shapes the MMQ surface uses. `expert_offsets` are the route's cumulative exclusive ends, the task capacity is `ceil(aggregate_rows / task_rows) + route_entries` for the row tile the selected catalog row declares, and the gradient accumulates a paired bank into one output in one launch.
+
+The launch never reads the route back to the host, which is what keeps a layer's call off the synchronisation path: it costs one task-bank allocation and two kernel launches. One consequence is explicit: the setup kernel drops a group whose id is at or above the bank's expert count rather than failing, so a caller that builds routes against a bank it did not prepack should verify the bound once per route, off the launch path - `tools/mmq_hip_row_task.py` is where the direct tier does that. A paired forward whose downstream uses only one output still runs the fused graded body: autograd hands it a `None` cotangent and the function supplies an explicit zero.
+
+Validation is the Python launcher's, and it fails closed on the same contract the native path enforces: device placement, BF16 activations and outputs, uint8 prepacked banks, int64 indices and int32 offsets, contiguity, two dimensions, a bank whose byte count is the row's, a route whose length matches, and a key the catalog serves at that batch. The row is resolved by `(operation, quant_type, out_features, in_features, rows)`, so a key that splits its batch range selects the body that serves that batch, exactly as the routed MMQ rules do.
+
+`tools/mmb_kernels.py` owns the category: `MmbKernel`, the row invariants, `mmb_table()` and `select_mmb_kernel()`. It is repository-side because the wheel re-derives nothing from the shape at launch time: the bundle build turns the catalog into `kMMBDeployments`, the native record array, and into `MMB_ROW_TASK_TILES` in `torch_ggml_ops/deployment_records.py`, which is the only prepacked deployment data the wheel carries. A row is deployed when it is in the catalog and its artifact is in the bundle. `MMB_EXTRA_CATALOG` layers a screening table on top for a re-tune, and the selector never sees it, so a candidate is not deployable by accident.
+
 ## Selected inventory
 
 All selected winners are loaded from the strict canonical catalogs in `tools/ggtensile/configs/mmq_*_catalog.json`.
 
-The current public bundle contains 247 independently loadable artifacts:
+The current public bundle contains 264 independently loadable artifacts, of which 250 are records of the host table and 14 are the prepacked family's artifacts:
 
 | Artifact class | Count |
 | --- | ---: |
@@ -92,9 +124,14 @@ The current public bundle contains 247 independently loadable artifacts:
 | Grouped paired backward GGTensile | 9 |
 | Fixed grouped forward GGTensile | 3 |
 | Fixed grouped backward GGTensile | 3 |
-| HIP kernels | 92 |
+| HIP kernels | 95 |
+| Prepacked MMB | 14 |
 
-The 92 HIP kernels serve 298 exact records: 280 ordinary dense keys, the 15 routed Qwen3.8 Q2_0 keys, and the three routed IQ2_XXS paired-forward keys of Qwen4-35B-A3B. The split-contraction Q5_K LM-head backward keys are among the ordinary dense records and select their partial-tile and reduction kernels through the same table.
+The 95 HIP kernels serve 301 exact records: 280 ordinary dense keys, the 15 routed Qwen3.8 Q2_0 keys, and the six routed IQ2_XXS keys of Qwen4-35B-A3B (three paired-forward and three paired-backward). The other 148 records are GGTensile artifacts.
+
+The split-contraction Q5_K LM-head backward keys are among the ordinary dense records and select their partial-tile and reduction kernels through the same table.
+
+The 14 prepacked artifacts are the MMB category's deployed rows. They are not records of the host table and no native launch names one, so they enter neither `csrc/generated/mmq_bundle_table.cuh` nor the symbol array - they ship in `kernels/gfx1151` as artifacts the Python launch resolves by symbol. One row is one body and one geometry, and a key may carry two rows when it splits its batch range.
 
 Resolution happens once, at generation time: a problem whose key is in a GGTensile catalog is served by that kernel, and a deployed problem without one is served by its HIP kernel. Both catalogs stay the single source of truth for their own winner, and the rule prefers GGTensile even where the HIP kernel is currently faster. A launch is therefore one host-table lookup with no runtime arbitration. Every routed and fixed-group problem of the two migrated families has a GGTensile kernel, so for them the HIP-selected records are ordinary dense problems only. The Qwen3.8 Q2_0 routed family is HIP-only and is deployed through the routed rules of the same catalog.
 
@@ -110,7 +147,9 @@ Each selected route stores one winner only. Artifact files use `<symbol>.hsaco`.
 - one exact deployment record per resolved problem, with the winning implementation and its activation producer.
 - exact grid, workgroup, dynamic shared-memory request, ownership, row-task, and split-factor metadata, plus the split-contraction slice count, slice width, and reduction kernel.
 
-`torch_ggml_ops/_deployment_records.py` is generated at the same time from the same resolution. It carries the device row-task tile and the split-contraction slice count of every record that has one, keyed by `(operation, quant_type, rows, out_features, in_features)`. The Python layer sizes its task banks and partial buffers from that table, so the allocation and the launch describe the same deployment. A missing key means the record is one launch over the route bank.
+The prepacked rows are generated into the same header as `kMMBDeployments`, and into `MMB_ROW_TASK_TILES` in `torch_ggml_ops/deployment_records.py`. A prepacked record is keyed by the shape and the batch range it serves rather than one batch, because its bodies are driven by the task bank: the record carries the kernel index, the grid and the row tile, and the native launch picks the most specific row that covers the batch. `tests/test_mmb_kernels.py` asserts both generated artefacts are a fresh render, so a stale build cannot be committed.
+
+`torch_ggml_ops/deployment_records.py` is generated at the same time from the same resolution. It carries the device row-task tile and the split-contraction slice count of every record that has one, keyed by `(operation, quant_type, rows, out_features, in_features)`. The Python layer sizes its task banks and partial buffers from that table, so the allocation and the launch describe the same deployment. A missing key means the record is one launch over the route bank.
 
 There is no generic `KernelNNN` runtime identity or tuning database.
 
@@ -120,12 +159,14 @@ There is no generic `KernelNNN` runtime identity or tuning database.
 - Loads every public canonical catalog from `tools/ggtensile/configs/` and the deployed HIP table from `tools/configs/hip_deployment.json`.
 - Initializes every GGTensile writer serially and emits deterministic assembly.
 - Assembles and links GGTensile sources for gfx1151, wave32, code-object v5.
-- Compiles the five quantizers, row-task setup, the dense split-contraction reduction, and the selected HIP kernels with HIP using deterministic compiler-unit settings.
+- Compiles the five quantizers, row-task setup, the dense split-contraction reduction, the selected HIP kernels, and the prepacked family's deployed rows with HIP using deterministic compiler-unit settings.
 - Verifies ELF target data and the single expected exported symbol.
-- Generates operation/quant constants, the exact host table, and the Python record contract from the typed inventory.
+- Generates operation/quant constants, the exact host table, the prepacked record array, and the Python record contract from the typed inventory and the prepacked catalog.
 - Installs the complete set transactionally and removes stale artifacts.
 
 Temporary object files are deleted and never packaged. A failed build removes its staging directory. Every invocation regenerates every public kernel. There is no incremental bundle stamp or freshness check.
+
+A module goes where its caller is. Anything the public API needs to run - the prepacked layouts, the kernel category and its generated rows, the HIP module lifetime, the kernarg machine, the route-task bank and the autograd functions - lives in `torch_ggml_ops/`, because `tools/` and `bench/` are not in the wheel. Anything only the build, the screens, the tests or the benchmark needs - the catalogs as files, the wrapper emitters, the GGTensile writers, the kernel build, the case inventory and the deployment bundle - stays in `tools/` and `bench/`. A module both sides need is split rather than copied: the mechanism moves into the package and the repository keeps the data and the names, which is what `tools/mmb_kernels.py` does for the category and `tools/mmq_abi.py` does for the argument machine.
 
 The build entry point is:
 
@@ -195,9 +236,11 @@ build/mmq_hip_kernels/gfx1151/
 
 Artifact read, module load, symbol lookup, or launch failure is fatal and names the failing path or symbol. The loader never probes another artifact or invokes embedded arithmetic.
 
+Both families load their artifacts through the extension, by symbol index, from the directory beside `_C.abi3.so`. The repository's direct tier is the other path: `tools/hip_module.py` loads a bare code object with the runtime API and packs its kernargs with `tools/mmq_abi.py`, and its roots are `GGTENSILE_HIP_KERNEL_ROOT` when it is set, the checkout's `build/mmq_hip_kernels/gfx1151` when the package is imported from one, and the package's own `kernels/gfx1151`. That is what `bench/` times and what a screen uses to run a candidate artifact no bundle record names. `kernel_root()`, `locate_kernel()` and `find_kernel()` in that module are its entry points.
+
 ### Two argument contracts, one launcher
 
-Most families share one positional contract between the two implementations, and `tools/mmq_abi.py` states it once: `FixedGroupedForward`, `FixedGroupedBackward`, `GroupedForward`, `GroupedBackward`, `GroupedBackwardPair`, the serial `GroupedForwardPair` and `Ordinary{Forward,Backward}` declare the same names, kinds and order as the GGTensile artifacts they may be swapped with.
+Most families share one positional contract between the two implementations, and `tools/mmq_abi.py` states it once. That module is the single owner of the declarations, and the machine that turns a layout into a kernarg segment lives beside it in `tools/hip_module.py`, because the direct tier is what packs arguments in Python. The families that share one contract are: `FixedGroupedForward`, `FixedGroupedBackward`, `GroupedForward`, `GroupedBackward`, `GroupedBackwardPair`, the serial `GroupedForwardPair` and `Ordinary{Forward,Backward}` declare the same names, kinds and order as the GGTensile artifacts they may be swapped with.
 
 One family does not. A `GroupedForwardPair` row-task kernel takes fourteen arguments from a GGTensile artifact - the task bank, then the expert count, the weight rows, the block count and the stride - and eleven from a HIP kernel, which takes the task bank, the activation rows and the stride. The difference is specialization, not capability: the HIP body is instantiated with its weight rows and block count as template constants, so those two runtime scalars, and the expert count they belong with, have nothing left to say. The same substitution appears elsewhere without a contract change, because the runtime argument stays in the ABI and is simply dead: `grouped_mmq_bf16_body` selects `fixed_shape ? fixed_* : runtime`, and every one of the eighteen deployed grouped-forward kernels pins both.
 
@@ -269,9 +312,25 @@ Fixed grouped input has logical shape `[...,8,4096]`. Packed weight has physical
 
 Every other token count, group count, dimension, or quant type is unsupported.
 
+### Prepacked MMB
+
+A prepacked key is the same `(operation, quant_type, out_features, in_features)` key as a routed one and is resolved with the batch as a further coordinate, because a row may serve part of the batch range. The deployed rows are the checkpoint's routed experts: `qwen-learned` for the Qwen3 shapes and `qwen4-35b-learned` for Qwen4-35B-A3B.
+
+| Direction | Quant type | `(N,K)` | Batches |
+| --- | --- | --- | --- |
+| Forward | IQ2_S, IQ2_XS, IQ3_XXS | `(2048,512)` | any `R`. the checkpoint asks 16384, 65536, 262144 |
+| Backward | IQ2_S, IQ2_XS, IQ3_XXS | `(2048,512)` | any `R` |
+| Paired forward | IQ2_S, IQ2_XS, IQ2_XXS | `(512,2048)` | any `R`. IQ2_XXS and IQ2_XS split at 65535 rows |
+| Paired backward | IQ2_S, IQ2_XS, IQ2_XXS | `(512,2048)` | any `R`. IQ2_XXS splits at 65535 rows |
+
+Unlike an MMQ key, a prepacked key is not restricted to a list of row counts: its bodies are driven by the device task bank, which the route sizes at launch. The one exception is the pair row that refines a small batch, which serves `R <= 65535` and sits beside a row that serves every batch, so every `R` resolves to exactly one body. A batch beyond every row's range fails closed.
+
+A shape, quantization type or direction outside this table has no prepacked kernel. `N` must divide by 16 and `K` by 32 for any prepacked bank, and the prepack requires `K` to be a whole number of 256-value blocks.
+
 ## Failure and non-goals
 
 Expected hard failures include:
+- an unsupported prepacked key, quantization type or batch.
 - an unsupported exact deployment key.
 - invalid dtype, rank, shape, element count, layout, effective-pointer alignment, or device.
 - inconsistent paired problems or route metadata lengths.
@@ -283,7 +342,7 @@ The bundle does not provide runtime compilation, architecture substitution, onli
 
 ## Test and benchmark data
 
-Correctness, benchmark, and sweep runs do not read a checkpoint. Packed weights are derived from the deployment identity alone: `synthetic_packed()` draws uniform payload bytes from a seeded generator, normalises each block so the decoded tensor has the root-mean-square of a real checkpoint (`0.02`), and decodes the same bytes to build the reference. The result is finite, heavy-tailed, and reproducible, and it is exactly what the kernel consumed, so NRMSE checks and the BF16 baseline stay meaningful. Measured effect on timing: at `(2048,512,2048)` Q4_K the HIP body reads `21.494` TFLOPS on synthetic weights against `21.373` on a real checkpoint, inside the noise.
+Correctness, benchmark, and sweep runs do not read a checkpoint. Packed weights are derived from the deployment identity alone: `synthetic_packed()` draws uniform payload bytes from a seeded generator, normalizes each block so the decoded tensor has the root-mean-square of a real checkpoint (`0.02`), and decodes the same bytes to build the reference. The result is finite, heavy-tailed, and reproducible, and it is exactly what the kernel consumed, so NRMSE checks and the BF16 baseline stay meaningful. Measured effect on timing: at `(2048,512,2048)` Q4_K the HIP body reads `21.494` TFLOPS on synthetic weights against `21.373` on a real checkpoint, inside the noise.
 
 ## One case inventory, two implementations
 
@@ -297,6 +356,8 @@ The two are treated the same way where the surface is the same. `bench/` times p
 
 - Kernel correctness (`tests/test_public_deployment_correctness.py`): one case per deployed key, whichever implementation serves it, compared with the external oracle. One launch, one comparison. No re-runs.
 - Public-API contract (`tests/test_public_api.py`): the registered operator on one representative key per operation family. Determinism, dependence on every operand, the autograd edge, and fail-closed behaviour for an unsupported key. These are properties of the API, so they do not need one run per deployed kernel.
+- Prepacked API (`tests/test_public_mmb_api.py`): the prepack's dispatch and exact inverse, both projections, the paired fused gradient including a missing cotangent, determinism, and fail-closed behaviour for an unsupported key, a short bank, a non-contiguous operand and a bad dtype.
+- Prepacked rows (`tests/test_mmb_kernels.py`): every deployed row through the case-scoped launcher, the batch-range resolution, and the package's catalog being the catalog file.
 - Deployment and validation (`tests/test_mmq_hip_deployment.py`, `tests/test_mmq_launch_plan.py`, `tests/test_mmq.py`, `tests/test_grouped_mmq.py`): the resolution table, launch plans, argument validation, and compilation.
 
 Splitting the layers is also what keeps the suite fast: enumerating 395 kernels matches the arithmetic (about 145 TFLOP, `7.3 s` at `20 TFLOPS`), while re-running those kernels for API invariants multiplies the launch count for no extra coverage.
@@ -317,6 +378,7 @@ Changes to selected keys, bundle generation, launch packing, or public wrappers 
 - native validation tests for dtype, device, contiguity, shape, element count, and effective-pointer alignment.
 - packed-reference and independent numerical checks for affected forward/backward families.
 - autograd and `torch.compile(fullgraph=True)` checks for ordinary, grouped paired, and fixed paths.
+- the prepacked surface's prepack, both projections and its autograd, and the wheel's own artifact lookup.
 - the GGTensile codegen line coverage test (`pytest tests/ggtensile -n 8 --cov=tools/ggtensile --cov-fail-under=100`).
 - the complete project test suite, pre-commit, and `git diff --check`.
 
