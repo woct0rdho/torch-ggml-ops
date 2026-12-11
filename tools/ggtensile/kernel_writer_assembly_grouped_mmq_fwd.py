@@ -1,6 +1,6 @@
 """Assembly writer facade for isolated grouped MMQ forward kernels."""
 
-from tools.mmq_abi import GROUPED_FORWARD_ABI
+from tools.abi import GROUPED_FWD_ABI
 
 from .grouped_mmq_fwd_lowering import (
     GroupedForwardLoweringContext,
@@ -71,7 +71,7 @@ class GroupedForwardKernelWriterAssembly(AssemblyKernelWriter):
             ),
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
-            abi=GROUPED_FORWARD_ABI,
+            abi=GROUPED_FWD_ABI,
             description=(
                 f"GGTensile grouped {quant_type} MMQ forward, serial GEMM "
                 f"ownership, fixed Q8_1 {contract.activation_layout} producer"

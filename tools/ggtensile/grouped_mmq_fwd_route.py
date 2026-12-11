@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar, Protocol
 
-from tools.mmq_abi import GROUPED_FORWARD_ABI
+from tools.abi import GROUPED_FWD_ABI
 
 from .grouped_mmq_fwd_spec import GroupedRouteState
 from .kernel_writer_assembly import Assembly, RegisterAssignment
@@ -77,7 +77,7 @@ class GroupedRouteEmitter:
 
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         scalar = self.registers
-        abi = GROUPED_FORWARD_ABI
+        abi = GROUPED_FWD_ABI
         asm.comment(f"Load the routed {abi.segment_size}-byte grouped forward ABI.")
         for pointer, argument_name in (
             (scalar.weights, "weights"),

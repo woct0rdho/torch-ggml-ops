@@ -1,6 +1,6 @@
 """Validation gates for fixed-group Q8_0 backward."""
 
-from tools.mmq_work_group_mapping import mapped_grid_extent, mapped_m_tile_count
+from tools.work_group_mapping import mapped_grid_extent, mapped_m_tile_count
 
 from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
 from .fixed_grouped_mmq_bwd_physical import derive_fixed_backward_physical_plan

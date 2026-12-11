@@ -17,12 +17,10 @@ _TOOLS = _ROOT / "tools/ggtensile"
 _SHARED = _ROOT / "tools"
 _VALIDATION = _TOOLS / "validation.py"
 _INSPECTION = _TOOLS / "inspection.py"
-_KERNEL_ABI = _SHARED / "mmq_abi.py"
+_KERNEL_ABI = _SHARED / "abi.py"
 _SHARED_RUNTIME_MODULES = (
-    _SHARED / "mmq_runtime.py",
-    _SHARED / "mmq_pair_runtime.py",
-    _SHARED / "mmq_hip_grouped_pair_fwd.py",
-    _SHARED / "mmq_hip_grouped_pair_bwd.py",
+    _SHARED / "direct_launcher.py",
+    _SHARED / "hip_runtime.py",
 )
 _ALL_LOWERING_MODULES = tuple(sorted(_TOOLS.glob("*lowering*.py")))
 _ALL_PHYSICAL_MODULES = tuple(sorted(_TOOLS.glob("*physical*.py")))

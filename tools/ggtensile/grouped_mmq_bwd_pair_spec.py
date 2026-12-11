@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
-from tools.mmq_work_group_mapping import (
+from tools.quant_formats import GGTENSILE_GROUPED_FORMATS
+from tools.work_group_mapping import (
     mapped_grid_extent,
     mapped_route_stride,
 )
@@ -59,7 +59,7 @@ class GroupedBackwardPairContract:
     def for_problem(
         cls, problem: GroupedBackwardPairProblem
     ) -> "GroupedBackwardPairContract":
-        quant_format = BACKWARD_QUANT_FORMATS.get(problem.quant_data_type)
+        quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
         assert problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"}
         assert quant_format is not None
         validate_grouped_backward_pair_problem(problem)
@@ -94,7 +94,7 @@ class GroupedBackwardPairContract:
 
     def ordinary(self, aggregate_rows: int) -> BackwardProblemContract:
         problem_size = ProblemSize(aggregate_rows, self.out_features, self.in_features)
-        quant_format = BACKWARD_QUANT_FORMATS[self.quant_type]
+        quant_format = GGTENSILE_GROUPED_FORMATS[self.quant_type]
         return BackwardProblemContract(
             problem_size,
             self.quant_type,
@@ -217,7 +217,7 @@ def validate_grouped_backward_pair_problem(problem: GroupedBackwardPairProblem) 
         problem.in_features,
     ):
         assert 0 < value <= _U32_MAX
-    quant_format = BACKWARD_QUANT_FORMATS[problem.quant_data_type]
+    quant_format = GGTENSILE_GROUPED_FORMATS[problem.quant_data_type]
     assert problem.in_features % quant_format.block_values == 0
     assert problem.out_features % 16 == 0
     packed_row_bytes = (

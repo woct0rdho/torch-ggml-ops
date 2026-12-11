@@ -4,6 +4,13 @@ from pathlib import Path
 
 import pytest
 
+from tools.abi import (
+    DENSE_FWD_ABI,
+    KernelAbi,
+    KernelArgument,
+    KernelArgumentKind,
+    KernelValueType,
+)
 from tools.ggtensile.digest import sha256_hex
 from tools.ggtensile.kernel_writer_assembly import (
     Assembly,
@@ -19,13 +26,6 @@ from tools.ggtensile.kernel_writer_assembly import (
     emit_scale_u32,
     write_assembly_source,
 )
-from tools.hip_module import (
-    KernelAbi,
-    KernelArgument,
-    KernelArgumentKind,
-    KernelValueType,
-)
-from tools.mmq_abi import ORDINARY_FORWARD_ABI
 
 
 def test_shared_assembly_primitives_and_source_write(tmp_path: Path) -> None:
@@ -33,7 +33,7 @@ def test_shared_assembly_primitives_and_source_write(tmp_path: Path) -> None:
     assembly.comment("shared")
     assembly.label(".LShared")
     assembly.inst("s_nop 0", "comment")
-    emit_pointer_kernarg_loads(assembly, 4, ORDINARY_FORWARD_ABI)
+    emit_pointer_kernarg_loads(assembly, 4, DENSE_FWD_ABI)
     emit_scale_u32(assembly, 0, 8, 1)
     emit_scale_u32(assembly, 2, 3, 4)
     emit_add_pointer(assembly, 6, 8, 10)

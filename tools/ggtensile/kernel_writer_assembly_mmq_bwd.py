@@ -1,4 +1,4 @@
-from tools.mmq_abi import ORDINARY_BACKWARD_ABI
+from tools.abi import DENSE_BWD_ABI
 
 from .kernel_writer_assembly import AssemblyKernelWriter, KernelEmissionPlan
 from .mmq_bwd_emission import BackwardDiagnosticMode
@@ -56,7 +56,7 @@ class BackwardKernelWriterAssembly(AssemblyKernelWriter):
             flat_workgroup_size=self.state.spec.geometry.num_threads,
             total_vgprs=self.physical.resources.vgprs,
             total_sgprs=self.physical.resources.sgprs,
-            abi=ORDINARY_BACKWARD_ABI,
+            abi=DENSE_BWD_ABI,
             description=description,
             lowering=emission,
         )

@@ -5,16 +5,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from setuptools import find_packages, setup
+from setuptools import setup
 from torch.utils import cpp_extension
 
 ROOT = Path(__file__).resolve().parent
 CSRC = ROOT / "csrc"
 PACKAGE_KERNEL_DIR = ROOT / "torch_ggml_ops" / "kernels" / "gfx1151"
 SOURCES = [
-    "csrc/mmq_hip.cu",
-    "csrc/mmq_bundle.cpp",
-    "csrc/mmq_bundle_loader.cpp",
+    "csrc/bundle.cpp",
+    "csrc/bundle_loader.cpp",
+    "csrc/extension.cu",
 ]
 HEADER_DEPENDENCIES = [
     path.relative_to(ROOT).as_posix()
@@ -48,7 +48,7 @@ _enable_ccache()
 class BuildExtension(cpp_extension.BuildExtension):
     def run(self) -> None:
         subprocess.run(
-            [sys.executable, "-m", "tools.mmq_deployment_bundle"],
+            [sys.executable, "-m", "tools.build_kernels", "--target", "public"],
             cwd=ROOT,
             check=True,
         )
@@ -59,12 +59,13 @@ class BuildExtension(cpp_extension.BuildExtension):
         built_kernel_dir.mkdir(parents=True, exist_ok=True)
         package_files = list(PACKAGE_KERNEL_DIR.glob("*.hsaco"))
         expected = {path.name for path in package_files}
-        for artifact in built_kernel_dir.iterdir():
+        for artifact in list(built_kernel_dir.iterdir()):
             if artifact.is_file() and artifact.name not in expected:
                 artifact.unlink()
+            elif artifact.is_dir():
+                shutil.rmtree(artifact, ignore_errors=True)
         for artifact in package_files:
             shutil.copy2(artifact, built_kernel_dir / artifact.name)
-        shutil.rmtree(built_kernel_dir / "hip_kernels", ignore_errors=True)
 
 
 stable_defines = [
@@ -78,7 +79,7 @@ setup(
     # path instead of installing an import hook that static analysis tools cannot follow. The
     # mapping must be `.`, because an empty string is taken as the egg base by `egg_info`.
     package_dir={"": "."},
-    packages=find_packages(exclude=("tests", "tests.*")),
+    packages=["torch_ggml_ops"],
     ext_modules=[
         CUDAExtension(
             name="torch_ggml_ops._C",
@@ -94,6 +95,11 @@ setup(
         )
     ],
     cmdclass={"build_ext": BuildExtension},
-    package_data={"torch_ggml_ops": ["kernels/gfx1151/*.hsaco"]},
+    package_data={
+        "torch_ggml_ops": [
+            "_C.pyi",
+            "kernels/gfx1151/*.hsaco",
+        ]
+    },
     options={"bdist_wheel": {"py_limited_api": "cp310"}},
 )

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_work_group_mapping import mapped_grid_extent
+from tools.work_group_mapping import mapped_grid_extent
 
 from .family_registry import KernelAbiName, abi_for_instance
 from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem

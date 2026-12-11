@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tools.mmq_abi import GROUPED_FORWARD_ABI
+from tools.abi import GROUPED_FWD_ABI
 
 from .grouped_mmq_fwd_model import (
     GroupedForwardProblem,
@@ -48,8 +48,8 @@ def inspect_grouped_forward_artifact(
     assert global_function_symbols(readelf) == {kernel_name}
 
     expected_metadata = {
-        ".kernarg_segment_size": GROUPED_FORWARD_ABI.segment_size,
-        ".kernarg_segment_align": GROUPED_FORWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": GROUPED_FWD_ABI.segment_size,
+        ".kernarg_segment_align": GROUPED_FWD_ABI.segment_alignment,
         ".group_segment_fixed_size": state.physical_plan.resources.lds_bytes,
         ".private_segment_fixed_size": state.physical_plan.resources.private_bytes,
         ".max_flat_workgroup_size": (
@@ -66,7 +66,7 @@ def inspect_grouped_forward_artifact(
     for field, value in expected_metadata.items():
         assert kernel.get(field) == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == GROUPED_FORWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == GROUPED_FWD_ABI.metadata_arguments
 
     mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
     wmma_count = sum(

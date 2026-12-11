@@ -1,4 +1,4 @@
-from tools.mmq_abi import ORDINARY_FORWARD_ABI
+from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
     AssemblyKernelWriter,
@@ -59,7 +59,7 @@ class ForwardKernelWriterAssembly(AssemblyKernelWriter):
             flat_workgroup_size=self.state.num_threads,
             total_vgprs=self.state.resources.vgprs,
             total_sgprs=self.state.resources.sgprs,
-            abi=ORDINARY_FORWARD_ABI,
+            abi=DENSE_FWD_ABI,
             description=(
                 f"GGTensile {self.state.contract.quant_type} MMQ forward, fixed "
                 f"Q8_1 {self.state.contract.activation_layout} producer"

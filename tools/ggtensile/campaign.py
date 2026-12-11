@@ -4,10 +4,9 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.mmq_quant_formats import (
-    BACKWARD_QUANT_FORMATS,
-    GROUPED_QUANT_FORMATS,
-    QUANT_FORMATS,
+from tools.quant_formats import (
+    GGTENSILE_FORWARD_FORMATS,
+    GGTENSILE_GROUPED_FORMATS,
 )
 
 from .family_registry import (
@@ -66,7 +65,11 @@ class CatalogEntry:
     @property
     def expected_physical_weight_shape(self) -> tuple[int, int]:
         size = self.problem_size
-        formats = {**QUANT_FORMATS, **GROUPED_QUANT_FORMATS, **BACKWARD_QUANT_FORMATS}
+        formats = {
+            **GGTENSILE_FORWARD_FORMATS,
+            **GGTENSILE_GROUPED_FORMATS,
+            **GGTENSILE_GROUPED_FORMATS,
+        }
         quant = formats[self.quant_data_type]
         return size.n, size.k // quant.block_values * quant.block_bytes
 

@@ -29,14 +29,6 @@ class RouteDistribution:
     profile: ExpertProfile
 
 
-def fitted_prior_distribution_for_rows(
-    prior: str | ExpertPrior, aggregate_rows: int
-) -> RouteDistribution:
-    return _distribution_from_profile(
-        profiles_for_routed_rows(prior, aggregate_rows, 1)[0]
-    )
-
-
 def fitted_prior_distributions_for_rows(
     prior: str | ExpertPrior,
     aggregate_rows: int,

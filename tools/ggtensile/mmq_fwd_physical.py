@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal, Protocol, TypeAlias
 
-from tools.mmq_quant_formats import Q8_1_F32_D4_BLOCK_BYTES
+from tools.quant_formats import Q8_1_F32_D4_BLOCK_BYTES
 
 from .kernel_writer_assembly import (
     DeterministicRegisterPlan,

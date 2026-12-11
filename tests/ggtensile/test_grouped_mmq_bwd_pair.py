@@ -7,6 +7,7 @@ from tests.ggtensile.grouped_backward_pair_fixtures import (
     GroupedBackwardPairTestSolutions,
     grouped_backward_pair_problem,
 )
+from tools.abi import GROUPED_PAIR_BWD_ABI
 from tools.ggtensile.family_registry import (
     instance_name,
     launch_for_instance,
@@ -39,7 +40,6 @@ from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.iq2_s_grid import iq2_s_grid_values
 from tools.ggtensile.kernel_instance import KernelInstance
 from tools.ggtensile.toolchain import Toolchain
-from tools.mmq_abi import GROUPED_BACKWARD_PAIR_ABI
 
 
 def _projection_policy(
@@ -518,8 +518,8 @@ def test_iq2_s_packed_negative_payload_identity() -> None:
 
 
 def test_backward_pair_abi_matches_specialized_launcher() -> None:
-    assert GROUPED_BACKWARD_PAIR_ABI.segment_size == 72
-    assert GROUPED_BACKWARD_PAIR_ABI.metadata_arguments == (
+    assert GROUPED_PAIR_BWD_ABI.segment_size == 72
+    assert GROUPED_PAIR_BWD_ABI.metadata_arguments == (
         ("first_grad_output", 0, 8, "global_buffer", "bf16"),
         ("second_grad_output", 8, 8, "global_buffer", "bf16"),
         ("first_packed_weight", 16, 8, "global_buffer", "struct"),

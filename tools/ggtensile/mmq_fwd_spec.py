@@ -5,11 +5,11 @@ from enum import Enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Literal, cast
 
-from tools.mmq_quant_formats import (
+from tools.quant_formats import (
+    GGTENSILE_FORWARD_FORMATS,
     Q8_1_D4_BLOCK_VALUES,
     Q8_1_F16_D4S4_BLOCK_BYTES,
     Q8_1_F32_D4_BLOCK_BYTES,
-    QUANT_FORMATS,
 )
 
 from .identity import (
@@ -437,7 +437,7 @@ class ForwardProblemContract:
 
     @classmethod
     def for_quant_type(cls, quant_type: str) -> "ForwardProblemContract":
-        traits = QUANT_FORMATS.get(quant_type)
+        traits = GGTENSILE_FORWARD_FORMATS.get(quant_type)
         assert traits is not None
         return cls(
             quant_type=quant_type,

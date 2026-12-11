@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_abi import (
-    GROUPED_FORWARD_PAIR_ABI,
-    GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
+from tools.abi import (
+    GROUPED_PAIR_FWD_ABI,
+    GROUPED_PAIR_FWD_ROW_TASK_ABI,
 )
 
 from .grouped_mmq_fwd_pair_physical import GroupedIQ2SPairScalarRegisterPlan
@@ -31,7 +31,7 @@ class GroupedPairRouteEmitter:
 
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         scalar = self.registers
-        abi = GROUPED_FORWARD_PAIR_ABI
+        abi = GROUPED_PAIR_FWD_ABI
         asm.comment(
             f"Load the paired {abi.segment_size}-byte grouped {self.quant_type} ABI."
         )
@@ -167,7 +167,7 @@ class GroupedPairRowTaskEmitter:
 
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         scalar = self.registers
-        abi = GROUPED_FORWARD_PAIR_ROW_TASK_ABI
+        abi = GROUPED_PAIR_FWD_ROW_TASK_ABI
         asm.comment(
             f"Load the paired {abi.segment_size}-byte grouped {self.quant_type} "
             "row-task ABI."

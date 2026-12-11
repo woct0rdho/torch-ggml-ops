@@ -4,17 +4,17 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from typing import cast
 
-from tools.hip_module import KernelAbi
-from tools.mmq_abi import (
-    FIXED_GROUPED_BACKWARD_ABI,
-    FIXED_GROUPED_FORWARD_ABI,
-    GROUPED_BACKWARD_ABI,
-    GROUPED_BACKWARD_PAIR_ABI,
-    GROUPED_FORWARD_ABI,
-    GROUPED_FORWARD_PAIR_ABI,
-    GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
-    ORDINARY_BACKWARD_ABI,
-    ORDINARY_FORWARD_ABI,
+from tools.abi import (
+    BATCHED_BWD_ABI,
+    BATCHED_FWD_ABI,
+    DENSE_BWD_ABI,
+    DENSE_FWD_ABI,
+    GROUPED_BWD_ABI,
+    GROUPED_FWD_ABI,
+    GROUPED_PAIR_BWD_ABI,
+    GROUPED_PAIR_FWD_ABI,
+    GROUPED_PAIR_FWD_ROW_TASK_ABI,
+    KernelAbi,
 )
 
 from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
@@ -550,17 +550,17 @@ def abi_for_instance(instance: KernelInstance) -> tuple[KernelAbiName, "KernelAb
     ):
         return (
             KernelAbiName.GroupedForwardPairRowTask,
-            GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
+            GROUPED_PAIR_FWD_ROW_TASK_ABI,
         )
     values = {
-        KernelFamily.OrdinaryForward: ORDINARY_FORWARD_ABI,
-        KernelFamily.OrdinaryBackward: ORDINARY_BACKWARD_ABI,
-        KernelFamily.GroupedForward: GROUPED_FORWARD_ABI,
-        KernelFamily.GroupedBackward: GROUPED_BACKWARD_ABI,
-        KernelFamily.GroupedForwardPair: GROUPED_FORWARD_PAIR_ABI,
-        KernelFamily.GroupedBackwardPair: GROUPED_BACKWARD_PAIR_ABI,
-        KernelFamily.FixedGroupedForward: FIXED_GROUPED_FORWARD_ABI,
-        KernelFamily.FixedGroupedBackward: FIXED_GROUPED_BACKWARD_ABI,
+        KernelFamily.OrdinaryForward: DENSE_FWD_ABI,
+        KernelFamily.OrdinaryBackward: DENSE_BWD_ABI,
+        KernelFamily.GroupedForward: GROUPED_FWD_ABI,
+        KernelFamily.GroupedBackward: GROUPED_BWD_ABI,
+        KernelFamily.GroupedForwardPair: GROUPED_PAIR_FWD_ABI,
+        KernelFamily.GroupedBackwardPair: GROUPED_PAIR_BWD_ABI,
+        KernelFamily.FixedGroupedForward: BATCHED_FWD_ABI,
+        KernelFamily.FixedGroupedBackward: BATCHED_BWD_ABI,
     }
     return KernelAbiName(instance.family.value), values[instance.family]
 

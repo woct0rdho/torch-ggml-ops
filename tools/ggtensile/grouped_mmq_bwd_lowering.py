@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_abi import GROUPED_BACKWARD_ABI
-from tools.mmq_work_group_mapping import mapped_route_stride, work_group_mapping_shift
+from tools.abi import GROUPED_BWD_ABI
+from tools.work_group_mapping import mapped_route_stride, work_group_mapping_shift
 
 from .grouped_mmq_bwd_physical import (
     GroupedBackwardPhysicalPlan,
@@ -323,7 +323,7 @@ class GroupedBackwardKernelLowering:
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.primary.registers
         route = self.physical.route
-        abi = GROUPED_BACKWARD_ABI
+        abi = GROUPED_BWD_ABI
         asm.comment(f"Load the routed {abi.segment_size}-byte grouped backward ABI.")
         emit_pointer_kernarg_loads(asm, r.kernarg, abi)
         for first, name in (

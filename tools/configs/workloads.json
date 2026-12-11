@@ -1,0 +1,726 @@
+{
+  "dense": [
+    {
+      "quant_type": "IQ4_NL",
+      "n": 2560,
+      "k": 640,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 512,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 2560,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 2560,
+      "k": 6144,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 6144,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 10240,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "IQ4_XS",
+      "n": 12288,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 2560,
+      "k": 640,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 6144,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 10240,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 12288,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 512,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 512,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 2048,
+      "k": 4096,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 2560,
+      "k": 6144,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 4096,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 6144,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 8192,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 10240,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 12288,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_0",
+      "n": 2560,
+      "k": 640,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 512,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 512,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 2048,
+      "k": 512,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 2048,
+      "k": 4096,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 2560,
+      "k": 6144,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 4096,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 6144,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 8192,
+      "k": 256,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 8192,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 10240,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q5_0",
+      "n": 2560,
+      "k": 640,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 512,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 512,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 2048,
+      "k": 512,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 2560,
+      "k": 6144,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 8192,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 248320,
+      "k": 2048,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 248320,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 512,
+      "k": 2048,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 512,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 640,
+      "k": 2560,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 2048,
+      "k": 4096,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 2560,
+      "k": 6144,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 8192,
+      "k": 2048,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q6_K",
+      "n": 248320,
+      "k": 2048,
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 256,
+      "k": 8192,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 512,
+      "k": 2048,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 512,
+      "k": 4096,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 1024,
+      "k": 4096,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 2048,
+      "k": 512,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 2048,
+      "k": 4096,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 2560,
+      "k": 640,
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 4096,
+      "k": 2048,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 4096,
+      "k": 8192,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 8192,
+      "k": 256,
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 32768,
+      "k": 1024,
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q8_0",
+      "n": 129280,
+      "k": 4096,
+      "families": [
+        "deepseek"
+      ]
+    }
+  ],
+  "batched": [
+    {
+      "quant_type": "Q8_0",
+      "groups": 8,
+      "n": 1024,
+      "k": 4096,
+      "rows": [
+        2048,
+        8192,
+        32768
+      ],
+      "families": [
+        "deepseek"
+      ]
+    }
+  ],
+  "grouped": [
+    {
+      "quant_type": "IQ2_S",
+      "n": 2048,
+      "k": 512,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen",
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "IQ2_XS",
+      "n": 2048,
+      "k": 512,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "IQ3_XXS",
+      "n": 2048,
+      "k": 512,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 640,
+      "k": 2560,
+      "experts": 512,
+      "rows": [
+        20480,
+        81920,
+        327680
+      ],
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 2560,
+      "k": 640,
+      "experts": 512,
+      "rows": [
+        20480,
+        81920,
+        327680
+      ],
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q2_K",
+      "n": 4096,
+      "k": 2048,
+      "experts": 256,
+      "rows": [
+        12288,
+        49152,
+        196608
+      ],
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q4_K",
+      "n": 2048,
+      "k": 512,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen"
+      ]
+    },
+    {
+      "quant_type": "Q5_K",
+      "n": 2048,
+      "k": 512,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen"
+      ]
+    }
+  ],
+  "grouped_pair": [
+    {
+      "quant_type": "IQ2_S",
+      "n": 512,
+      "k": 2048,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen",
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "IQ2_XS",
+      "n": 512,
+      "k": 2048,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "IQ2_XXS",
+      "n": 512,
+      "k": 2048,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen4-35b"
+      ]
+    },
+    {
+      "quant_type": "IQ2_XXS",
+      "n": 2048,
+      "k": 4096,
+      "experts": 256,
+      "rows": [
+        12288,
+        49152,
+        196608
+      ],
+      "families": [
+        "deepseek"
+      ]
+    },
+    {
+      "quant_type": "Q2_0",
+      "n": 640,
+      "k": 2560,
+      "experts": 512,
+      "rows": [
+        20480,
+        81920,
+        327680
+      ],
+      "families": [
+        "qwen3.8"
+      ]
+    },
+    {
+      "quant_type": "Q3_K",
+      "n": 512,
+      "k": 2048,
+      "experts": 256,
+      "rows": [
+        16384,
+        65536,
+        262144
+      ],
+      "families": [
+        "qwen"
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_quant_formats import GROUPED_QUANT_FORMATS, Q8_1_D4_BLOCK_VALUES
+from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, Q8_1_D4_BLOCK_VALUES
 
 from .grouped_mmq_fwd_model import (
     GroupedActivationStaging,
@@ -39,7 +39,7 @@ _U32_MAX = 0xFFFFFFFF
 
 
 def validate_grouped_forward_problem(problem: GroupedForwardProblem) -> None:
-    quant_format = GROUPED_QUANT_FORMATS.get(problem.quant_data_type)
+    quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
     assert quant_format is not None
     for value in (
         problem.aggregate_rows,
@@ -96,7 +96,7 @@ class GroupedForwardProblemContract:
     def for_problem(
         cls, problem: GroupedForwardProblem
     ) -> "GroupedForwardProblemContract":
-        quant_format = GROUPED_QUANT_FORMATS.get(problem.quant_data_type)
+        quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
         assert quant_format is not None
         validate_grouped_forward_problem(problem)
         return cls(

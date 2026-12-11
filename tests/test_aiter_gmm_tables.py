@@ -22,7 +22,7 @@ from tools.aiter_gmm_heuristics import (
     gmm_config,
     ptgmm_config,
 )
-from tools.mmq_deployment_cases import public_deployment_cases
+from tools.cases import all_cases
 from tools.workload_prior import (
     LEARNED_PRIOR_FOR_FAMILY,
     expert_prior_top_k,
@@ -53,9 +53,7 @@ CONFIG_FIELDS = frozenset(
         "num_stages",
     }
 )
-ROUTED_CASES = tuple(
-    case for case in public_deployment_cases() if case.operation.startswith("Grouped")
-)
+ROUTED_CASES = tuple(case for case in all_cases() if case.operation.is_routed)
 
 
 def gmm_shapes(hidden: int, inter: int) -> tuple[tuple[int, int, bool], ...]:
@@ -142,7 +140,7 @@ def installed(
 def _gmm_key(case) -> tuple[int, int, int, bool]:
     """AITER's `(m, k, n)` of the computed GEMM, with the backward letters swapped."""
 
-    forward = "Forward" in case.operation
+    forward = case.operation.is_forward
     return (
         case.rows,
         case.in_features if forward else case.out_features,
@@ -152,7 +150,7 @@ def _gmm_key(case) -> tuple[int, int, int, bool]:
 
 
 def _case_id(case) -> str:
-    return f"{case.operation}-{case.quant_type}-M{case.rows}"
+    return f"{case.operation.value}-{case.quant_type}-M{case.rows}"
 
 
 def test_every_routed_family_has_one_learned_law():

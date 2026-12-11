@@ -34,7 +34,8 @@ from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.kernel_instance import KernelInstance
 from tools.ggtensile.model import SchemaError
 from tools.ggtensile.toolchain import Toolchain
-from tools.mmq_runtime import GroupedForwardModule
+from tools.launch_plan import plan_for_ggtensile_instance
+from tools.schema import Operation
 
 
 def _instance(
@@ -718,17 +719,24 @@ def test_grouped_q4_k_rejects_inactive_solution_fields() -> None:
 
 
 def test_grouped_q4_k_launch_geometries_match_each_mechanism() -> None:
-    candidate = GroupedForwardModule.__new__(GroupedForwardModule)
-    candidate.state = _state(_key(35))
-    assert candidate._launch_configuration(4) == ((128, 4, 1), (32, 1, 1), 0)
-    decoded = GroupedForwardModule.__new__(GroupedForwardModule)
-    decoded.state = _state(
+    candidate = plan_for_ggtensile_instance(Operation.GROUPED_FWD, _key(35))
+    assert (candidate.grid(4), candidate.block, candidate.dynamic_shared_bytes) == (
+        (128, 4, 1),
+        (32, 1, 1),
+        0,
+    )
+    decoded = plan_for_ggtensile_instance(
+        Operation.GROUPED_FWD,
         _decoded_key(
             GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             aggregate_rows=35,
-        )
+        ),
     )
-    assert decoded._launch_configuration(4) == ((32, 4, 1), (128, 1, 1), 0)
+    assert (decoded.grid(4), decoded.block, decoded.dynamic_shared_bytes) == (
+        (32, 4, 1),
+        (128, 1, 1),
+        0,
+    )
 
 
 def test_grouped_q4_k_writer_emits_routed_abi_and_masks() -> None:

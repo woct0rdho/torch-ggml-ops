@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from tools.mmq_abi import ORDINARY_FORWARD_ABI
+from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
     Assembly,
@@ -67,7 +67,7 @@ class SignedInt8ForwardLowering:
         activation_row = registers.activation_row.first_register
 
         asm.comment("Load packed Q8_0, the Q8_1 F32_D4 workspace, and output pointers.")
-        emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, DENSE_FWD_ABI)
 
         asm.comment("Map one wave to an exact 16x16 output tile.")
         asm.inst(f"v_mov_b32 v{serial}, v0")
@@ -276,7 +276,7 @@ class SignedInt8ForwardLowering:
         activation_row = registers.activation_row.first_register
 
         asm.comment("Load the Q8_0, Q8_1 F32_D4, and output pointers.")
-        emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, DENSE_FWD_ABI)
         asm.comment("Flatten gfx11 packed workitem X/Y and retain wave ownership.")
         asm.inst(f"v_bfe_u32 v{wave}, v0, 10, 10")
         asm.inst(f"v_and_b32 v{lane}, 0x3ff, v0")
@@ -618,7 +618,7 @@ class SignedInt8ForwardLowering:
         paired_scale_reads = policy.scale_read == "PairedHoistedSecondBase"
 
         asm.comment("Load pointers for an exact small-M wave-N Q8 tile.")
-        emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, DENSE_FWD_ABI)
         asm.comment("Map four waves to sixteen output-feature rows each.")
         asm.inst(f"v_bfe_u32 v{wave}, v0, 10, 10")
         asm.inst(f"v_and_b32 v{lane}, 0x3ff, v0")
@@ -832,7 +832,7 @@ class SignedInt8ForwardLowering:
         weight_first = policy.stage_order == "WeightThenActivation"
 
         asm.comment("Load pointers for the HIP-shaped wave-N Q8 tile.")
-        emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, DENSE_FWD_ABI)
         asm.comment("Map each wave to sixteen output-feature rows.")
         asm.inst(f"v_bfe_u32 v{wave}, v0, 10, 10")
         asm.inst(f"v_and_b32 v{lane}, 0x3ff, v0")

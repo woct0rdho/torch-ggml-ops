@@ -5,10 +5,9 @@ import json
 from dataclasses import dataclass
 from enum import Enum
 
-from tools.mmq_quant_formats import (
-    BACKWARD_QUANT_FORMATS,
-    GROUPED_QUANT_FORMATS,
-    QUANT_FORMATS,
+from tools.quant_formats import (
+    GGTENSILE_FORWARD_FORMATS,
+    GGTENSILE_GROUPED_FORMATS,
 )
 
 from .schema import SchemaError, integer_tuple, strict_mapping, string
@@ -112,13 +111,17 @@ def problem_type_mapping(
     if quant_data_type not in _FAMILY_QUANT_TYPES[family]:
         raise ValueError(f"{family.value} does not implement {quant_data_type!r}")
     formats = (
-        GROUPED_QUANT_FORMATS
+        GGTENSILE_GROUPED_FORMATS
         if family
         in {
             KernelFamily.GroupedForward,
             KernelFamily.GroupedForwardPair,
         }
-        else (QUANT_FORMATS if family.is_forward else BACKWARD_QUANT_FORMATS)
+        else (
+            GGTENSILE_FORWARD_FORMATS
+            if family.is_forward
+            else GGTENSILE_GROUPED_FORMATS
+        )
     )
     quant = formats[quant_data_type]
     mapping: dict[str, object] = {

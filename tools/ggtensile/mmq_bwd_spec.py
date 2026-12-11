@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TypeVar
 
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, QuantFormat
-from tools.mmq_work_group_mapping import work_group_mapping_shift
+from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, QuantFormat
+from tools.work_group_mapping import work_group_mapping_shift
 
 from .model import ProblemSize
 from .schema import (
@@ -184,7 +184,7 @@ class BackwardMechanismContract:
 
 
 def backward_mechanism_contract(quant_type: str) -> BackwardMechanismContract:
-    assert quant_type in BACKWARD_QUANT_FORMATS
+    assert quant_type in GGTENSILE_GROUPED_FORMATS
     return BackwardMechanismContract(
         packed_load_grouping_values=(
             frozenset({PackedLoadGrouping.PerLane, PackedLoadGrouping.LanePair})
@@ -288,7 +288,7 @@ class BackwardProblemContract:
         return cls(
             problem_size=problem_size,
             quant_type=quant_type,
-            quant_format=BACKWARD_QUANT_FORMATS[quant_type],
+            quant_format=GGTENSILE_GROUPED_FORMATS[quant_type],
             mechanism=backward_mechanism_contract(quant_type),
         )
 

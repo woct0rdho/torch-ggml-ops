@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar
 
-from tools.mmq_abi import FIXED_GROUPED_FORWARD_ABI
+from tools.abi import BATCHED_FWD_ABI
 
 from .fixed_grouped_mmq_fwd_spec import DerivedFixedForwardState
 from .kernel_writer_assembly import (
@@ -94,18 +94,18 @@ class FixedGroupedQ8ForwardLowering:
         weight_scale_lds_address = state.physical.weight_scale_lds_address_vgpr
 
         asm.comment("Load the fixed-group Q8_0 pointers and scalar dimensions.")
-        emit_pointer_kernarg_loads(asm, self.KERNARG, FIXED_GROUPED_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, BATCHED_FWD_ABI)
         asm.inst(
             f"s_load_dword s{self.KERNARG + 6}, s[0:1], "
-            f"0x{FIXED_GROUPED_FORWARD_ABI.offset('tokens'):x}"
+            f"0x{BATCHED_FWD_ABI.offset('tokens'):x}"
         )
         asm.inst(
             f"s_load_dword s{self.KERNARG + 7}, s[0:1], "
-            f"0x{FIXED_GROUPED_FORWARD_ABI.offset('out_features'):x}"
+            f"0x{BATCHED_FWD_ABI.offset('out_features'):x}"
         )
         asm.inst(
             f"s_load_dwordx2 s[{self.KERNARG + 8}:{self.KERNARG + 9}], "
-            f"s[0:1], 0x{FIXED_GROUPED_FORWARD_ABI.offset('bytes_per_group'):x}"
+            f"s[0:1], 0x{BATCHED_FWD_ABI.offset('bytes_per_group'):x}"
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.comment("Map four waves to sixteen output-feature rows each.")

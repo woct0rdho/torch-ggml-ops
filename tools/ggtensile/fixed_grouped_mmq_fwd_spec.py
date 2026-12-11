@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import cast
 
-from tools.mmq_quant_formats import Q8_1_D4_BLOCK_VALUES, QUANT_FORMATS
+from tools.quant_formats import GGTENSILE_FORWARD_FORMATS, Q8_1_D4_BLOCK_VALUES
 
 from .fixed_grouped_mmq_fwd_model import (
     FixedForwardProblem,
@@ -38,7 +38,7 @@ _U32_MAX = 0xFFFFFFFF
 
 
 def validate_fixed_forward_problem(problem: FixedForwardProblem) -> None:
-    quant = QUANT_FORMATS.get(problem.quant_data_type)
+    quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
     assert quant is not None
     assert problem.quant_data_type == "Q8_0"
     for value in (
@@ -91,7 +91,7 @@ class FixedForwardProblemContract:
 
     @classmethod
     def for_problem(cls, problem: FixedForwardProblem) -> "FixedForwardProblemContract":
-        quant = QUANT_FORMATS.get(problem.quant_data_type)
+        quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
         assert quant is not None
         validate_fixed_forward_problem(problem)
         return cls(

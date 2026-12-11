@@ -93,7 +93,7 @@ A warp staging a backward tile reads 160 contiguous bytes (five 32-byte requests
 from torch_ggml_ops.mmb_prepack import prepack_experts, prepacked_bytes, unpack_iq2_s
 
 bank = prepack_experts(packed_bank, out_features=2048, in_features=512)
-assert bank.numel() == prepacked_bytes(experts, 2048, 512)   # same bytes
+assert bank.numel() == prepacked_bytes(experts, 2048, 512)  # same bytes
 assert unpack_iq2_s(bank[0], 2048, 512).equal(packed_bank[0])  # exact inverse
 ```
 

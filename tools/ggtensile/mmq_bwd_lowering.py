@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 
-from tools.mmq_abi import ORDINARY_BACKWARD_ABI
+from tools.abi import DENSE_BWD_ABI
 
 from .kernel_writer_assembly import (
     LoweringResult,
@@ -73,7 +73,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             asm.inst(f"s_mul_i32 s4, s4, {group_m}")
             asm.inst("s_add_u32 s2, s4, s2")
         kernarg = r.kernarg
-        emit_pointer_kernarg_loads(asm, kernarg, ORDINARY_BACKWARD_ABI)
+        emit_pointer_kernarg_loads(asm, kernarg, DENSE_BWD_ABI)
         self._emit_quant_constants(asm)
         self._emit_quant_codebook_stage(asm)
         self._defer_accumulator_zero(asm)

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from tools.abi import GROUPED_BWD_ABI
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
     instance_hash,
@@ -32,8 +33,8 @@ from tools.ggtensile.mmq_bwd_spec import (
 from tools.ggtensile.model import ProblemSize, ProblemType, SchemaError
 from tools.ggtensile.toolchain import Toolchain
 from tools.ggtensile.validation import validate_grouped_backward_solution
-from tools.mmq_abi import GROUPED_BACKWARD_ABI
-from tools.mmq_runtime import GroupedBackwardModule
+from tools.launch_plan import plan_for_ggtensile_instance
+from tools.schema import Operation
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
 _CATALOG_INSTANCE = (
@@ -594,8 +595,8 @@ def test_grouped_split64_route_ownership_is_format_neutral() -> None:
 
 def test_grouped_backward_runtime_launch_configuration_uses_typed_geometry() -> None:
     key = _key()
-    state = _state(key)
-    assert GroupedBackwardModule._launch_configuration_for_state(state, 7) == (
+    plan = plan_for_ggtensile_instance(Operation.GROUPED_BWD, key)
+    assert (plan.grid(7), plan.block, plan.dynamic_shared_bytes) == (
         (4, 7, 1),
         (32, 4, 1),
         0,
@@ -616,8 +617,8 @@ def test_grouped_backward_physical_plan_is_deterministic() -> None:
 
 
 def test_grouped_backward_abi_matches_specialized_launcher() -> None:
-    assert GROUPED_BACKWARD_ABI.segment_size == 56
-    assert GROUPED_BACKWARD_ABI.metadata_arguments == (
+    assert GROUPED_BWD_ABI.segment_size == 56
+    assert GROUPED_BWD_ABI.metadata_arguments == (
         ("grad_output", 0, 8, "global_buffer", "bf16"),
         ("packed_weight", 8, 8, "global_buffer", "struct"),
         ("grad_input", 16, 8, "global_buffer", "bf16"),

@@ -1,6 +1,6 @@
 """Assembly writer facade for fixed-group Q8_0 backward."""
 
-from tools.mmq_abi import FIXED_GROUPED_BACKWARD_ABI
+from tools.abi import BATCHED_BWD_ABI
 
 from .fixed_grouped_mmq_bwd_lowering import FixedGroupedQ8BackwardLowering
 from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
@@ -48,7 +48,7 @@ class FixedGroupedBackwardKernelWriterAssembly(AssemblyKernelWriter):
             flat_workgroup_size=geometry.num_threads,
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
-            abi=FIXED_GROUPED_BACKWARD_ABI,
+            abi=BATCHED_BWD_ABI,
             description="GGTensile fixed-group Q8_0 backward",
             lowering=emission,
         )

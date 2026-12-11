@@ -1,8 +1,8 @@
 """Assembly writer facade for paired grouped forward kernels."""
 
-from tools.mmq_abi import (
-    GROUPED_FORWARD_PAIR_ABI,
-    GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
+from tools.abi import (
+    GROUPED_PAIR_FWD_ABI,
+    GROUPED_PAIR_FWD_ROW_TASK_ABI,
 )
 
 from .grouped_mmq_fwd_pair_lowering_common import GroupedForwardPairLoweringContext
@@ -85,11 +85,7 @@ class GroupedForwardPairKernelWriterAssembly(AssemblyKernelWriter):
             ),
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
-            abi=(
-                GROUPED_FORWARD_PAIR_ROW_TASK_ABI
-                if row_tasks
-                else GROUPED_FORWARD_PAIR_ABI
-            ),
+            abi=(GROUPED_PAIR_FWD_ROW_TASK_ABI if row_tasks else GROUPED_PAIR_FWD_ABI),
             description=(
                 f"GGTensile paired grouped {quant_type} MMQ forward, K128 "
                 f"interleaved {ownership}, one fixed Q8_1 F32_D4 workspace"

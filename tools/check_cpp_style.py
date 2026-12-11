@@ -28,8 +28,8 @@ ROOT = Path(__file__).resolve().parents[1]
 CSRC = ROOT / "csrc"
 INDENT_WIDTH = 4
 SOURCE_PATTERNS = ("*.cuh", "*.h", "*.cpp", "*.cu")
-# `mmq_bundle_table.cuh` is generated from the typed inventory.
-GENERATED = ("mmq_bundle_table.cuh",)
+# `bundle_table.cuh` is generated from the typed inventory.
+GENERATED = ("bundle_table.cuh",)
 CONTROL_FLOW = re.compile(r"\b(if|else|for|while|switch|do)\b")
 CASE_LABEL = re.compile(r"^\s*(case\b.*|default)\s*:")
 DIRECTIVE = re.compile(r"^\s*#")

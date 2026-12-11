@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from enum import Enum
 
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, QuantFormat
+from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, QuantFormat
 
 from .mmq_bwd_spec import (
     BackwardKernelSpec,
@@ -127,7 +127,7 @@ class GroupedBackwardProblemContract:
         return cls(
             problem_size=problem_size,
             quant_type=quant_type,
-            quant_format=BACKWARD_QUANT_FORMATS[quant_type],
+            quant_format=GGTENSILE_GROUPED_FORMATS[quant_type],
         )
 
     @staticmethod
@@ -142,7 +142,7 @@ class GroupedBackwardProblemContract:
             if not 0 < value <= _U32_MAX:
                 raise SchemaError(f"grouped backward {name} must fit in a positive u32")
 
-        quant_format = BACKWARD_QUANT_FORMATS[quant_type]
+        quant_format = GGTENSILE_GROUPED_FORMATS[quant_type]
         if problem_size.k % quant_format.block_values:
             raise SchemaError(
                 "grouped backward K must contain complete packed-weight quant blocks"

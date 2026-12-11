@@ -6,12 +6,12 @@ from typing import Any
 
 import yaml
 
-from tools.mmq_abi import (
-    FIXED_GROUPED_BACKWARD_ABI,
-    FIXED_GROUPED_FORWARD_ABI,
-    GROUPED_BACKWARD_ABI,
-    ORDINARY_BACKWARD_ABI,
-    ORDINARY_FORWARD_ABI,
+from tools.abi import (
+    BATCHED_BWD_ABI,
+    BATCHED_FWD_ABI,
+    DENSE_BWD_ABI,
+    DENSE_FWD_ABI,
+    GROUPED_BWD_ABI,
 )
 
 from .family_registry import instance_name
@@ -398,8 +398,8 @@ def _validate_metadata(
         raise TypeError("backward metadata requires derived state")
     physical = derive_backward_physical_plan(backward_state)
     expected = {
-        ".kernarg_segment_size": ORDINARY_BACKWARD_ABI.segment_size,
-        ".kernarg_segment_align": ORDINARY_BACKWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": DENSE_BWD_ABI.segment_size,
+        ".kernarg_segment_align": DENSE_BWD_ABI.segment_alignment,
         ".group_segment_fixed_size": physical.resources.lds_bytes,
         ".private_segment_fixed_size": physical.resources.private_bytes,
         ".max_flat_workgroup_size": backward_state.spec.geometry.num_threads,
@@ -413,7 +413,7 @@ def _validate_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == ORDINARY_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == DENSE_BWD_ABI.metadata_arguments
 
 
 def _validate_fixed_backward_metadata(
@@ -423,8 +423,8 @@ def _validate_fixed_backward_metadata(
     resources = state.physical.resources
     geometry = state.spec.compute.geometry
     expected = {
-        ".kernarg_segment_size": FIXED_GROUPED_BACKWARD_ABI.segment_size,
-        ".kernarg_segment_align": FIXED_GROUPED_BACKWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": BATCHED_BWD_ABI.segment_size,
+        ".kernarg_segment_align": BATCHED_BWD_ABI.segment_alignment,
         ".group_segment_fixed_size": resources.lds_bytes,
         ".private_segment_fixed_size": resources.private_bytes,
         ".max_flat_workgroup_size": geometry.num_threads,
@@ -438,7 +438,7 @@ def _validate_fixed_backward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == FIXED_GROUPED_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == BATCHED_BWD_ABI.metadata_arguments
 
 
 def _validate_grouped_backward_metadata(
@@ -447,8 +447,8 @@ def _validate_grouped_backward_metadata(
 ) -> None:
     physical = derive_grouped_backward_physical_plan(state)
     expected = {
-        ".kernarg_segment_size": GROUPED_BACKWARD_ABI.segment_size,
-        ".kernarg_segment_align": GROUPED_BACKWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": GROUPED_BWD_ABI.segment_size,
+        ".kernarg_segment_align": GROUPED_BWD_ABI.segment_alignment,
         ".group_segment_fixed_size": physical.primary.resources.lds_bytes,
         ".private_segment_fixed_size": physical.primary.resources.private_bytes,
         ".max_flat_workgroup_size": state.spec.compute.geometry.num_threads,
@@ -462,7 +462,7 @@ def _validate_grouped_backward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == GROUPED_BACKWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == GROUPED_BWD_ABI.metadata_arguments
 
 
 def _validate_forward_metadata(
@@ -472,8 +472,8 @@ def _validate_forward_metadata(
     kernel_spec = state.kernel_spec
     resources = state.resources
     expected = {
-        ".kernarg_segment_size": ORDINARY_FORWARD_ABI.segment_size,
-        ".kernarg_segment_align": ORDINARY_FORWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": DENSE_FWD_ABI.segment_size,
+        ".kernarg_segment_align": DENSE_FWD_ABI.segment_alignment,
         ".group_segment_fixed_size": resources.lds_bytes,
         ".private_segment_fixed_size": resources.private_bytes,
         ".max_flat_workgroup_size": (
@@ -491,7 +491,7 @@ def _validate_forward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == ORDINARY_FORWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == DENSE_FWD_ABI.metadata_arguments
 
 
 def _validate_fixed_forward_metadata(
@@ -500,8 +500,8 @@ def _validate_fixed_forward_metadata(
 ) -> None:
     resources = state.physical.resources
     expected = {
-        ".kernarg_segment_size": FIXED_GROUPED_FORWARD_ABI.segment_size,
-        ".kernarg_segment_align": FIXED_GROUPED_FORWARD_ABI.segment_alignment,
+        ".kernarg_segment_size": BATCHED_FWD_ABI.segment_size,
+        ".kernarg_segment_align": BATCHED_FWD_ABI.segment_alignment,
         ".group_segment_fixed_size": resources.lds_bytes,
         ".private_segment_fixed_size": resources.private_bytes,
         ".max_flat_workgroup_size": state.ordinary.num_threads,
@@ -515,7 +515,7 @@ def _validate_fixed_forward_metadata(
         actual = kernel.get(field)
         assert actual == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == FIXED_GROUPED_FORWARD_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == BATCHED_FWD_ABI.metadata_arguments
 
 
 def metadata_arguments(

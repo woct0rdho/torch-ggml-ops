@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from tools.mmq_quant_formats import QUANT_FORMATS
+from tools.quant_formats import GGTENSILE_FORWARD_FORMATS
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,7 @@ class FixedForwardProblem:
 
     @property
     def packed_row_bytes(self) -> int:
-        quant = QUANT_FORMATS[self.quant_data_type]
+        quant = GGTENSILE_FORWARD_FORMATS[self.quant_data_type]
         assert self.in_features % quant.block_values == 0
         return self.in_features // quant.block_values * quant.block_bytes
 

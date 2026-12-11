@@ -1,21 +1,9 @@
-"""Audit the kernel column of every experiment record against the deployment.
+"""Audit the kernel column of every experiment record against the catalogs.
 
 Each `docs/experiment_hip/*.md` record carries a results table whose `Kernel`
-column names the body that produced each row. That symbol is a claim: the record
-says this problem is served by this kernel. The audit re-resolves every row
-through the deployment - the exact key for the dense and fixed-grouped families,
-the ordered routed rules for the grouped ones, and the MMB category for the
-prepacked records - and reports where the claim and the deployment disagree.
-
-A record also names an operation, and one record can cover several: the MMB
-record carries both directions in one table and a `MMB direction` column says
-which, so the row's direction cell picks the operation.
-
-A record is written while its campaign runs, so a disagreement is not
-automatically a defect: a row can be measured before the deployment is
-re-pointed. The audit exists to make the difference visible in one run, and
-`--strict` turns it into a failing check for a post-campaign pass. The pytest
-wrapper is `tests/test_doc_kernels.py`.
+column names the body that produced each row. The audit re-resolves every row
+through the canonical catalogs (`mmq:hip` and `mmb:hip`) and reports any
+disagreement.
 """
 
 import argparse
@@ -23,40 +11,34 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.mmb_kernels import select_mmb_kernel
-from tools.mmq_deployment_cases import public_deployment_cases
-from tools.mmq_hip_deployment import select_hip_kernel, select_routed_kernel
+from tools.catalogs import (
+    mmq_hip_all_keys,
+    select_mmb_hip_entry,
+    select_mmq_hip_symbol,
+    workload_for,
+)
+from tools.schema import MMB_HIP, MMQ_HIP, Category, Operation
 
 DOCS = Path(__file__).resolve().parents[1] / "docs/experiment_hip"
 
-# Record stem -> operation. The routed families carry the projection count in
-# their table shape cell, so they are resolved from the routed rules.
-OPERATIONS = {
-    "grouped_mmq_fwd_fixed": "FixedGroupedForward",
-    "grouped_mmq_bwd_fixed": "FixedGroupedBackward",
-    "grouped_mmq_fwd_pair": "GroupedForwardPair",
-    "grouped_mmq_bwd_pair": "GroupedBackwardPair",
-    "grouped_mmq_fwd": "GroupedForward",
-    "grouped_mmq_bwd": "GroupedBackward",
-    "mmq_fwd": "OrdinaryForward",
-    "mmq_bwd": "OrdinaryBackward",
+OPERATIONS: dict[str, Operation] = {
+    "grouped_mmq_fwd_fixed": Operation.BATCHED_FWD,
+    "grouped_mmq_bwd_fixed": Operation.BATCHED_BWD,
+    "grouped_mmq_fwd_pair": Operation.GROUPED_PAIR_FWD,
+    "grouped_mmq_bwd_pair": Operation.GROUPED_PAIR_BWD,
+    "grouped_mmq_fwd": Operation.GROUPED_FWD,
+    "grouped_mmq_bwd": Operation.GROUPED_BWD,
+    "mmq_fwd": Operation.DENSE_FWD,
+    "mmq_bwd": Operation.DENSE_BWD,
 }
-ROUTED = {
-    "GroupedForward",
-    "GroupedForwardPair",
-    "GroupedBackward",
-    "GroupedBackwardPair",
-}
-# The MMB records cover both directions in one table, and the paired record's
-# table names the paired operations.
-MMB_OPERATIONS = {
+MMB_OPERATIONS: dict[str, dict[str, Operation]] = {
     "grouped_mmb": {
-        "forward": "GroupedForward",
-        "input gradient": "GroupedBackward",
+        "forward": Operation.GROUPED_FWD,
+        "input gradient": Operation.GROUPED_BWD,
     },
     "grouped_mmb_pair": {
-        "forward": "GroupedForwardPair",
-        "input gradient": "GroupedBackwardPair",
+        "forward": Operation.GROUPED_PAIR_FWD,
+        "input gradient": Operation.GROUPED_PAIR_BWD,
     },
 }
 DIRECTION_HEADER = "direction"
@@ -69,21 +51,12 @@ class DocumentedRow:
 
     kernel: str | None
     numbers: tuple[int, ...]
-    operation: str | None
-
-
-@dataclass(frozen=True)
-class Audit:
-    """The audit of every record, as data."""
-
-    records: tuple[str, ...]
-    same: int
-    problems: tuple["Disagreement", ...]
+    operation: Operation | None
 
 
 @dataclass(frozen=True)
 class Disagreement:
-    """One documented claim the deployment does not reproduce."""
+    """One documented claim the catalog does not reproduce."""
 
     record: str
     numbers: tuple[int, ...]
@@ -92,14 +65,23 @@ class Disagreement:
 
     def __str__(self) -> str:
         if self.deployed is None:
-            return f"   {self.numbers}: no deployed kernel"
+            return f"   {self.numbers}: no catalogued kernel"
         if self.documented is None:
             return f"   {self.numbers}: no documented kernel"
-        return f"   {self.numbers}: doc={self.documented} deployed={self.deployed}"
+        return f"   {self.numbers}: doc={self.documented} catalog={self.deployed}"
+
+
+@dataclass(frozen=True)
+class Audit:
+    """The audit of every record, as data."""
+
+    records: tuple[str, ...]
+    same: int
+    problems: tuple[Disagreement, ...]
 
 
 def record_family(name: str) -> tuple[str, str]:
-    """Return the record's family and its quant type."""
+    """Return the record's family stem and its quant type."""
 
     stem = name[: -len(".md")]
     quant = QUANT_RE.search(stem)
@@ -108,24 +90,19 @@ def record_family(name: str) -> tuple[str, str]:
     return stem[: quant.start()], quant.group(1).upper()
 
 
-def record_identity(name: str) -> tuple[str, str | None, str]:
-    """Return the category, operation and quant type a record file covers.
-
-    The operation is `None` when the record's table names it per row.
-    """
+def record_identity(name: str) -> tuple[Category, Operation | None, str]:
+    """Return the category, operation and quant type a record file covers."""
 
     family, quant_type = record_family(name)
     if family in MMB_OPERATIONS:
-        return "mmb", None, quant_type
+        return MMB_HIP, None, quant_type
     operation = OPERATIONS.get(family)
     if operation is None:
         raise ValueError(f"{name} has no known operation")
-    return "hip", operation, quant_type
+    return MMQ_HIP, operation, quant_type
 
 
 def _shape(cells: list[str]) -> tuple[int, ...] | None:
-    # A row label can carry parentheses of its own ("q_proj (output gate
-    # fused)"), so the shape cell is the one whose parenthesis opens on a digit.
     for cell in cells:
         if re.search(r"\(\s*\d", cell):
             return tuple(
@@ -173,49 +150,63 @@ def result_rows(path: Path) -> list[DocumentedRow]:
     return rows
 
 
-def deployed_symbol(
-    category: str, operation: str | None, quant: str, numbers: tuple[int, ...]
+def catalog_symbol(
+    category: Category,
+    operation: Operation | None,
+    quant: str,
+    numbers: tuple[int, ...],
 ) -> str | None:
-    """Return the kernel the deployment selects for one documented row."""
+    """Return the kernel the catalog selects for one documented row."""
 
     if operation is None:
         return None
-    if category == "mmb":
+    if category == MMB_HIP:
         rows, out_features, in_features = numbers[-3:]
         try:
-            # The MMB category splits a key's batch range across rows, so the
-            # documented row count picks the row exactly as the launch does.
-            return select_mmb_kernel(
+            return select_mmb_hip_entry(
                 operation, quant, out_features, in_features, rows
             ).symbol
         except ValueError:
             return None
-    if operation in ROUTED:
+    if operation.is_routed:
         rows, out_features, in_features = numbers[-3:]
         candidates = [
-            case
-            for case in public_deployment_cases()
-            if case.operation == operation
-            and case.quant_type == quant
-            and case.rows == rows
-            and {case.out_features, case.in_features} == {out_features, in_features}
+            key
+            for key in mmq_hip_all_keys()
+            if key.operation is operation
+            and key.quant_type == quant
+            and key.rows == rows
+            and {key.out_features, key.in_features} == {out_features, in_features}
         ]
-        # A family can carry both orientations of the same shapes (the Q2_0 gate
-        # and down projections are transposes of each other), so the documented
-        # orientation wins and the tolerant match is only a fallback.
         matches = [
-            case
-            for case in candidates
-            if (case.out_features, case.in_features) == (out_features, in_features)
+            key
+            for key in candidates
+            if (key.out_features, key.in_features) == (out_features, in_features)
         ] or candidates
         if len(matches) != 1:
             return None
-        case = matches[0]
-        return select_routed_kernel(
-            operation, quant, case.out_features, case.in_features, case.rows, 256
-        ).symbol
+        key = matches[0]
+        experts = workload_for(
+            operation, quant, key.out_features, key.in_features
+        ).experts
+        return select_mmq_hip_symbol(
+            operation,
+            quant,
+            key.rows,
+            key.out_features,
+            key.in_features,
+            route_entries=experts,
+        )
+    rows, out_features, in_features = numbers[-3:]
+    groups = (
+        workload_for(operation, quant, out_features, in_features).groups
+        if operation.is_batched
+        else 1
+    )
     try:
-        return select_hip_kernel(operation, quant, *numbers[-3:]).symbol
+        return select_mmq_hip_symbol(
+            operation, quant, rows, out_features, in_features, groups=groups
+        )
     except ValueError:
         return None
 
@@ -235,7 +226,7 @@ def audit() -> Audit:
         for row in rows:
             if len(row.numbers) < 3:
                 continue
-            symbol = deployed_symbol(
+            symbol = catalog_symbol(
                 category, row.operation or operation, quant, row.numbers
             )
             if symbol is not None and row.kernel is not None and row.kernel == symbol:
@@ -252,7 +243,7 @@ def main() -> int:
     parser.add_argument(
         "--strict",
         action="store_true",
-        help="exit non-zero when a documented kernel is not the deployed one",
+        help="exit non-zero when a documented kernel is not the catalogued one",
     )
     args = parser.parse_args()
 

@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_abi import FIXED_GROUPED_BACKWARD_ABI
-from tools.mmq_work_group_mapping import work_group_mapping_shift
+from tools.abi import BATCHED_BWD_ABI
+from tools.work_group_mapping import work_group_mapping_shift
 
 from .fixed_grouped_mmq_bwd_spec import DerivedFixedBackwardState
 from .kernel_writer_assembly import (
@@ -72,10 +72,10 @@ class FixedGroupedQ8BackwardLowering:
             asm.inst(f"s_add_u32 s2, s{offset}, s{registers.input_half}")
 
         asm.comment("Load fixed-group pointers and the packed-bank byte stride.")
-        emit_pointer_kernarg_loads(asm, registers.kernarg, FIXED_GROUPED_BACKWARD_ABI)
+        emit_pointer_kernarg_loads(asm, registers.kernarg, BATCHED_BWD_ABI)
         asm.inst(
             f"s_load_dword s{offset}, s[0:1], "
-            f"0x{FIXED_GROUPED_BACKWARD_ABI.offset('bytes_per_group'):x}"
+            f"0x{BATCHED_BWD_ABI.offset('bytes_per_group'):x}"
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
 

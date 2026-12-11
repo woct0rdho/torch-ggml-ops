@@ -1,5 +1,5 @@
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS, QUANT_FORMATS
-from tools.mmq_work_group_mapping import (
+from tools.quant_formats import GGTENSILE_FORWARD_FORMATS, GGTENSILE_GROUPED_FORMATS
+from tools.work_group_mapping import (
     mapped_grid_extent,
     mapped_m_tile_count,
     mapped_route_stride,
@@ -43,7 +43,7 @@ from .physical_resources import GFX1151_RESOURCE_CAPACITY
 
 
 def _validate_backward_problem_type(problem_type: ProblemType) -> None:
-    assert problem_type.quant_data_type in BACKWARD_QUANT_FORMATS
+    assert problem_type.quant_data_type in GGTENSILE_GROUPED_FORMATS
     expected = ProblemType.mmq_backward(problem_type.quant_data_type)
     for attribute in (
         "operation_type",
@@ -65,7 +65,7 @@ def validate_forward_solution(
 ) -> None:
     problem_type = ProblemType.mmq_forward(quant_type)
     supported_problem_types = {
-        ProblemType.mmq_forward(quant_type) for quant_type in QUANT_FORMATS
+        ProblemType.mmq_forward(quant_type) for quant_type in GGTENSILE_FORWARD_FORMATS
     }
     assert problem_type in supported_problem_types
     validate_forward_kernel_spec_record(
@@ -87,7 +87,7 @@ def validate_backward_spec_record(
     contract = BackwardProblemContract(
         problem_size,
         quant_type,
-        BACKWARD_QUANT_FORMATS[quant_type],
+        GGTENSILE_GROUPED_FORMATS[quant_type],
         backward_mechanism_contract(quant_type),
     )
     spec.validate(contract)

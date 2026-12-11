@@ -1,6 +1,6 @@
 """Assembly writer facade for the fixed-group Q8_0 forward ABI."""
 
-from tools.mmq_abi import FIXED_GROUPED_FORWARD_ABI
+from tools.abi import BATCHED_FWD_ABI
 
 from .fixed_grouped_mmq_fwd_lowering import (
     FixedForwardLoweringContext,
@@ -52,7 +52,7 @@ class FixedGroupedForwardKernelWriterAssembly(AssemblyKernelWriter):
             flat_workgroup_size=self.state.ordinary.num_threads,
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
-            abi=FIXED_GROUPED_FORWARD_ABI,
+            abi=BATCHED_FWD_ABI,
             description=("GGTensile fixed-group Q8_0 forward, Q8_1 F32_D4 activations"),
             lowering=LoweringResult(FixedGroupedQ8ForwardLowering(self.context).body()),
         )

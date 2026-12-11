@@ -1,7 +1,7 @@
 """Fused two-projection lowering for grouped MMQ backward."""
 
-from tools.mmq_abi import GROUPED_BACKWARD_PAIR_ABI
-from tools.mmq_work_group_mapping import mapped_route_stride, work_group_mapping_shift
+from tools.abi import GROUPED_PAIR_BWD_ABI
+from tools.work_group_mapping import mapped_route_stride, work_group_mapping_shift
 
 from .grouped_mmq_bwd_lowering import (
     GroupedBackwardTileAccess,
@@ -707,7 +707,7 @@ class GroupedBackwardPairKernelLowering:
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.compute.registers
         route = self.physical.scalar
-        abi = GROUPED_BACKWARD_PAIR_ABI
+        abi = GROUPED_PAIR_BWD_ABI
         asm.comment(f"Load the routed {abi.segment_size}-byte backward-pair ABI.")
         for register, name in (
             (r.kernarg, "first_grad_output"),

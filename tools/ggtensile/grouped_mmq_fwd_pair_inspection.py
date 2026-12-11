@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from tools.mmq_abi import (
-    GROUPED_FORWARD_PAIR_ABI,
-    GROUPED_FORWARD_PAIR_ROW_TASK_ABI,
+from tools.abi import (
+    GROUPED_PAIR_FWD_ABI,
+    GROUPED_PAIR_FWD_ROW_TASK_ABI,
 )
 
 from .grouped_mmq_fwd_pair_model import (
@@ -45,7 +45,7 @@ def inspect_grouped_forward_pair_artifact(
     row_tasks = (
         state.kernel_spec.route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
     )
-    abi = GROUPED_FORWARD_PAIR_ROW_TASK_ABI if row_tasks else GROUPED_FORWARD_PAIR_ABI
+    abi = GROUPED_PAIR_FWD_ROW_TASK_ABI if row_tasks else GROUPED_PAIR_FWD_ABI
     readelf = toolchain.readelf_output(code_object)
     disassembly = toolchain.disassembly_output(code_object)
     elf_metadata = metadata(readelf)

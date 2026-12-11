@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from tools.mmq_abi import GROUPED_BACKWARD_PAIR_ABI
+from tools.abi import GROUPED_PAIR_BWD_ABI
 
 from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
 from .grouped_mmq_bwd_pair_physical import (
@@ -51,8 +51,8 @@ def inspect_grouped_backward_pair_artifact(
     assert elf_value(readelf, "Flags").endswith("gfx1151")
     assert global_function_symbols(readelf) == {kernel_name}
     expected_metadata = {
-        ".kernarg_segment_size": GROUPED_BACKWARD_PAIR_ABI.segment_size,
-        ".kernarg_segment_align": GROUPED_BACKWARD_PAIR_ABI.segment_alignment,
+        ".kernarg_segment_size": GROUPED_PAIR_BWD_ABI.segment_size,
+        ".kernarg_segment_align": GROUPED_PAIR_BWD_ABI.segment_alignment,
         ".group_segment_fixed_size": resources.lds_bytes,
         ".private_segment_fixed_size": resources.private_bytes,
         ".max_flat_workgroup_size": state.kernel_spec.compute.geometry.num_threads,
@@ -65,7 +65,7 @@ def inspect_grouped_backward_pair_artifact(
     for field, value in expected_metadata.items():
         assert kernel.get(field) == value
     assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == GROUPED_BACKWARD_PAIR_ABI.metadata_arguments
+    assert metadata_arguments(kernel) == GROUPED_PAIR_BWD_ABI.metadata_arguments
 
     mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
     wmma_count = mnemonics.count("v_wmma_f32_16x16x16_bf16")

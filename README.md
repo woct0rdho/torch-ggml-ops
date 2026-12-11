@@ -1,6 +1,6 @@
 # torch-ggml-ops
 
-This package provides PyTorch bindings of GGML operators with quantized weights. Currently it provides dense MMQ, grouped MMQ, grouped MMQ pair (for fused gate-up), and fixed grouped (batched) MMQ. All ops support gradients on input activations. See https://github.com/woct0rdho/transformers5-qwen3.5-recipe for example usage.
+This package provides PyTorch bindings of GGML operators with quantized weights: dense MMQ, batched MMQ, grouped MMQ. All ops support gradients on input activations and `torch.compile(fullgraph=True)`. See https://github.com/woct0rdho/transformers5-qwen3.5-recipe for example usage.
 
 All ops support bf16 input activations.
 
@@ -14,22 +14,34 @@ The backward kernels are implemented with CK Tile, and it should be straightforw
 
 ## Installation
 
-The C++ extension uses Python 3.10 ABI3 and libtorch 2.10 stable ABI. It requires PyTorch >= 2.10 . Build the package with ROCm and PyTorch in the current environment, and install in place:
+The C++ extension uses Python 3.10 ABI3 and libtorch 2.10 stable ABI. It requires PyTorch >= 2.10 . Build the public kernel bundle with ROCm and PyTorch in the current environment, and install in place:
 
 ```bash
 pip install --no-build-isolation --no-deps -e .
 ```
 
-Currently my forked [transformers with GGUF quantizer](https://github.com/woct0rdho/transformers/tree/gguf) is required to run the tests. Install it, then run the tests:
+Build the full kernel bundle, including non-public kernels for testing and benchmarking:
+
+```bash
+python -m tools.build_kernels --target all
+```
+
+Run the test suite:
 
 ```bash
 pytest tests/
 ```
 
-Run GGTensile codegen line coverage test, which combines coverage from all test workers:
+Run the GGTensile codegen line coverage test, which combines coverage from all test workers:
 
 ```bash
 pytest tests/ggtensile -n 8 --cov=tools/ggtensile --cov-fail-under=100
+```
+
+Benchmark any two targets (`baseline`, `mmq:hip`, `mmq:ggtensile`, `mmb:hip`) on an operation:
+
+```bash
+python -m bench.benchmark --operation dense_fwd --target baseline --target mmq:ggtensile --model-family qwen --output /tmp/bench.json
 ```
 
 ## Expert distribution prior

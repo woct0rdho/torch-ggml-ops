@@ -1,6 +1,6 @@
 """Assembly writer facade for paired grouped MMQ backward kernels."""
 
-from tools.mmq_abi import GROUPED_BACKWARD_PAIR_ABI
+from tools.abi import GROUPED_PAIR_BWD_ABI
 
 from .grouped_mmq_bwd_pair_lowering import GroupedBackwardPairKernelLowering
 from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
@@ -58,7 +58,7 @@ class GroupedBackwardPairKernelWriterAssembly(AssemblyKernelWriter):
             flat_workgroup_size=compute.geometry.num_threads,
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
-            abi=GROUPED_BACKWARD_PAIR_ABI,
+            abi=GROUPED_PAIR_BWD_ABI,
             description=(
                 f"GGTensile fused grouped {self.state.contract.quant_type} "
                 "MMQ backward pair, "

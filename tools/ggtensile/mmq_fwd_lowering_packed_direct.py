@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import ClassVar, cast
 
-from tools.mmq_abi import ORDINARY_FORWARD_ABI
+from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
     Assembly,
@@ -48,7 +48,7 @@ class PackedScaleMinimumDirectLowering:
         asm.comment(
             "Load the exact packed-weight, Q8_1 F16_D4S4 workspace, and output pointers."
         )
-        emit_pointer_kernarg_loads(asm, self.KERNARG, ORDINARY_FORWARD_ABI)
+        emit_pointer_kernarg_loads(asm, self.KERNARG, DENSE_FWD_ABI)
 
         asm.comment("Map one wave to an exact 16x16 output tile.")
         asm.inst(f"v_mov_b32 v{registers.serial.first_register}, v0")

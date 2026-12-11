@@ -2,8 +2,8 @@
 
 from dataclasses import dataclass
 
-from tools.mmq_quant_formats import BACKWARD_QUANT_FORMATS
-from tools.mmq_work_group_mapping import (
+from tools.quant_formats import GGTENSILE_GROUPED_FORMATS
+from tools.work_group_mapping import (
     mapped_grid_extent,
     mapped_m_tile_count,
 )
@@ -35,7 +35,7 @@ def validate_fixed_backward_problem(problem: FixedBackwardProblem) -> None:
     ):
         assert 0 < value <= _U32_MAX
     assert problem.groups == 8
-    quant = BACKWARD_QUANT_FORMATS["Q8_0"]
+    quant = GGTENSILE_GROUPED_FORMATS["Q8_0"]
     assert problem.in_features % quant.block_values == 0
     assert problem.out_features % 16 == 0
     byte_counts = (
@@ -75,7 +75,7 @@ class FixedBackwardProblemContract:
         )
 
     def ordinary(self, tokens: int) -> BackwardProblemContract:
-        quant = BACKWARD_QUANT_FORMATS[self.quant_type]
+        quant = GGTENSILE_GROUPED_FORMATS[self.quant_type]
         return BackwardProblemContract(
             ProblemSize(tokens, self.out_features, self.in_features),
             self.quant_type,

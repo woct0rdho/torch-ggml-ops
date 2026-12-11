@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from rocisa import code  # ty: ignore[missing-module-member]
 
-from tools.mmq_abi import ORDINARY_FORWARD_ABI
+from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
     Assembly,
@@ -87,16 +87,15 @@ class Q6ScheduleEmitter:
         self.inst("s_clause", "0x2")
         self.inst(
             "s_load_b128",
-            f"s[12:15], s[0:1], 0x{ORDINARY_FORWARD_ABI.offset('packed_weight'):x}",
+            f"s[12:15], s[0:1], 0x{DENSE_FWD_ABI.offset('packed_weight'):x}",
         )
         self.inst(
             "s_load_b64",
-            f"s[16:17], s[0:1], 0x{ORDINARY_FORWARD_ABI.offset('output'):x}",
+            f"s[16:17], s[0:1], 0x{DENSE_FWD_ABI.offset('output'):x}",
         )
         self.inst(
             "s_load_b32",
-            "s22, s[0:1], "
-            f"0x{ORDINARY_FORWARD_ABI.offset('nrows_activation_padded'):x}",
+            f"s22, s[0:1], 0x{DENSE_FWD_ABI.offset('nrows_activation_padded'):x}",
         )
 
     def add_u64(self, address: Q6AddressAdd) -> None:
@@ -1334,7 +1333,7 @@ def _q6_initialize_epilogue_address_cursor(
 ) -> None:
     emitter.inst(
         "s_load_b32",
-        f"s4, s[0:1], 0x{ORDINARY_FORWARD_ABI.offset('nrows_weight'):x}",
+        f"s4, s[0:1], 0x{DENSE_FWD_ABI.offset('nrows_weight'):x}",
     )
     emitter.inst("s_lshl_b32", "s0, s2, 6")
     emitter.inst("s_waitcnt", "lgkmcnt(0)")

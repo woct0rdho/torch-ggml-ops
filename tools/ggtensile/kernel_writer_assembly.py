@@ -9,7 +9,7 @@ import rocisa
 from rocisa import code  # ty: ignore[missing-module-member]
 from rocisa.enum import SignatureValueKind  # ty: ignore[import-not-found]
 
-from tools.hip_module import KernelAbi, KernelArgumentKind
+from tools.abi import KernelAbi, KernelArgumentKind
 
 from .digest import sha256_hex
 
