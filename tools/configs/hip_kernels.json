@@ -1,5 +1,46 @@
 [
   {
+    "symbol": "batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64",
+    "config": "grouped_backward",
+    "kind": "batched_q8_0",
+    "quant_type": "Q8_0",
+    "out_features": 1024,
+    "in_features": 4096,
+    "threads": 128,
+    "n_tiles": 4,
+    "m_tiles": 3,
+    "min_waves": 2,
+    "lds_padding": 0,
+    "lds_swizzle": 16,
+    "lds_swizzle_grain": 4,
+    "groups": 8,
+    "stages": 2,
+    "k_stage": 32
+  },
+  {
+    "symbol": "batched_fwd_q8_0_g8_k4096_j64_full",
+    "config": "forward",
+    "kind": "batched",
+    "quant_type": "Q8_0",
+    "j": 64,
+    "nrows_weight": 0,
+    "blocks_per_weight_row": 16,
+    "groups": 8,
+    "mixed_j32_tails": false,
+    "mixed_q2_k": false,
+    "mixed_j32_rows": [
+      0,
+      0
+    ],
+    "full_i": false,
+    "full_j": false,
+    "prefetch_activation": false,
+    "compact_tile": false,
+    "hoisted_epilogue": false,
+    "tail_values": 0,
+    "table_decode": false
+  },
+  {
     "symbol": "dense_bwd_iq4_nl_pipea_nt64_ki64_mw2_pad8_prefetch",
     "config": "dense_backward",
     "quant_type": "IQ4_NL",
@@ -7,7 +48,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -20,10 +60,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_nl_pipea_nt64_ki64_mw2_sw16_prefetch_g0",
@@ -33,7 +72,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -46,10 +84,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_xs_pipea_nt64_ki64_mw2_pad8_prefetch",
@@ -59,7 +96,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -72,10 +108,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_xs_pipea_nt64_ki64_mw2_sw16_prefetch",
@@ -85,7 +120,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -98,10 +132,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_xs_pipea_nt64_ki64_mw2_sw8_prefetch",
@@ -111,7 +144,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -124,10 +156,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_xs_pipea_nt64_ki64_mw4_pad8_prefetch",
@@ -137,7 +168,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -150,10 +180,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_iq4_xs_pipea_nt64_ki64_mw4_sw16_prefetch",
@@ -163,7 +192,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -176,10 +204,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q2_0_mt128_full_pipea_nt64_ki64",
@@ -189,7 +216,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -202,10 +228,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_pad8",
@@ -215,7 +240,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -228,36 +252,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
-  },
-  {
-    "symbol": "dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_sw0_pad8",
-    "config": "dense_backward",
-    "quant_type": "Q2_0",
-    "n_tiles": 4,
-    "k_iteration": 64,
-    "group_m": 1,
-    "m_tiles_per_wave": 2,
-    "decoder_width": 16,
-    "prefetch_local": true,
-    "full_tiles": true,
-    "prefetch_packed": false,
-    "lds_padding": 8,
-    "vector_local_load": true,
-    "lds_swizzle_chunk": 0,
-    "pack_q5_quant_bytes": false,
-    "pack_q6_quant_bytes": false,
-    "exact_out_features": 0,
-    "exact_in_features": 0,
-    "active_waves": 4,
-    "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
-    "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q2_0_mt256_full_pipea_nt64_ki64_mw4_pad8",
@@ -267,7 +264,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -280,10 +276,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q3_k_pipea_nt64_ki64_mw2_pad8_prefetch",
@@ -293,7 +288,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -306,10 +300,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q3_k_pipea_nt64_ki64_mw2_sw16_prefetch",
@@ -319,7 +312,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -332,10 +324,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q3_k_pipea_nt64_ki64_mw4_pad8_prefetch",
@@ -345,7 +336,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -358,10 +348,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q3_k_pipea_nt64_ki64_mw4_sw16_prefetch",
@@ -371,7 +360,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -384,10 +372,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_0_pipea_nt64_ki64_mw2_pad8",
@@ -397,7 +384,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -410,10 +396,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_0_pipea_nt64_ki64_mw2_sw16",
@@ -423,7 +408,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -436,10 +420,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_0_pipea_nt64_ki64_mw2_sw16_g0",
@@ -449,7 +432,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -462,10 +444,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_mt128_nt128_ki32_full_sw16",
@@ -475,7 +456,6 @@
     "k_iteration": 32,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -488,10 +468,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8",
@@ -501,7 +480,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -514,10 +492,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_pad8_prefetch",
@@ -527,7 +504,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -540,10 +516,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16",
@@ -553,7 +528,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -566,10 +540,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw2_sw16_prefetch",
@@ -579,7 +552,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -592,10 +564,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw4_pad8_prefetch",
@@ -605,7 +576,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -618,10 +588,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q4_k_pipea_nt64_ki64_mw4_sw16_prefetch",
@@ -631,7 +600,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -644,10 +612,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_0_pipea_nt64_ki64_mw2_pad8",
@@ -657,7 +624,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -670,10 +636,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_0_pipea_nt64_ki64_mw2_sw16",
@@ -683,7 +648,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -696,10 +660,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_0_pipea_nt64_ki64_mw2_sw16_g0",
@@ -709,7 +672,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -722,10 +684,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_pad8",
@@ -735,7 +696,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -748,10 +708,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_mt128_full_pipea_nt64_ki64_mw2_sw16",
@@ -761,7 +720,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -774,10 +732,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipea_nt128_ki32_mw2_pad8",
@@ -787,7 +744,6 @@
     "k_iteration": 32,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -800,10 +756,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipea_nt64_ki64_mw2_pad8_prefetch",
@@ -813,7 +768,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -826,10 +780,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipea_nt64_ki64_mw4_pad8_prefetch",
@@ -839,7 +792,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -852,10 +804,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m128_s40",
@@ -865,7 +816,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -878,10 +828,9 @@
     "exact_in_features": 2560,
     "active_waves": 4,
     "split_k": 40,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m128_s40_k2048",
@@ -891,7 +840,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -904,10 +852,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 40,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m256_s80",
@@ -917,7 +864,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -930,10 +876,9 @@
     "exact_in_features": 2560,
     "active_waves": 4,
     "split_k": 80,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m256_s80_k2048",
@@ -943,7 +888,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -956,10 +900,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 80,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m64_s4",
@@ -969,7 +912,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -982,10 +924,9 @@
     "exact_in_features": 2560,
     "active_waves": 4,
     "split_k": 4,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q5_k_pipesplit_m64_s4_k2048",
@@ -995,7 +936,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1008,10 +948,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 4,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_mt256_full_nt64_ki64_mw4",
@@ -1021,7 +960,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1034,10 +972,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q6_k_pipe_nt64_ki64_mw4_sw16",
@@ -1047,7 +984,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1060,10 +996,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_pad8_prefetch",
@@ -1073,7 +1008,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1086,10 +1020,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16",
@@ -1099,7 +1032,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1112,10 +1044,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw2_sw16_prefetch",
@@ -1125,7 +1056,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1138,10 +1068,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw4_pad8_sw8_prefetch",
@@ -1151,7 +1080,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1164,10 +1092,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipea_nt64_ki64_mw4_sw16_prefetch",
@@ -1177,7 +1104,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1190,10 +1116,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipesplit_m128_s80",
@@ -1203,7 +1128,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1216,10 +1140,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 80,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipesplit_m256_s40",
@@ -1229,7 +1152,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1242,10 +1164,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 40,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q6_k_pipesplit_m64_s2",
@@ -1255,7 +1176,6 @@
     "k_iteration": 64,
     "group_m": 0,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1268,10 +1188,9 @@
     "exact_in_features": 2048,
     "active_waves": 4,
     "split_k": 2,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_exact_lm_head_splitk_m128_s16",
@@ -1281,7 +1200,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": false,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1294,10 +1212,9 @@
     "exact_in_features": 4096,
     "active_waves": 4,
     "split_k": 16,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_exact_lm_head_splitk_m256_s16",
@@ -1307,7 +1224,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": false,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1320,10 +1236,9 @@
     "exact_in_features": 4096,
     "active_waves": 4,
     "split_k": 16,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_exact_lm_head_splitk_m32_s4_full_aw2",
@@ -1333,7 +1248,6 @@
     "k_iteration": 16,
     "group_m": 0,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1346,10 +1260,9 @@
     "exact_in_features": 4096,
     "active_waves": 2,
     "split_k": 4,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_exact_lm_head_splitk_m512_s32",
@@ -1359,7 +1272,6 @@
     "k_iteration": 32,
     "group_m": 0,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": false,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1372,10 +1284,9 @@
     "exact_in_features": 4096,
     "active_waves": 4,
     "split_k": 32,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_exact_lm_head_splitk_m64_s4",
@@ -1385,7 +1296,6 @@
     "k_iteration": 16,
     "group_m": 0,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": false,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1398,10 +1308,9 @@
     "exact_in_features": 4096,
     "active_waves": 4,
     "split_k": 4,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_exact_n2560k640_g2_group_m2_padding8",
@@ -1411,7 +1320,6 @@
     "k_iteration": 32,
     "group_m": 2,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": false,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1424,10 +1332,9 @@
     "exact_in_features": 640,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": false,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": false,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 1
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt128_ki32_mw1_pad8",
@@ -1437,7 +1344,6 @@
     "k_iteration": 32,
     "group_m": 1,
     "m_tiles_per_wave": 1,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1450,10 +1356,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt128_ki32_mw2_pad8",
@@ -1463,7 +1368,6 @@
     "k_iteration": 32,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1476,10 +1380,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8",
@@ -1489,7 +1392,6 @@
     "k_iteration": 32,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1502,10 +1404,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki32_mw2_pad8_gm2",
@@ -1515,7 +1416,6 @@
     "k_iteration": 32,
     "group_m": 2,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1528,10 +1428,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_pad8",
@@ -1541,7 +1440,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1554,10 +1452,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16",
@@ -1567,7 +1464,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": false,
@@ -1580,10 +1476,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw2_sw16_prefetch",
@@ -1593,7 +1488,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 2,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1606,10 +1500,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_bwd_q8_0_pipea_nt64_ki64_mw4_sw16_prefetch",
@@ -1619,7 +1512,6 @@
     "k_iteration": 64,
     "group_m": 1,
     "m_tiles_per_wave": 4,
-    "decoder_width": 16,
     "prefetch_local": true,
     "full_tiles": true,
     "prefetch_packed": true,
@@ -1632,10 +1524,9 @@
     "exact_in_features": 0,
     "active_waves": 4,
     "split_k": 0,
-    "pipeline_tiles": true,
-    "pipeline_depth": 2,
     "prefetch_a_fragments": true,
-    "min_waves": 2
+    "min_waves": 2,
+    "stages": 2
   },
   {
     "symbol": "dense_fwd_iq4_nl_k640_j128_full",
@@ -1646,8 +1537,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1659,8 +1548,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
     "table_decode": false
   },
@@ -1673,8 +1560,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1686,8 +1571,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1700,8 +1583,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1713,8 +1594,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1727,8 +1606,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1740,8 +1617,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "fragment_activation": true
@@ -1755,8 +1630,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1768,8 +1641,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": true,
     "fragment_activation": true
@@ -1783,8 +1654,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1796,8 +1665,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
     "table_decode": false
   },
@@ -1810,8 +1677,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1823,8 +1688,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1837,8 +1700,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1850,8 +1711,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1864,8 +1723,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1877,8 +1734,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1891,8 +1746,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1904,8 +1757,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -1918,8 +1769,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1931,8 +1780,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
     "table_decode": false
   },
@@ -1945,8 +1792,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1958,8 +1803,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -1973,8 +1816,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -1986,8 +1827,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2001,8 +1840,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2014,8 +1851,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2029,8 +1864,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 1,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2042,8 +1875,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2057,8 +1888,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2070,8 +1899,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2085,8 +1912,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2098,8 +1923,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2113,8 +1936,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2126,8 +1947,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2141,8 +1960,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2154,8 +1971,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
     "table_decode": true
   },
@@ -2168,8 +1983,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2181,8 +1994,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2196,8 +2007,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2209,8 +2018,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2223,8 +2030,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2236,8 +2041,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2250,8 +2053,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2263,8 +2064,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2278,8 +2077,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2291,8 +2088,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2305,8 +2100,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2318,8 +2111,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2333,8 +2124,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2346,8 +2135,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2361,8 +2148,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2374,8 +2159,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2388,8 +2171,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2401,8 +2182,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": true,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2416,8 +2195,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2429,8 +2206,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": true,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2444,8 +2219,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2457,8 +2230,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": true,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2471,8 +2242,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2484,8 +2253,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": true,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2498,8 +2265,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 24,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2511,8 +2276,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": true,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2525,8 +2288,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 4,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2538,8 +2299,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2553,8 +2312,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2566,8 +2323,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2581,8 +2336,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 1,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2594,8 +2347,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2609,8 +2360,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2622,8 +2371,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2637,8 +2384,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2650,8 +2395,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -2664,8 +2407,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2677,8 +2418,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2692,8 +2431,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2705,8 +2442,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2720,8 +2455,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2733,8 +2466,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
     "table_decode": false,
     "staged_epilogue": true
@@ -2748,8 +2479,6 @@
     "nrows_weight": 0,
     "blocks_per_weight_row": 32,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -2761,8 +2490,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "staged_epilogue": true
@@ -2772,330 +2499,324 @@
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "IQ2_S",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_s_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_iq2_s_n512_k2048_mt256_nt64_s2_skip_g4",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "IQ2_S",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_s_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_iq2_xxs_n2048_k4096_mt128_nt64_s2_skip_g4_abar",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "IQ2_XXS",
+    "out_features": 2048,
+    "in_features": 4096,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_xxs_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt128_nt64_s2_skip_g4_abar",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "IQ2_XXS",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_xxs_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1,
-    "out_features": 512,
-    "in_features": 2048
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_iq2_xxs_n512_k2048_mt256_nt64_s2_skip_g4",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "IQ2_XXS",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_xxs_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1,
-    "out_features": 512,
-    "in_features": 2048
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_q2_0_n640_k2560_mt128_nt64_s2_skip_g4_mb3_abar",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "Q2_0",
+    "out_features": 640,
+    "in_features": 2560,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 3,
-    "decoder": "q2_0_sw4_g4",
+    "min_waves": 3,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_q2_0_n640_k2560_mt256_nt64_s2_skip_ki64_g4_mb3_abar",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "Q2_0",
+    "out_features": 640,
+    "in_features": 2560,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 3,
-    "decoder": "q2_0_sw4_g4",
+    "min_waves": 3,
     "stages": 2,
     "k_stage": 64,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 0,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_q2_0_n640_k2560_mt64_nt64_s2_skip_mb3_q2_0_sw4_g4_abar_pad8",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "Q2_0",
+    "out_features": 640,
+    "in_features": 2560,
     "threads": 64,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 3,
-    "decoder": "q2_0_sw4_g4",
+    "min_waves": 3,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 4,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_q3_k_n512_k2048_mt128_nt64_s2_skip_abar",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "Q3_K",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q3_k",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 8,
+    "lds_swizzle": 0,
+    "lds_swizzle_grain": 0,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_pair_task_q3_k_n512_k2048_mt256_nt64_s2_skip",
     "config": "grouped_backward",
     "kind": "pair_task",
     "quant_type": "Q3_K",
+    "out_features": 512,
+    "in_features": 2048,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q3_k",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": -1
+    "lds_padding": 8,
+    "lds_swizzle": 0,
+    "lds_swizzle_grain": 0,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_abar_pad8",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "IQ2_S",
+    "out_features": 2048,
+    "in_features": 512,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_s",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": false,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 16,
+    "lds_swizzle_grain": 0,
+    "skip_inactive": false
   },
   {
     "symbol": "grouped_bwd_row_task_iq2_s_n2048_k512_mt128_nt64_s2_iq2_s_abar_pad8_skip",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "IQ2_S",
+    "out_features": 2048,
+    "in_features": 512,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "iq2_s",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 16,
+    "lds_swizzle_grain": 0,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_q2_0_n2560_k640_mt256_nt64_s3_ki64_sw8_g4_abar",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q2_0",
+    "out_features": 2560,
+    "in_features": 640,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 3,
-    "decoder": "q2_0_sw8_g4",
+    "min_waves": 3,
     "stages": 3,
     "k_stage": 64,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 0
+    "lds_padding": 0,
+    "lds_swizzle": 8,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_q2_0_n2560_k640_mt64_nt64_s3_q2_0_sw8_g4_abar",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q2_0",
+    "out_features": 2560,
+    "in_features": 640,
     "threads": 64,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q2_0_sw8_g4",
+    "min_waves": 2,
     "stages": 3,
     "k_stage": 32,
-    "skip_inactive": false,
-    "a_before_barrier": true,
-    "lds_padding": 0
+    "lds_padding": 0,
+    "lds_swizzle": 8,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": false
   },
   {
     "symbol": "grouped_bwd_row_task_q2_k_n4096_k2048_mt128_nt64_s2_q2_k_g4_abar_pad8_skip",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q2_K",
+    "out_features": 4096,
+    "in_features": 2048,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q2_k_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 16,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_q4_k_n2048_k512_mt128_nt64_s2_q4_k_g4_abar_pad8_skip",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q4_K",
+    "out_features": 2048,
+    "in_features": 512,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q4_k_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 16,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_q5_k_n2048_k512_mt128_nt64_s2_q5_k_g4_abar_pad8_skip",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q5_K",
+    "out_features": 2048,
+    "in_features": 512,
     "threads": 128,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q5_k_g4",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": true,
-    "a_before_barrier": true,
-    "lds_padding": 8
+    "lds_padding": 8,
+    "lds_swizzle": 8,
+    "lds_swizzle_grain": 4,
+    "skip_inactive": true
   },
   {
     "symbol": "grouped_bwd_row_task_q5_k_n2048_k512_mt256_nt64_s2",
     "config": "grouped_backward",
     "kind": "row_task",
     "quant_type": "Q5_K",
+    "out_features": 2048,
+    "in_features": 512,
     "threads": 256,
     "n_tiles": 4,
     "m_tiles": 2,
-    "min_blocks": 2,
-    "decoder": "q5_k",
+    "min_waves": 2,
     "stages": 2,
     "k_stage": 32,
-    "skip_inactive": false,
-    "a_before_barrier": true,
-    "lds_padding": 0
-  },
-  {
-    "symbol": "grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64",
-    "config": "grouped_backward",
-    "kind": "batched_q8_0",
-    "quant_type": "Q8_0",
-    "threads": 128,
-    "n_tiles": 4,
-    "m_tiles": 3,
-    "min_blocks": 2,
-    "groups": 8
-  },
-  {
-    "symbol": "grouped_fwd_fixed_q8_0_g8_k4096_j64_full",
-    "config": "forward",
-    "kind": "batched",
-    "quant_type": "Q8_0",
-    "j": 64,
-    "nrows_weight": 0,
-    "blocks_per_weight_row": 16,
-    "groups": 8,
-    "bounded_tokens": false,
-    "rolled_q2": false,
-    "mixed_j32_tails": false,
-    "mixed_q2_k": false,
-    "mixed_j32_rows": [
-      0,
-      0
-    ],
-    "full_i": false,
-    "full_j": false,
-    "prefetch_activation": false,
-    "compact_tile": false,
-    "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
-    "tail_values": 0,
-    "table_decode": false
+    "lds_padding": 0,
+    "lds_swizzle": 8,
+    "lds_swizzle_grain": 0,
+    "skip_inactive": false
   },
   {
     "symbol": "grouped_fwd_pair_fast_row_task_iq2_s_n512_k2048_j64",
@@ -3106,8 +2827,6 @@
     "nrows_weight": 512,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3119,12 +2838,9 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_row_task_iq2_xxs_n512_k2048_j64",
@@ -3135,8 +2851,6 @@
     "nrows_weight": 512,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3148,12 +2862,9 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_row_task_q3_k_n512_k2048_j64",
@@ -3164,8 +2875,6 @@
     "nrows_weight": 512,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3177,12 +2886,9 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j64",
@@ -3193,8 +2899,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3206,12 +2910,9 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_serial_iq2_xxs_n2048_k4096_j80",
@@ -3222,8 +2923,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 16,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3235,12 +2934,9 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j128_frag_table",
@@ -3251,8 +2947,6 @@
     "nrows_weight": 640,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3264,13 +2958,10 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": true,
     "fragment_activation": true,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_pair_fast_serial_q2_0_n640_k2560_j64_j32_j16_frag_table",
@@ -3281,8 +2972,6 @@
     "nrows_weight": 640,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": true,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3294,14 +2983,11 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": true,
     "fragment_activation": true,
     "mixed_j16_tails": true,
-    "pair_bank": true,
-    "pair_bank_fast_x": true
+    "pair_bank": true
   },
   {
     "symbol": "grouped_fwd_serial_iq2_s_n2048_k512_j64",
@@ -3312,8 +2998,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3325,8 +3009,6 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3339,8 +3021,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": true,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3352,14 +3032,12 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false,
     "fragment_activation": true
   },
   {
-    "symbol": "grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag",
+    "symbol": "grouped_fwd_serial_q2_0_n2560_k640_j64_j32_j16_frag_table",
     "config": "forward",
     "kind": "grouped_serial",
     "quant_type": "Q2_0",
@@ -3367,8 +3045,6 @@
     "nrows_weight": 2560,
     "blocks_per_weight_row": 3,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": true,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3380,10 +3056,8 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 128,
-    "table_decode": false,
+    "table_decode": true,
     "fragment_activation": true,
     "mixed_j16_tails": true
   },
@@ -3396,8 +3070,6 @@
     "nrows_weight": 640,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3409,8 +3081,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": true,
     "fragment_activation": true
@@ -3424,8 +3094,6 @@
     "nrows_weight": 640,
     "blocks_per_weight_row": 10,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": true,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3437,8 +3105,6 @@
     "prefetch_activation": false,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": true,
     "fragment_activation": true,
@@ -3453,8 +3119,6 @@
     "nrows_weight": 4096,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": true,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3466,8 +3130,6 @@
     "prefetch_activation": false,
     "compact_tile": true,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3480,8 +3142,6 @@
     "nrows_weight": 4096,
     "blocks_per_weight_row": 8,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": true,
     "mixed_j32_tails": false,
     "mixed_q2_k": true,
     "mixed_j32_rows": [
@@ -3493,8 +3153,6 @@
     "prefetch_activation": false,
     "compact_tile": true,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3507,8 +3165,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3520,8 +3176,6 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3534,8 +3188,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": true,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3547,8 +3199,6 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3561,8 +3211,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3574,8 +3222,6 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
@@ -3588,8 +3234,6 @@
     "nrows_weight": 2048,
     "blocks_per_weight_row": 2,
     "groups": 0,
-    "bounded_tokens": false,
-    "rolled_q2": false,
     "mixed_j32_tails": false,
     "mixed_q2_k": false,
     "mixed_j32_rows": [
@@ -3601,15 +3245,12 @@
     "prefetch_activation": true,
     "compact_tile": false,
     "hoisted_epilogue": false,
-    "wide_tile": false,
-    "pipeline_depth": 0,
     "tail_values": 0,
     "table_decode": false
   },
   {
     "symbol": "grouped_mmb_backward_iq2_s_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_backward_iq2_s_body",
     "quant_type": "IQ2_S",
     "pair": false,
     "forward": false,
@@ -3624,12 +3265,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_backward_iq2_xs_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_backward_iq2_xs_body",
     "quant_type": "IQ2_XS",
     "pair": false,
     "forward": false,
@@ -3644,12 +3284,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_backward_iq3_xxs_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_backward_iq3_xxs_body",
     "quant_type": "IQ3_XXS",
     "pair": false,
     "forward": false,
@@ -3664,12 +3303,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_forward_iq2_s_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_forward_iq2_s_body",
     "quant_type": "IQ2_S",
     "pair": false,
     "forward": true,
@@ -3684,12 +3322,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_forward_iq2_xs_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_forward_iq2_xs_body",
     "quant_type": "IQ2_XS",
     "pair": false,
     "forward": true,
@@ -3704,12 +3341,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_forward_iq3_xxs_n2048_k512",
     "config": "mmb",
-    "body": "grouped_mmb_forward_iq3_xxs_body",
     "quant_type": "IQ3_XXS",
     "pair": false,
     "forward": true,
@@ -3724,12 +3360,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_backward_iq2_s_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_backward_iq2_s_body",
     "quant_type": "IQ2_S",
     "pair": true,
     "forward": false,
@@ -3744,12 +3379,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_backward_iq2_xs_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_backward_iq2_xs_body",
     "quant_type": "IQ2_XS",
     "pair": true,
     "forward": false,
@@ -3764,12 +3398,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_backward_iq2_xxs_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_backward_iq2_xxs_body",
     "quant_type": "IQ2_XXS",
     "pair": true,
     "forward": false,
@@ -3784,12 +3417,11 @@
     "grain": 4,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_forward_iq2_s_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_forward_iq2_s_body",
     "quant_type": "IQ2_S",
     "pair": true,
     "forward": true,
@@ -3804,12 +3436,11 @@
     "grain": 2,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_forward_iq2_xs_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_forward_iq2_xs_body",
     "quant_type": "IQ2_XS",
     "pair": true,
     "forward": true,
@@ -3824,12 +3455,11 @@
     "grain": 2,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_forward_iq2_xs_n512_k2048_mt1",
     "config": "mmb",
-    "body": "grouped_mmb_pair_forward_iq2_xs_body",
     "quant_type": "IQ2_XS",
     "pair": true,
     "forward": true,
@@ -3844,12 +3474,11 @@
     "grain": 2,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_forward_iq2_xxs_n512_k2048",
     "config": "mmb",
-    "body": "grouped_mmb_pair_forward_iq2_xxs_body",
     "quant_type": "IQ2_XXS",
     "pair": true,
     "forward": true,
@@ -3864,12 +3493,11 @@
     "grain": 2,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   },
   {
     "symbol": "grouped_mmb_pair_forward_iq2_xxs_n512_k2048_mt1",
     "config": "mmb",
-    "body": "grouped_mmb_pair_forward_iq2_xxs_body",
     "quant_type": "IQ2_XXS",
     "pair": true,
     "forward": true,
@@ -3884,6 +3512,6 @@
     "grain": 2,
     "padding": 0,
     "a_all_k": true,
-    "waves_per_eu": 2
+    "min_waves": 2
   }
 ]

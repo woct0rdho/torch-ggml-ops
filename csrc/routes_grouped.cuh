@@ -18,6 +18,9 @@ inline int resolve_mmq_task_capacity(
     const int max_tasks =
         row_task_capacity_for(shape.rows, shape.num_groups, record.row_task_rows);
     STD_TORCH_CHECK(
+        max_tasks <= kMaxGroupedRoutes,
+        "grouped row-task capacity exceeds launch limit");
+    STD_TORCH_CHECK(
         record.row_task_capacity == 0 || max_tasks <= record.row_task_capacity,
         "grouped row-task capacity exceeds deployment bound");
     return max_tasks;
@@ -52,6 +55,7 @@ inline void launch_row_task_setup(
         int num_groups,
         int rows,
         int row_tile,
+        int task_capacity,
         hipStream_t stream) {
     bundle::launch_grouped_row_task_setup(
         static_cast<const std::int64_t *>(expert_indices.const_data_ptr()),
@@ -64,6 +68,7 @@ inline void launch_row_task_setup(
         num_groups,
         rows,
         row_tile,
+        task_capacity,
         stream);
 }
 
@@ -118,6 +123,7 @@ inline void grouped_mmq_launch(
             shape.num_groups,
             shape.rows,
             record.row_task_rows,
+            max_tasks,
             stream);
         bundle::launch_grouped_forward_row_tasks(
             record,
@@ -191,6 +197,7 @@ inline void grouped_mmq_grad_input_launch(
             shape.num_groups,
             shape.rows,
             record.row_task_rows,
+            max_tasks,
             stream);
         bundle::launch_grouped_backward_row_tasks(
             record,
@@ -282,6 +289,7 @@ inline void grouped_mmq_pair_launch(
             shape.num_groups,
             shape.rows,
             record.row_task_rows,
+            max_tasks,
             stream);
         bundle::launch_grouped_pair_forward_row_tasks(
             record,
@@ -390,6 +398,7 @@ inline void grouped_mmq_pair_grad_input_launch(
             shape.num_groups,
             shape.rows,
             record.row_task_rows,
+            max_tasks,
             stream);
         bundle::launch_grouped_pair_backward_row_tasks(
             record,
@@ -463,6 +472,7 @@ inline void grouped_mmb_prepacked_launch(
         shape.num_groups,
         shape.rows,
         shape.record->row_task_rows,
+        shape.task_capacity,
         stream);
     bundle::launch_grouped_mmb_single(
         *shape.record,
@@ -517,6 +527,7 @@ inline void grouped_mmb_prepacked_grad_input_launch(
         shape.num_groups,
         shape.rows,
         shape.record->row_task_rows,
+        shape.task_capacity,
         stream);
     bundle::launch_grouped_mmb_single(
         *shape.record,
@@ -581,6 +592,7 @@ inline void grouped_mmb_prepacked_pair_launch(
         shape.num_groups,
         shape.rows,
         shape.record->row_task_rows,
+        shape.task_capacity,
         stream);
     bundle::launch_grouped_mmb_pair_forward(
         *shape.record,
@@ -657,6 +669,7 @@ inline void grouped_mmb_prepacked_pair_grad_input_launch(
         shape.num_groups,
         shape.rows,
         shape.record->row_task_rows,
+        shape.task_capacity,
         stream);
     bundle::launch_grouped_mmb_pair_backward(
         *shape.record,

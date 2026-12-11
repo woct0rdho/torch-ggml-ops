@@ -10,9 +10,9 @@ This record covers the fixed-group Q8_0 forward kernel for gfx1151: eight indepe
 
 | Batch | Logical shape `(T,N,K)` | GGTensile TFLOPS | Speedup vs HIP | GGTensile kernel | HIP kernel |
 | --- | --- | ---: | ---: | --- | --- |
-| 1 | `8 x (2048,1024,4096)` | 31.298 | 2.2880x | `fixed_grouped_mmq_fwd_q8_0_t2048_n1024_k4096_80d2a010f2ca3571` | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
-| 4 | `8 x (8192,1024,4096)` | 30.189 | 2.2153x | `fixed_grouped_mmq_fwd_q8_0_t8192_n1024_k4096_da8fb61dcac7e099` | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
-| 16 | `8 x (32768,1024,4096)` | 31.120 | 2.2713x | `fixed_grouped_mmq_fwd_q8_0_t32768_n1024_k4096_716bf2d5468c5672` | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
+| 1 | `8 x (2048,1024,4096)` | 31.298 | 2.2880x | `fixed_grouped_mmq_fwd_q8_0_t2048_n1024_k4096_80d2a010f2ca3571` | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 4 | `8 x (8192,1024,4096)` | 30.189 | 2.2153x | `fixed_grouped_mmq_fwd_q8_0_t8192_n1024_k4096_da8fb61dcac7e099` | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 16 | `8 x (32768,1024,4096)` | 31.120 | 2.2713x | `fixed_grouped_mmq_fwd_q8_0_t32768_n1024_k4096_716bf2d5468c5672` | `batched_fwd_q8_0_g8_k4096_j64_full` |
 
 GGTensile is ahead on all 3 rows, with speedups from `2.215x` to `2.288x`. The HIP side reproduces its own record. The GGTensile side is the noisier arm and moves a few percent between runs, and it is also clock-sensitive: the same artifacts read 3.6-14% higher in the earlier recordings, which were taken in a faster clock state.
 

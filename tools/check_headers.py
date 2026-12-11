@@ -2,8 +2,6 @@
 
 Each header is compiled as its own translation unit so missing includes,
 missing `#pragma once`, or accidental include-order dependencies fail cleanly.
-Three vendored llama.cpp configuration fragments expand against macros defined
-in `mmq_core.cuh` and are skipped.
 """
 
 import argparse
@@ -26,13 +24,7 @@ STABLE_DEFINES = (
     "-DTORCH_TARGET_VERSION=0x020A000000000000",
     "-DTORCH_STABLE_ONLY",
 )
-DEVICE_PREFIXES = ("ck/", "mmb/", "vendor/", "generated/")
-DEVICE_HEADERS = ("mmq_core.cuh",)
-CONFIGURATION_FRAGMENTS = (
-    "vendor/llama_cpp/mmq-load-targets.cuh",
-    "vendor/llama_cpp/mmq-vec-dot-targets.cuh",
-    "vendor/llama_cpp/mmq-vec-dot-q2-k-rolled.cuh",
-)
+DEVICE_PREFIXES = ("common/", "mmq/", "mmb/", "generated/")
 INCLUDE_PATTERN = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.MULTILINE)
 
 
@@ -50,7 +42,7 @@ def relative(path: Path) -> str:
 
 
 def _is_device(rel: str) -> bool:
-    return rel.startswith(DEVICE_PREFIXES) or rel in DEVICE_HEADERS
+    return rel.startswith(DEVICE_PREFIXES)
 
 
 def _hipcxx_includes(hipcc: Path) -> list[str]:
@@ -136,9 +128,7 @@ def _compile(
 
 
 def compile_problems(hipcc: Path, jobs: int) -> list[str]:
-    checked = [
-        path for path in sources() if relative(path) not in CONFIGURATION_FRAGMENTS
-    ]
+    checked = sources()
     hipcxx = _hipcxx_includes(hipcc)
     problems = []
     with tempfile.TemporaryDirectory() as directory:
@@ -200,11 +190,8 @@ def main() -> None:
     problems = find_problems(args.hipcc, args.jobs)
     if problems:
         raise SystemExit("header layout problems:\n" + "\n".join(problems))
-    checked = len(sources()) - len(CONFIGURATION_FRAGMENTS)
-    print(
-        f"{checked} self-contained translation units, "
-        f"{len(CONFIGURATION_FRAGMENTS)} configuration fragments skipped"
-    )
+    checked = len(sources())
+    print(f"{checked} self-contained translation units")
 
 
 if __name__ == "__main__":

@@ -45,6 +45,7 @@ void launch_grouped_row_task_setup(
         int num_groups,
         int rows,
         int row_tile,
+        int task_capacity,
         hipStream_t stream);
 
 void launch_dense_forward(

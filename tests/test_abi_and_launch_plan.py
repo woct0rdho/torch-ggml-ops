@@ -46,7 +46,7 @@ def test_batched_bwd_hip_launch_geometry_matches_fixed_kernel_contract() -> None
     key = ProblemKey(Operation.BATCHED_BWD, "Q8_0", 2048, 1024, 4096, groups=8)
     resolved = select_kernel(key, MMQ_HIP)
     plan = resolved.plan
-    assert plan.symbol == "grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64"
+    assert plan.symbol == "batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64"
     assert plan.block == (128, 1, 1)
     assert plan.grid() == (64, 11, 8)
 

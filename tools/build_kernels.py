@@ -34,7 +34,12 @@ from tools.bundle_codegen import (
 from tools.ggtensile.family_registry import writer_for_instance
 from tools.ggtensile.toolchain import Toolchain
 from tools.hip_runtime import ARCH, build_kernel_dir, package_kernel_dir
-from tools.hip_wrapper_codegen import render_wrapper
+from tools.hip_wrapper_codegen import (
+    ForwardConfig,
+    ForwardKind,
+    MmbConfig,
+    render_wrapper,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 CSRC = ROOT / "csrc"
@@ -51,6 +56,7 @@ HIPCC_FLAGS = (
     "-std=c++17",
     "-fuse-cuid=none",
     "-mcode-object-version=5",
+    "-mno-wavefrontsize64",
     f"--offload-arch={ARCH}",
 )
 
@@ -63,16 +69,30 @@ def _discover_hipcc(explicit: Path | None) -> Path:
     return selected
 
 
-_DEVICE_HEADER_PREFIXES = ("mmq_core.cuh", "ck/", "mmb/", "vendor/")
+_HEADER_FAMILIES: dict[str, tuple[str, ...]] = {
+    "common": ("common/",),
+    "mmq": ("common/", "mmq/"),
+    "mmb": ("common/", "mmb/"),
+}
 
 
-def _csrc_headers_digest() -> str:
+def _artifact_header_family(artifact: BundleArtifact) -> str:
+    assert artifact.hip_spec is not None
+    config = artifact.hip_spec.config
+    if isinstance(config, MmbConfig):
+        return "mmb"
+    if isinstance(config, ForwardConfig) and config.kind == ForwardKind.ROW_TASK_SETUP:
+        return "common"
+    return "mmq"
+
+
+def _csrc_headers_digest(prefixes: tuple[str, ...]) -> str:
     hasher = hashlib.sha256()
     headers = sorted(
         path
         for pattern in ("*.h", "*.cuh")
         for path in CSRC.rglob(pattern)
-        if path.relative_to(CSRC).as_posix().startswith(_DEVICE_HEADER_PREFIXES)
+        if path.relative_to(CSRC).as_posix().startswith(prefixes)
     )
     for path in headers:
         hasher.update(path.relative_to(ROOT).as_posix().encode())
@@ -201,29 +221,40 @@ def _prepare_tasks(
     *,
     hipcc_version: bytes,
     asm_version: bytes,
-    headers_digest: str,
+    header_digests: dict[str, str],
     toolchain: Toolchain,
-) -> list[tuple[BundleArtifact, Path, str]]:
-    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
-    tasks: list[tuple[BundleArtifact, Path, str]] = []
+    write_sources: bool = True,
+) -> list[tuple[BundleArtifact, Path | None, str]]:
+    if write_sources:
+        SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    tasks: list[tuple[BundleArtifact, Path | None, str]] = []
     for artifact in artifacts:
         if artifact.hip_spec is not None:
             source_text = render_wrapper(artifact.symbol, artifact.hip_spec.config)
-            source_path = SOURCE_DIR / f"{artifact.symbol}.cu"
-            if (
-                not source_path.is_file()
-                or source_path.read_text(encoding="utf-8") != source_text
-            ):
-                source_path.write_text(source_text, encoding="utf-8")
+            source_path: Path | None = None
+            if write_sources:
+                source_path = SOURCE_DIR / f"{artifact.symbol}.cu"
+                if (
+                    not source_path.is_file()
+                    or source_path.read_text(encoding="utf-8") != source_text
+                ):
+                    source_path.write_text(source_text, encoding="utf-8")
+            family = _artifact_header_family(artifact)
             key = _cache_key_hip(
-                artifact.symbol, source_text, hipcc_version, headers_digest
+                artifact.symbol, source_text, hipcc_version, header_digests[family]
             )
         else:
-            source_path = SOURCE_DIR / f"{artifact.symbol}.s"
-            writer_for_instance(artifact.ggtensile_instance, toolchain).write(
-                source_path
-            )
-            asm_text = source_path.read_text(encoding="utf-8")
+            asm_text = writer_for_instance(
+                artifact.ggtensile_instance, toolchain
+            ).source()
+            source_path = None
+            if write_sources:
+                source_path = SOURCE_DIR / f"{artifact.symbol}.s"
+                if (
+                    not source_path.is_file()
+                    or source_path.read_text(encoding="utf-8") != asm_text
+                ):
+                    source_path.write_text(asm_text, encoding="utf-8")
             key = _cache_key_ggtensile(artifact.symbol, asm_text, asm_version)
         tasks.append((artifact, source_path, key))
     return tasks
@@ -254,7 +285,6 @@ def _sync_public_package(
         dst = pkg_dir / artifact.filename
         src_bytes = src.read_bytes()
         if not dst.is_file() or dst.read_bytes() != src_bytes:
-            STAGING_PARENT.mkdir(parents=True, exist_ok=True)
             tmp = pkg_dir / f".{artifact.filename}.tmp"
             tmp.write_bytes(src_bytes)
             verify_code_object(tmp, artifact.symbol, readelf)
@@ -279,7 +309,7 @@ def _sync_public_package(
 def _check(
     artifacts: tuple[BundleArtifact, ...],
     public_artifacts: tuple[BundleArtifact, ...],
-    tasks: list[tuple[BundleArtifact, Path, str]],
+    tasks: list[tuple[BundleArtifact, Path | None, str]],
     *,
     target: str,
     readelf: Path,
@@ -349,13 +379,17 @@ def build_kernels(
 
     hipcc_version = _tool_version(hipcc_path)
     asm_version = _tool_version(toolchain.assembler)
-    headers_digest = _csrc_headers_digest()
+    header_digests = {
+        family: _csrc_headers_digest(prefixes)
+        for family, prefixes in _HEADER_FAMILIES.items()
+    }
     tasks = _prepare_tasks(
         artifacts,
         hipcc_version=hipcc_version,
         asm_version=asm_version,
-        headers_digest=headers_digest,
+        header_digests=header_digests,
         toolchain=toolchain,
+        write_sources=not check,
     )
 
     if check:
@@ -369,13 +403,15 @@ def build_kernels(
         return
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    to_build = [
-        task
-        for task in tasks
-        if force
-        or verify_reproducible
-        or not _is_cached(CACHE_DIR, task[0].symbol, task[2])
-    ]
+    to_build: list[tuple[BundleArtifact, Path, str]] = []
+    for artifact, source_path, key in tasks:
+        if (
+            force
+            or verify_reproducible
+            or not _is_cached(CACHE_DIR, artifact.symbol, key)
+        ):
+            assert source_path is not None
+            to_build.append((artifact, source_path, key))
     reused = len(tasks) - len(to_build)
 
     built_images: dict[str, bytes] = {}

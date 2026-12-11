@@ -122,8 +122,8 @@ So the f16 tile is really the producer project: an f16 (or k-major f16) activati
 
 ## Implementation sketch, if it is taken up
 
-- `csrc/ck/bf16_wmma.cuh`: add an f16 fragment and `wmma_f32_16x16x16_f16`, or templatise the existing pair on the element type.
-- `csrc/ck/mmq_backward.cuh`: templatise `backward_shared_b_tile`'s element type. The byte-level swizzle is unchanged.
+- `csrc/common/bf16_wmma.cuh`: add an f16 fragment and `wmma_f32_16x16x16_f16`, or templatise the existing pair on the element type.
+- `csrc/common/shared_tile.cuh`: templatise `shared_bf16_tile`'s element type. The byte-level swizzle is unchanged.
 - `csrc/mmb/grouped_mmb.cuh`: a format trait that produces `uint32_t` pairs of f16 (`v_cvt_pk_rtz_f16_f32`, or the subnormal-mantissa form), the A stream converted to f16, the epilogue's reciprocal scale for the backward.
 - `torch_ggml_ops/mmb_prepack.py`: unchanged, then extended only if the subnormal-mantissa decode wants the `d` field folded into the row.
 - Tests: keep the reference (the dequantised float product) and the existing `nrmse < 2.5e-3` gate. Add the range assertion above. The tile's dtype is internal, so a correct f16 tile should land at the same `nrmse` the bf16 tile does, `1.66e-3`.

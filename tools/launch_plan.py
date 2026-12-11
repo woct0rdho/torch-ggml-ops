@@ -68,6 +68,27 @@ class LaunchPlan:
         return (self.grid_x, dynamic_extent * self.grid_y_scale, self.grid_z)
 
 
+MAX_GRID_YZ = 65535
+MAX_DYNAMIC_SHARED_BYTES = 65536
+
+
+def _validate_launch_plan(plan: LaunchPlan) -> LaunchPlan:
+    if plan.grid_y_source is GridY.STATIC and plan.grid_y > MAX_GRID_YZ:
+        raise ValueError(
+            f"{plan.symbol} grid_y={plan.grid_y} exceeds HIP limit {MAX_GRID_YZ}"
+        )
+    if plan.grid_z > MAX_GRID_YZ:
+        raise ValueError(
+            f"{plan.symbol} grid_z={plan.grid_z} exceeds HIP limit {MAX_GRID_YZ}"
+        )
+    if plan.dynamic_shared_bytes > MAX_DYNAMIC_SHARED_BYTES:
+        raise ValueError(
+            f"{plan.symbol} dynamic_shared_bytes={plan.dynamic_shared_bytes} "
+            f"exceeds gfx1151 LDS limit {MAX_DYNAMIC_SHARED_BYTES}"
+        )
+    return plan
+
+
 def split_k_reduce_configuration(
     rows: int, in_features: int
 ) -> tuple[tuple[int, int, int], tuple[int, int, int], int]:
@@ -123,21 +144,18 @@ def plan_for_hip_config(
                     f"{symbol} requires out_features ({out_features}) divisible by "
                     f"{config.tile_i}"
                 )
-            if config.j_tiles > 1 and rows % (config.j * config.j_tiles):
-                raise ValueError(
-                    f"{symbol} serves {config.j_tiles} J tiles per workgroup, so "
-                    f"rows ({rows}) must be a multiple of {config.j * config.j_tiles}"
+            return _validate_launch_plan(
+                LaunchPlan(
+                    operation=operation,
+                    category=MMQ_HIP,
+                    symbol=symbol,
+                    grid_x=out_features // config.tile_i,
+                    grid_y=math.ceil(rows / config.j),
+                    grid_y_source=GridY.STATIC,
+                    grid_z=1,
+                    block=config.block,
+                    dynamic_shared_bytes=config.dynamic_shared_bytes,
                 )
-            return LaunchPlan(
-                operation=operation,
-                category=MMQ_HIP,
-                symbol=symbol,
-                grid_x=out_features // config.tile_i,
-                grid_y=math.ceil(rows / (config.j * config.j_tiles)),
-                grid_y_source=GridY.STATIC,
-                grid_z=1,
-                block=config.block,
-                dynamic_shared_bytes=config.dynamic_shared_bytes,
             )
 
         if config.kind is ForwardKind.BATCHED:
@@ -150,16 +168,18 @@ def plan_for_hip_config(
                     f"{symbol} requires out_features ({out_features}) divisible by "
                     f"{config.tile_i}"
                 )
-            return LaunchPlan(
-                operation=operation,
-                category=MMQ_HIP,
-                symbol=symbol,
-                grid_x=out_features // config.tile_i,
-                grid_y=math.ceil(rows / config.j),
-                grid_y_source=GridY.STATIC,
-                grid_z=config.groups,
-                block=config.block,
-                dynamic_shared_bytes=config.dynamic_shared_bytes,
+            return _validate_launch_plan(
+                LaunchPlan(
+                    operation=operation,
+                    category=MMQ_HIP,
+                    symbol=symbol,
+                    grid_x=out_features // config.tile_i,
+                    grid_y=math.ceil(rows / config.j),
+                    grid_y_source=GridY.STATIC,
+                    grid_z=config.groups,
+                    block=config.block,
+                    dynamic_shared_bytes=config.dynamic_shared_bytes,
+                )
             )
 
         if config.kind in (ForwardKind.GROUPED_SERIAL, ForwardKind.GROUPED_ROW_TASK):
@@ -168,24 +188,25 @@ def plan_for_hip_config(
                     f"{symbol} requires out_features ({out_features}) divisible by "
                     f"{config.tile_i}"
                 )
-            tile_count = out_features // config.tile_i
-            bank_planes = 2 if config.pair_bank and not config.pair_bank_fast_x else 1
-            if config.pair_bank_fast_x:
-                tile_count *= 2
+            tile_count = (2 if config.pair_bank else 1) * (
+                out_features // config.tile_i
+            )
             device_row_tasks = config.kind is ForwardKind.GROUPED_ROW_TASK
-            return LaunchPlan(
-                operation=operation,
-                category=MMQ_HIP,
-                symbol=symbol,
-                grid_x=tile_count,
-                grid_y=0,
-                grid_y_source=(
-                    GridY.TASK_CAPACITY if device_row_tasks else GridY.ROUTE_ENTRIES
-                ),
-                grid_z=bank_planes,
-                block=config.block,
-                dynamic_shared_bytes=config.dynamic_shared_bytes,
-                row_task_rows=config.j if device_row_tasks else 0,
+            return _validate_launch_plan(
+                LaunchPlan(
+                    operation=operation,
+                    category=MMQ_HIP,
+                    symbol=symbol,
+                    grid_x=tile_count,
+                    grid_y=0,
+                    grid_y_source=(
+                        GridY.TASK_CAPACITY if device_row_tasks else GridY.ROUTE_ENTRIES
+                    ),
+                    grid_z=1,
+                    block=config.block,
+                    dynamic_shared_bytes=config.dynamic_shared_bytes,
+                    row_task_rows=config.j if device_row_tasks else 0,
+                )
             )
 
         raise ValueError(f"{symbol} has non-compute forward kind {config.kind}")
@@ -241,6 +262,11 @@ def plan_for_hip_config(
                 ),
             )
         if config.group_m:
+            if config.full_tiles and m_blocks % config.group_m:
+                raise ValueError(
+                    f"{symbol} has full_tiles=True and group_m={config.group_m}, "
+                    f"which must divide m_blocks={m_blocks}"
+                )
             grid_x = config.group_m
             grid_y = n_blocks
             grid_z = math.ceil(m_blocks / config.group_m)
@@ -248,19 +274,26 @@ def plan_for_hip_config(
             grid_x = m_blocks
             grid_y = n_blocks
             grid_z = 1
-        return LaunchPlan(
-            operation=operation,
-            category=MMQ_HIP,
-            symbol=symbol,
-            grid_x=grid_x,
-            grid_y=grid_y,
-            grid_y_source=GridY.STATIC,
-            grid_z=grid_z,
-            block=(128, 1, 1),
-            dynamic_shared_bytes=0,
+        return _validate_launch_plan(
+            LaunchPlan(
+                operation=operation,
+                category=MMQ_HIP,
+                symbol=symbol,
+                grid_x=grid_x,
+                grid_y=grid_y,
+                grid_y_source=GridY.STATIC,
+                grid_z=grid_z,
+                block=(128, 1, 1),
+                dynamic_shared_bytes=0,
+            )
         )
 
     if isinstance(config, GroupedBackwardConfig):
+        if (out_features, in_features) != (config.out_features, config.in_features):
+            raise ValueError(
+                f"{symbol} is built for ({config.out_features}, {config.in_features}), "
+                f"not ({out_features}, {in_features})"
+            )
         if config.kind is GroupedBackwardKind.BATCHED_Q8_0:
             if config.groups != groups:
                 raise ValueError(
@@ -271,33 +304,37 @@ def plan_for_hip_config(
                     f"{symbol} requires in_features ({in_features}) divisible by "
                     f"{config.column_tile}"
                 )
-            return LaunchPlan(
-                operation=operation,
-                category=MMQ_HIP,
-                symbol=symbol,
-                grid_x=in_features // config.column_tile,
-                grid_y=math.ceil(rows / config.row_tile),
-                grid_y_source=GridY.STATIC,
-                grid_z=config.groups,
-                block=config.block,
-                dynamic_shared_bytes=0,
+            return _validate_launch_plan(
+                LaunchPlan(
+                    operation=operation,
+                    category=MMQ_HIP,
+                    symbol=symbol,
+                    grid_x=in_features // config.column_tile,
+                    grid_y=math.ceil(rows / config.row_tile),
+                    grid_y_source=GridY.STATIC,
+                    grid_z=config.groups,
+                    block=config.block,
+                    dynamic_shared_bytes=0,
+                )
             )
         if in_features % config.column_tile:
             raise ValueError(
                 f"{symbol} requires in_features ({in_features}) divisible by "
                 f"{config.column_tile}"
             )
-        return LaunchPlan(
-            operation=operation,
-            category=MMQ_HIP,
-            symbol=symbol,
-            grid_x=in_features // config.column_tile,
-            grid_y=0,
-            grid_y_source=GridY.TASK_CAPACITY,
-            grid_z=1,
-            block=config.block,
-            dynamic_shared_bytes=0,
-            row_task_rows=config.row_tile,
+        return _validate_launch_plan(
+            LaunchPlan(
+                operation=operation,
+                category=MMQ_HIP,
+                symbol=symbol,
+                grid_x=in_features // config.column_tile,
+                grid_y=0,
+                grid_y_source=GridY.TASK_CAPACITY,
+                grid_z=1,
+                block=config.block,
+                dynamic_shared_bytes=0,
+                row_task_rows=config.row_tile,
+            )
         )
 
     raise TypeError(f"cannot derive launch plan for {type(config).__name__}")

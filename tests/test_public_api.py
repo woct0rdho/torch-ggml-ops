@@ -452,3 +452,52 @@ def test_mmb_handles_non_tile_aligned_row_count() -> None:
     (grad_x,) = torch.autograd.grad(out, x, torch.ones_like(out))
     assert tuple(grad_x.shape) == (rows, 512)
     assert torch.isfinite(grad_x).all()
+
+
+def test_mmb_handles_sparse_routes_with_fewer_rows_than_groups() -> None:
+    # Exercises wave32-shuffle row_task_setup with >256 groups and empty entries
+    # (`rows < num_groups`) plus the exact `min(rows, num_groups)` capacity bound.
+    from torch_ggml_ops._contract import row_task_capacity
+
+    assert row_task_capacity(10, 300, 128) == 10
+    assert row_task_capacity(100, 4, 128) == 4
+    assert row_task_capacity(129, 1, 128) == 2
+    assert row_task_capacity(256, 2, 128) == 3
+
+    mmb_case = case_for_key(
+        ProblemKey(Operation.GROUPED_FWD, "IQ2_S", 16384, 2048, 512)
+    )
+    prepared = prepare_correctness_case(
+        mmb_case, device=torch.device("cuda"), family=mmb_case.families[0]
+    )
+    quant = int(prepared.tensor_types[0])
+    prepacked = torch_ggml_ops.prepack_mmb_weight(prepared.packed_weights[0], quant)
+
+    # 300 route entries (> 256 so row_task_setup executes multiple 256-group chunks),
+    # only 3 non-empty entries totaling 10 rows.
+    num_groups = 300
+    if prepacked.shape[0] < num_groups:
+        repeats = (num_groups + prepacked.shape[0] - 1) // prepacked.shape[0]
+        prepacked = prepacked.repeat(repeats, 1)[:num_groups].contiguous()
+    rows = 10
+    idx = torch.arange(num_groups, device="cuda", dtype=torch.int64)
+    counts = torch.zeros(num_groups, device="cuda", dtype=torch.int32)
+    counts[0] = 3
+    counts[150] = 2
+    counts[299] = 5
+    off = torch.cumsum(counts, dim=0, dtype=torch.int32)
+
+    x = torch.randn(rows, 512, device="cuda", dtype=torch.bfloat16, requires_grad=True)
+    out = torch_ggml_ops.grouped_mmb_prepacked(x, prepacked, idx, off, quant, 2048)
+    (grad_x,) = torch.autograd.grad(out, x, torch.ones_like(out))
+
+    # Compare against the same 3 active groups compacted without empty entries.
+    compact_idx = torch.tensor([0, 150, 299], device="cuda", dtype=torch.int64)
+    compact_off = torch.tensor([3, 5, 10], device="cuda", dtype=torch.int32)
+    x_ref = x.detach().clone().requires_grad_(True)
+    out_ref = torch_ggml_ops.grouped_mmb_prepacked(
+        x_ref, prepacked, compact_idx, compact_off, quant, 2048
+    )
+    (grad_ref,) = torch.autograd.grad(out_ref, x_ref, torch.ones_like(out_ref))
+    assert torch.equal(out, out_ref)
+    assert torch.equal(grad_x, grad_ref)

@@ -220,7 +220,7 @@ The kernel band there is `+/- 2.6 %`, so none of those rows could resolve a `1-3
 
 So the earlier "neutral" answer was the measurement band, not the epilogue: the staged write-back is worth `0.9-6.0 %` on this type and it now ships on every dense forward body, the hyper-connection one included. The instruction-bound argument still holds - the epilogue is a small share of the work - but the share is large enough to see once the clock and the comparison are honest. What is left is latency and occupancy - the body addresses `38,400 B` of dynamic LDS and runs three workgroups per WGP - which the tile and layout sweeps above already failed to move.
 
-The staged body stays in `csrc/mmq_core.cuh` behind `MMQ_EPILOGUE_STAGED` with its `staged_epilogue` catalog flag, because it is exact, bitwise identical and free at build time. The K256 hyper-connection body is the one deployed kernel that sets it.
+The staged body stays in `csrc/mmq/forward.cuh` behind `MmqForwardPolicy::staged_epilogue` with its `staged_epilogue` catalog flag, because it is exact, bitwise identical and free at build time. The K256 hyper-connection body is the one deployed kernel that sets it.
 
 ### Qwen4-35B-A3B hyper-connection `up` at K=256
 

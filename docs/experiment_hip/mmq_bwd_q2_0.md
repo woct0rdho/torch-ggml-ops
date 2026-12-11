@@ -16,7 +16,7 @@ Two properties of the type drive the kernels. Four 2-bit codes share one payload
 | Shared-expert gate/up | `(2048,640,2560)` | 34.679 | 1.616x | `dense_bwd_q2_0_mt256_full_pipea_nt64_ki64_mw4_pad8` |
 | Shared-expert gate/up | `(8192,640,2560)` | 37.710 | 1.390x | `dense_bwd_q2_0_mt256_full_pipea_nt64_ki64_mw4_pad8` |
 | Shared-expert gate/up | `(32768,640,2560)` | 37.954 | 1.351x | `dense_bwd_q2_0_mt256_full_pipea_nt64_ki64_mw4_pad8` |
-| Shared-expert down | `(2048,2560,640)` | 22.928 | 1.410x | `dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_sw0_pad8` |
+| Shared-expert down | `(2048,2560,640)` | 22.928 | 1.410x | `dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_pad8` |
 | Shared-expert down | `(8192,2560,640)` | 30.437 | 1.829x | `dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_pad8` |
 | Shared-expert down | `(32768,2560,640)` | 31.923 | 1.774x | `dense_bwd_q2_0_mt128_full_pipea_nt64_ki64_pad8` |
 | PLE key / GDN `in_proj_qkv` | `(2048,10240,2560)` | 30.265 | 1.292x | `dense_bwd_q2_0_mt128_full_pipea_nt64_ki64` |
@@ -28,41 +28,11 @@ Two properties of the type drive the kernels. Four 2-bit codes share one payload
 
 Backward shapes are written `(M,N,K)`, matching the weight's `(N,K) = (out_features, in_features)` in the table's `(M,N,K)` column. `_pad8` names the eight-word LDS padding. The unpadded variants hold 16 KiB rather than 18 KiB and admit a fourth resident workgroup per WGP.
 
-## Kernel implementation
-
-### Shared-tile body
-
-The first generation shares the `mt128_nt128_ki32_full` skeleton of the Q4_K, Q5_K and Q6_K records: a 128-thread workgroup, four waves, `n_tiles * 16` result columns, `k_iteration` contraction values per stage, and LDS-staged decoded weights. `WEIGHT_BLOCK_VALUES` resolves to `QK2_0` for this type.
-
-The decode has two forms. The generic form indexes the payload byte per value, `(qs[value >> 2] >> (2 * (value & 3))) & 0x03`, subtracts one from the code and scales by the block's fp16 `d`. The packed form, taken when the tile is eight result columns wide with a 32-value stage and a width-16 decoder, loads the four payload bytes covering its 16 values as one unaligned `uint32` and extracts the sixteen codes from it. The forward records' level table does not apply: the backward tile has no codebook, only the per-block scale, so a table would still need the scale multiply.
-
-### Pipelined body
-
-The second generation is `csrc/ck/mmq_backward_q2_0.cuh`, a Q2_0-only body that keeps the same tile geometry, decode and matrix work but holds two shared tiles and issues the decode of stage `s + 1` before the matrix work of stage `s`:
-
-```text
-decode(stage 0 -> tile 0); s_barrier;
-for stage in 0 .. stages - 1:
-    decode(stage + 1 -> tile[(stage + 1) & 1]);   // no barrier needed: tile is not read yet
-    multiply(tile[stage & 1]);
-    s_barrier;                                    // retires the decode, frees the other tile
-```
-
-That is one barrier per stage instead of two, and the decode's LDS stores and global loads are in flight under the current stage's matrix work instead of in front of it. The tile is also where the LDS budget goes, so the body is built in a padded and an unpadded flavour: `_pad8` keeps the decoded tile in sixteen-value-aligned banks, while the unpadded `_nt64_ki64` variant spends 16 KiB instead of 18 KiB and admits a fourth resident workgroup per WGP, which is what the four wide families deploy. Turning the LDS swizzle off is not an option: the decoded tile is written one column per thread at a stride of `k_iteration` values, and without the swizzle the same body measures `14.8 TFLOPS`.
-
-The body additionally double-buffers the activation fragments in registers: the sixteen bf16 cotangent values of k tile `k + 1` are issued before k tile `k`'s fragment loads and matrix work, so their global latency retires under that work rather than in front of it. The rotation costs `M_TILES_PER_WAVE` fragments of registers.
-
-## Resources
-
-| Body | LDS | VGPR | SGPR |
-| --- | ---: | ---: | ---: |
-| `_pipea_nt64_ki64` | 16 KiB | 130 | 18 |
-| `_pipea_nt64_ki64_sw0_pad8` | 18 KiB | 147 | 18 |
-| `_pipea_nt64_ki64_mw4_pad8` | 18 KiB | 216 | 18 |
-
-All are spill-free. The single-tile bodies use `120-232 VGPR` at `9-10 KiB` LDS.
-
 ## Optimization log
+
+### Pipelined tile and double-buffered activations
+
+The second generation (`csrc/mmq/backward_dense.cuh`) keeps the same tile geometry, decode and matrix work as the single-tile body, holds two shared tiles so decode of stage `s + 1` overlaps multiply of stage `s` with one barrier per stage, and double-buffers the activation fragments in registers. `_pad8` keeps the decoded tile padded by 8 bf16 values (`18 KiB` LDS), while the unpadded swizzled `_nt64_ki64` variant uses `16 KiB` LDS and admits a fourth resident workgroup per WGP. All three deployed bodies are spill-free (`_pipea_nt64_ki64`: 16 KiB LDS, 150 VGPR. `_pipea_nt64_ki64_pad8`: 18 KiB LDS, 140 VGPR. `_pipea_nt64_ki64_mw4_pad8`: 18 KiB LDS, 214 VGPR). The duplicate `_sw0_pad8` alias (identical to `_pad8`) was consolidated into `_pad8`.
 
 ### Decode, tile shape and padding
 

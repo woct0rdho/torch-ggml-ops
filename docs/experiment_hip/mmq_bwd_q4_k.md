@@ -154,7 +154,7 @@ One key did move. The `(8192,2048,512)` row takes the prefetched padded tile ins
 
 ## Kernel implementation
 
-Q4_K's payload is a 144-byte block: two 32-byte high planes, a 64-byte low plane and 16 bytes of scale metadata for `QK_K = 256` weights. The deployed bodies are the reusable pipelined tile (`csrc/ck/mmq_backward_pipelined.cuh`) on twenty-four of the thirty keys and the first redesign's padded `mt128_nt128_ki32_full_sw16` tile on the six whose shapes the pipelined screen did not cover.
+Q4_K's payload is a 144-byte block: two 32-byte high planes, a 64-byte low plane and 16 bytes of scale metadata for `QK_K = 256` weights. The deployed bodies are the reusable pipelined tile (`csrc/mmq/backward_dense.cuh`) on twenty-four of the thirty keys and the first redesign's padded `mt128_nt128_ki32_full_sw16` tile on the six whose shapes the pipelined screen did not cover.
 
 The pipelined tile runs a 128-thread workgroup, a 64-value contraction stage, `n_tiles = 4` result columns of 16 per wave, 128-row result blocks (`mw2`) or 256-row ones (`mw4`), two shared tiles with one barrier per stage, register double-buffered activation fragments, and either the width-16 cooperative decode or the prefetched `uint4` form.
 

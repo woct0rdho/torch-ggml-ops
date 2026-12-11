@@ -16,7 +16,7 @@ This record covers the gfx1151 HIP input-gradient backward kernels for IQ4_NL we
 
 ## Kernel implementation
 
-The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), the body the Q2_0, Q4_0, Q5_0, Q3_K, Q4_K, Q5_K and Q6_K records use: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments.
+The body is the reusable pipelined one (`csrc/mmq/backward_dense.cuh`), the body the Q2_0, Q4_0, Q5_0, Q3_K, Q4_K, Q5_K and Q6_K records use: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments.
 
 The codebook lookup is the same permute form the forward records deployed: three byte permutes select the low-half entry and three more select the high-half entry, and the fourth index bit picks between the halves, so eight indices resolve without a memory gather. The register form was moved out of the forward header into the shared decoder header so both directions use one definition. The forward call sites are unchanged apart from qualifying the name.
 

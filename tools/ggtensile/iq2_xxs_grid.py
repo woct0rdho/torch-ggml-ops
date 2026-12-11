@@ -14,11 +14,7 @@ _GRID_VALUE = re.compile(r"0x([0-9a-fA-F]{16})")
 
 def iq2_xxs_grid_values() -> tuple[int, ...]:
     header = (
-        Path(__file__).resolve().parents[2]
-        / "csrc"
-        / "vendor"
-        / "llama_cpp"
-        / "iq2_xxs_grid.cuh"
+        Path(__file__).resolve().parents[2] / "csrc" / "common" / "iq2_xxs_grid.cuh"
     )
     text = header.read_text(encoding="utf-8")
     declaration = _GRID_DECLARATION.search(text)

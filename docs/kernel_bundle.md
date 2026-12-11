@@ -9,7 +9,7 @@ The public compute path is exact-key only for MMQ (`dense`, `batched`, `grouped`
 ## Repository and package boundaries
 
 - `torch_ggml_ops/` - wheel-packaged runtime only: public API, autograd wrappers, MMB weight prepack/unpack, generated deployment tile/split-K records (`_deployment_records.py`), compiled `_C.abi3.so`, typing stub `_C.pyi`, and public `kernels/gfx1151/*.hsaco` artifacts. Never imports from `tools/`, `bench/`, or `tests/`.
-- `csrc/` - native C++ extension and device kernel headers: `extension.cu`, `validation.cuh`, `routes_dense.cuh`, `routes_grouped.cuh`, `bundle.{h,cpp}`, `bundle_loader.{h,cpp}`, generated `generated/bundle_table.cuh`, plus device headers (`mmq_core.cuh`, `ck/`, `mmb/`, `vendor/`).
+- `csrc/` - native C++ extension and device kernel headers: `extension.cu`, `validation.cuh`, `routes_dense.cuh`, `routes_grouped.cuh`, `bundle.{h,cpp}`, `bundle_loader.{h,cpp}`, generated `generated/bundle_table.cuh`, plus device headers (`common/`, `mmq/`, `mmb/`).
 - `tools/` - repo-only shared infrastructure (not packaged into wheels): canonical schema (`schema.py`), quant metadata (`quant_formats.py`), single-source-of-truth catalogs (`catalogs.py`, `configs/`), HIP wrapper codegen (`hip_wrapper_codegen.py`), GGTensile codegen (`ggtensile/`), unified launch geometry (`launch_plan.py`), kernel ABIs (`abi.py`), HIP runtime loader (`hip_runtime.py`), bundle codegen & cached builder (`bundle_codegen.py`, `build_kernels.py`), problem cases & synthetic inputs (`cases.py`, `case_data.py`), unified direct launcher (`direct_launcher.py`), external numerical oracle (`correctness.py`), test runner (`public_runner.py`), and linters/auditors (`check_headers.py`, `check_cpp_style.py`, `audit_doc_kernels.py`).
 - `bench/` - prepared-kernel benchmarking only (`benchmark.py`, `baseline.py`, `timing.py`). Depends only on `tools/`. Never imports from `tests/` and never performs correctness checks.
 - `tests/` - correctness, invariant, and codegen test suite. Never imports from `bench/`.
@@ -84,7 +84,7 @@ The extension registers only private, allocation-free native operators (`csrc/ex
 Workspace and task-bank formulas:
 - Dense and batched Q8_1 workspace: `input.numel() // 128 * 144` bytes.
 - Routed grouped Q8_1 workspace: `input.numel() // 128 * 144 + 128 * 144` bytes (includes the 128-block guard tail for fragment-activation loaders such as Q2_0).
-- Device row-task bank capacity: `ceil(rows / row_task_rows) + route_entries` (zero-length tensors when a grouped MMQ deployment uses serial ownership).
+- Device row-task bank capacity: `(rows - min(rows, route_entries)) // row_task_rows + min(rows, route_entries)` (zero-length tensors when a grouped MMQ deployment uses serial ownership).
 
 `csrc/validation.cuh` is the single authority for validating device placement, dtypes, contiguity, pointer alignment, ranks, shapes, route bounds, workspace/task sizes, and exact deployment membership before any GPU kernel launches. Native code never copies, repairs shapes, allocates tensors, or falls back to another kernel.
 
@@ -92,7 +92,7 @@ Workspace and task-bank formulas:
 
 Normalized configuration files under `tools/configs/` and `tools/ggtensile/configs/`:
 - `tools/configs/workloads.json` - model families, expert counts, group counts, and batch row sizes per problem shape.
-- `tools/configs/hip_kernels.json` - build specs for all 156 catalogued HIP kernels (142 MMQ + 14 MMB), maintained in strict 1:1 correspondence with symbols referenced by the HIP catalogs.
+- `tools/configs/hip_kernels.json` - build specs for all 155 catalogued HIP kernels (141 MMQ + 14 MMB), maintained in strict 1:1 correspondence with symbols referenced by the HIP catalogs.
 - `tools/configs/catalog_mmq_hip.json` - fastest `mmq:hip` kernel per exact shape (`dense`, `batched`) and per routed rule (`grouped`, `grouped_pair`).
 - `tools/configs/catalog_mmb_hip.json` - fastest `mmb:hip` kernel per `(operation, quant_type, n, k, m_min, m_max)`.
 - `tools/ggtensile/configs/mmq_*_catalog.json` - fastest `mmq:ggtensile` kernel per exact problem key.
@@ -101,7 +101,7 @@ Normalized configuration files under `tools/configs/` and `tools/ggtensile/confi
 
 ### Public bundle inventory
 
-The public wheel ships 262 independently loadable gfx1151 `.hsaco` code objects in `torch_ggml_ops/kernels/gfx1151/`:
+The public wheel ships 261 independently loadable gfx1151 `.hsaco` code objects in `torch_ggml_ops/kernels/gfx1151/`:
 
 | Artifact class | Count |
 | --- | ---: |
@@ -109,23 +109,23 @@ The public wheel ships 262 independently loadable gfx1151 `.hsaco` code objects 
 | Grouped row-task setup (`grouped_row_task_setup`) | 1 |
 | Dense split-K reduction (`dense_bwd_split_k_reduce`) | 1 |
 | GGTensile MMQ kernels (148 exact deployments) | 148 |
-| HIP MMQ kernels (serving 301 HIP-only exact deployments) | 95 |
+| HIP MMQ kernels (serving 301 HIP-only exact deployments) | 94 |
 | HIP prepacked MMB kernels (14 catalog entries) | 14 |
 
-All 262 symbols share one generated symbol table (`kKernelSymbols`) in `csrc/generated/bundle_table.cuh`, which also defines `kQuantLayouts` (all 15 GGML formats), `kMmqDeployments` (449 exact records), and `kMmbDeployments` (14 range-keyed records). `csrc/bundle.cpp` launches every deployment uniformly from its generated record with zero implementation-specific branching: HIP and GGTensile kernels share identical positional ABIs across all operations (including the unified 14-argument `GROUPED_PAIR_FWD_ROW_TASK_ABI`). Both `csrc/bundle_loader.cpp` and `tools/hip_runtime.py` automatically opt into >48 KiB dynamic LDS via `hipFuncAttributeMaxDynamicSharedMemorySize` whenever a launch requests it.
+All 261 symbols share one generated symbol table (`kKernelSymbols`) in `csrc/generated/bundle_table.cuh`, which also defines `kQuantLayouts` (all 15 GGML formats), strictly sorted `kMmqDeployments` (449 exact records, looked up via `std::lower_bound`), and `kMmbDeployments` (14 range-keyed records). `csrc/bundle.cpp` launches every deployment uniformly from its generated record with zero implementation-specific branching through a lock-free per-device kernel cache in `csrc/bundle_loader.cpp`: HIP and GGTensile kernels share identical positional ABIs across all operations (including the unified 14-argument `GROUPED_PAIR_FWD_ROW_TASK_ABI`). Both `csrc/bundle_loader.cpp` and `tools/hip_runtime.py` automatically opt into >48 KiB dynamic LDS via `hipFuncAttributeMaxDynamicSharedMemorySize` whenever a launch requests it.
 
 ## Build and packaging pipeline
 
 `tools/build_kernels.py` is the single kernel builder for HIP MMQ, HIP MMB, GGTensile MMQ, and runtime support kernels:
 
 ```bash
-# Build public wheel bundle (262 kernels) and regenerate C++/Python tables:
+# Build public wheel bundle (261 kernels) and regenerate C++/Python tables:
 python -m tools.build_kernels --target public
 
-# Build complete catalog cache (all 309 kernels, including non-public HIP kernels):
+# Build complete catalog cache (all 308 kernels, including non-public HIP kernels):
 python -m tools.build_kernels --target all
 
-# Verify generated tables, public bundle, and cache freshness without rebuilding:
+# Verify generated tables, public bundle, and cache freshness without rebuilding or writing build/kernel_sources/:
 python -m tools.build_kernels --target all --check
 
 # Reproducibility check (compiles twice and compares ELF bytes):
@@ -133,7 +133,7 @@ python -m tools.build_kernels --target public --verify-reproducible
 ```
 
 Build properties:
-- Content-addressed cache in `build/kernels/gfx1151/` keyed on rendered wrapper/assembly source, device headers (`csrc/mmq_core.cuh`, `csrc/ck/`, `csrc/mmb/`, `csrc/vendor/`), and compiler/assembler version.
+- Content-addressed cache in `build/kernels/gfx1151/` keyed on rendered wrapper/assembly source, per-family device headers (`csrc/common/`, `csrc/mmq/`, `csrc/mmb/`), compiler flags (including `-mno-wavefrontsize64`), and compiler/assembler version.
 - All temporary build files live under `build/.staging/` and are deleted after each build.
 - Every `.hsaco` is verified via `llvm-readelf` for ELF magic, `gfx1151` flags, and exact single exported global function symbol.
 - `setup.py` builds the public bundle during `build_ext`, keeps `package_dir={"": "."}` and `packages=["torch_ggml_ops"]` so editable installs emit a plain `.pth` file compatible with `ty` in external projects, and packages only `torch_ggml_ops/` (never `tools/`, `bench/`, or `tests/`). Source distributions are not supported.

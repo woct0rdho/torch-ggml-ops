@@ -16,7 +16,7 @@ Three properties of the type drive the kernel. `QK4_0 = 32` weights share an 18-
 
 ## Kernel implementation
 
-The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), which the Q2_0, Q3_K, Q4_K, Q5_K and Q6_K records already use: a 128-thread workgroup, `n_tiles * 16` result columns, `K_ITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type it carries that was not previously served by the shared single-tile body, so the whole family comes from it.
+The body is the reusable pipelined one (`csrc/mmq/backward_dense.cuh`), which the Q2_0, Q3_K, Q4_K, Q5_K and Q6_K records already use: a 128-thread workgroup, `n_tiles * 16` result columns, `K_ITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type it carries that was not previously served by the shared single-tile body, so the whole family comes from it.
 
 The Q4_0 decode reads the nibble plane per value: `(qs[value & 15] >> (4 * ((value >> 4) & 1))) & 0x0f`, minus eight, times the block's fp16 `d`. The width-16 group form is what the deployed tile uses. A prefetched form reads the block's 16 payload bytes as one `uint4` and selects the plane by the in-block half, and measures the same as the group form here.
 

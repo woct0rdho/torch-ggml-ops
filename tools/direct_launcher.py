@@ -136,6 +136,7 @@ class RowTaskSetup(HIPModule):
                 "num_groups": int(expert_indices.numel()),
                 "nrows_activation": aggregate_rows,
                 "row_tile": workspace.row_task_rows,
+                "task_capacity": workspace.capacity,
             }
         )
         self.launch_kernel((1, 1, 1), (256, 1, 1), 0, packed, stream)
@@ -166,7 +167,9 @@ class QuantizerKernel(HIPModule):
                 "k": in_features,
             }
         )
-        self.launch_kernel((rows, 1, 1), (512, 1, 1), 0, packed, stream)
+        threads_needed = ((in_features // 4) + 31) // 32 * 32
+        block_x = max(32, min(512, threads_needed))
+        self.launch_kernel((rows, 1, 1), (block_x, 1, 1), 0, packed, stream)
 
 
 class SplitKReduceKernel(HIPModule):

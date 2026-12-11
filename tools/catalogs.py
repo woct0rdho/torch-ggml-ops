@@ -41,7 +41,7 @@ from tools.launch_plan import (
     plan_for_ggtensile_instance,
     plan_for_hip_config,
 )
-from tools.quant_formats import QuantType, quant_format
+from tools.quant_formats import QuantType, quant_format, quant_type_id
 from tools.schema import (
     MMB_HIP,
     MMQ_GGTENSILE,
@@ -712,6 +712,16 @@ def public_mmq_deployments() -> tuple[ResolvedKernel, ...]:
         if key in covered:
             continue
         resolved.append(select_kernel(key, MMQ_HIP))
+    resolved.sort(
+        key=lambda item: (
+            item.key.operation.cpp_index,
+            quant_type_id(item.key.quant_type),
+            item.key.groups,
+            item.key.rows,
+            item.key.out_features,
+            item.key.in_features,
+        )
+    )
     return tuple(resolved)
 
 

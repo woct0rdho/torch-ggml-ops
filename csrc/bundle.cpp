@@ -7,11 +7,39 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <tuple>
 
 namespace torch_ggml_ops::bundle {
 namespace {
 
 static_assert(kKernelSymbols.size() < kInvalidKernelIndex);
+
+using MmqKey = std::tuple<int, int, int, int, int, int>;
+
+constexpr MmqKey mmq_record_key(const MmqDeploymentRecord & record) {
+    return MmqKey{
+        record.operation,
+        record.quant_type,
+        record.groups,
+        record.m,
+        record.n,
+        record.k,
+    };
+}
+
+constexpr bool mmq_deployments_strictly_sorted() {
+    for (std::size_t index = 1; index < kMmqDeployments.size(); ++index) {
+        if (!(mmq_record_key(kMmqDeployments[index - 1]) <
+              mmq_record_key(kMmqDeployments[index]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(
+    mmq_deployments_strictly_sorted(),
+    "kMmqDeployments must be strictly sorted by (operation, quant_type, groups, m, n, k)");
 
 using detail::fail;
 
@@ -69,15 +97,23 @@ const MmqDeploymentRecord & require_mmq_deployment(
         int rows,
         int out_features,
         int in_features) {
-    for (const MmqDeploymentRecord & record : kMmqDeployments) {
-        if (record.operation == operation &&
-            record.quant_type == quant_type &&
-            record.groups == groups &&
-            record.m == rows &&
-            record.n == out_features &&
-            record.k == in_features) {
-            return record;
-        }
+    const MmqKey target{
+        operation,
+        static_cast<int>(quant_type),
+        groups,
+        rows,
+        out_features,
+        in_features,
+    };
+    const auto it = std::lower_bound(
+        kMmqDeployments.begin(),
+        kMmqDeployments.end(),
+        target,
+        [](const MmqDeploymentRecord & record, const MmqKey & key) {
+            return mmq_record_key(record) < key;
+        });
+    if (it != kMmqDeployments.end() && mmq_record_key(*it) == target) {
+        return *it;
     }
     fail(
         "unsupported exact MMQ deployment key operation=" +
@@ -134,13 +170,16 @@ void launch_quantize(
         std::int64_t rows_padded,
         std::int64_t in_features,
         hipStream_t stream) {
+    const std::int64_t threads_needed = ((in_features / 4) + 31) / 32 * 32;
+    const unsigned int block_x = static_cast<unsigned int>(
+        std::clamp<std::int64_t>(threads_needed, 32, 512));
     void * arguments[]{&input, &output, &rows, &rows_padded, &in_features};
     detail::launch_kernel(
         producer,
         static_cast<unsigned int>(rows),
         1,
         1,
-        512,
+        block_x,
         1,
         1,
         0,
@@ -159,11 +198,12 @@ void launch_grouped_row_task_setup(
         int num_groups,
         int rows,
         int row_tile,
+        int task_capacity,
         hipStream_t stream) {
     void * arguments[]{
         &expert_indices, &expert_offsets, &task_count, &task_experts,
         &task_row_starts, &task_row_ends, &num_experts, &num_groups,
-        &rows, &row_tile,
+        &rows, &row_tile, &task_capacity,
     };
     detail::launch_kernel(
         kGroupedRowTaskSetup,
@@ -259,11 +299,8 @@ void launch_dense_backward_split_reduce(
     const std::int64_t count = static_cast<std::int64_t>(rows) * in_features;
     const unsigned int blocks = static_cast<unsigned int>(
         std::min<std::int64_t>(1024, std::max<std::int64_t>(1, (count + 255) / 256)));
-    unsigned int rows_value = static_cast<unsigned int>(rows);
-    unsigned int in_features_value = static_cast<unsigned int>(in_features);
-    unsigned int slices_value = static_cast<unsigned int>(slices);
     void * arguments[]{
-        &partials, &grad_input, &rows_value, &in_features_value, &slices_value,
+        &partials, &grad_input, &rows, &in_features, &slices,
     };
     detail::launch_kernel(
         kDenseBackwardSplitKReduce,

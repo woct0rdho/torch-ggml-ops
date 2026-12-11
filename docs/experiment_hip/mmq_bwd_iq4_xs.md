@@ -31,7 +31,7 @@ The type is the only one of the dense backward family with a 256-wide block and 
 
 ## Kernel implementation
 
-The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), as on every other dense backward record: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type to carry the K-quant tile class and the IQ4 codebook: the 256-wide block gives the K-quant geometry, while the payload and its lookup are IQ4_NL's.
+The body is the reusable pipelined one (`csrc/mmq/backward_dense.cuh`), as on every other dense backward record: 128 threads, `n_tiles * 16` result columns, `KITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments. This is the first type to carry the K-quant tile class and the IQ4 codebook: the 256-wide block gives the K-quant geometry, while the payload and its lookup are IQ4_NL's.
 
 The decode reads the sub-block scale from the two metadata planes, takes the payload byte of its plane, and resolves the nibble through the same permute lookup the forward records deploy. The deployed tile uses the prefetched payload form, where one `uint4` is the whole 16-byte payload of a sub-block, so each 32-bit word feeds one permute pair and the plane selects the half of the pair: sixteen values cost four lookups.
 

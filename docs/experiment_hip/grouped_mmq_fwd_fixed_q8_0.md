@@ -8,9 +8,9 @@ This record covers the fixed eight-group DeepSeek Q8_0 forward kernel.
 
 | Batch | Logical shape `(T,N,K)` | HIP TFLOPS | HIP/torch.bmm | HIP time (ms) | Kernel |
 | ---: | --- | --- | --- | --- | --- |
-| 1 | `8 x (2048,1024,4096)` | 13.63 | 0.768x | 10.084 | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
-| 4 | `8 x (8192,1024,4096)` | 13.61 | 0.753x | 40.386 | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
-| 16 | `8 x (32768,1024,4096)` | 13.68 | 0.757x | 160.692 | `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` |
+| 1 | `8 x (2048,1024,4096)` | 13.63 | 0.768x | 10.084 | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 4 | `8 x (8192,1024,4096)` | 13.61 | 0.753x | 40.386 | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 16 | `8 x (32768,1024,4096)` | 13.68 | 0.757x | 160.692 | `batched_fwd_q8_0_g8_k4096_j64_full` |
 
 The packed kernel is slower than BMM because the baseline starts from already decoded BF16 weights.
 
@@ -34,35 +34,8 @@ The residual is representation mismatch: Q8_0 packed payloads and scales must be
 
 ### Hoisted epilogue metadata
 
-The epilogue metadata of this quant was hoisted out of the column loop in the same way the Q6_K body deploys it. Over the full ordinary-shape A/B the change is neutral here (per-shape ratios inside `0.99x` to `1.01x`, no consistent direction), so the shipped body keeps the vendored target. Evidence: `~/tmp/torch-ggml-ops/retune_fwd/official/`.
+The epilogue metadata of this quant was hoisted out of the column loop in the same way the Q6_K body deploys it. Over the full ordinary-shape A/B the change is neutral here (per-shape ratios inside `0.99x` to `1.01x`, no consistent direction), so the shipped body keeps the standard target.
 
-## Evidence
+### HIP kernel refactor (2500 MHz)
 
-Current measurement evidence for the table above:
-
-```text
-~/tmp/torch-ggml-ops/hip_vs_baseline/pass11_fixedfwd_deepseek.json
-~/tmp/torch-ggml-ops/hip_vs_baseline/quantizer_probe.json   (excluded input quantization cost)
-~/tmp/torch-ggml-ops/hip_selection/                         (per-case candidate campaign)
-```
-
-The original campaign evidence is:
-
-```text
-~/tmp/torch-ggml-ops/grouped_mmq_fwd_deepseek_prior_retuned_final_9.json
-~/tmp/torch-ggml-ops/grouped-fwd-prior-v1.json
-~/tmp/torch-ggml-ops/grouped-fwd-candidate-resources.json
-~/tmp/torch-ggml-ops/grouped-fwd-all-confirm/production-finalist-correctness.json
-```
-
-The fixed Q8_0 kernel is locally complete for the current packed representation. Further work must reduce representation or decode cost rather than reopen generic J choices.
-
-The fixed-group campaign provenance is:
-
-```text
-~/tmp/torch-ggml-ops/grouped-fwd-prior-v1.json
-~/tmp/torch-ggml-ops/grouped-fwd-candidate-resources.json
-~/tmp/torch-ggml-ops/grouped-fwd-all-confirm/production-finalist-correctness.json
-~/tmp/torch-ggml-ops/grouped-fwd-production-final-rebuild.json
-~/tmp/torch-ggml-ops/grouped-fwd-production-final-resources.json
-```
+Replacing `__syncthreads()` with local-only `lds_barrier()` (no `buffer_gl0_inv`) and cleaning up the batched forward body improved B1 (`8 x (2048,1024,4096)`) at pinned 2500 MHz from `10.891 ms` to `10.727 ms` (`12.81 TFLOPS`, `+1.5%`). The symbol was renamed from `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` to `batched_fwd_q8_0_g8_k4096_j64_full`.

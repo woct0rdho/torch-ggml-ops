@@ -151,7 +151,8 @@ inline void validate_task_bank(
 }
 
 inline int row_task_capacity_for(int rows, int num_groups, int row_task_rows) {
-    return (rows + row_task_rows - 1) / row_task_rows + num_groups;
+    const int active_upper = rows < num_groups ? rows : num_groups;
+    return (rows - active_upper) / row_task_rows + active_upper;
 }
 
 struct DenseMmqShape {
@@ -522,6 +523,9 @@ inline GroupedMmbShape validate_grouped_mmb(
     const int num_groups = static_cast<int>(expert_indices.numel());
     const int expected_capacity =
         row_task_capacity_for(static_cast<int>(rows), num_groups, record.row_task_rows);
+    STD_TORCH_CHECK(
+        expected_capacity <= kMaxGroupedRoutes,
+        "grouped row-task capacity exceeds launch limit");
     validate_task_bank(
         task_count,
         task_experts,

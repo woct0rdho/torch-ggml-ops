@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.build_kernels import build_kernels
+from tools.build_kernels import SOURCE_DIR, build_kernels
 from tools.bundle_codegen import (
     GENERATED_HEADER_PATH,
     GENERATED_PYTHON_PATH,
@@ -88,9 +88,12 @@ def test_mmb_catalog_splits_batch_ranges_and_renders_all_layout_knobs() -> None:
     # Every layout knob in MmbConfig must reach the rendered HIP wrapper.
     entry = select_mmb_hip_entry(Operation.GROUPED_BWD, "IQ2_S", 2048, 512)
     rendered = render_wrapper(entry.symbol, entry.config)
-    args = rendered.split(entry.config.body + "<", 1)[1].split(">", 1)[0]
+    args = rendered.split(entry.config.body_name + "<", 1)[1].split(">", 1)[0]
     values = [v.strip() for v in args.split(",") if v.strip()]
-    assert [int(v) for v in values[:-1]] == [
+    assert (
+        values[0] == f"torch_ggml_ops::common::GGML_TYPE_{entry.config.quant_type.name}"
+    )
+    assert [int(v) for v in values[1:-1]] == [
         entry.config.out_features,
         entry.config.in_features,
         entry.config.stages,
@@ -131,7 +134,18 @@ def test_generated_bundle_files_are_up_to_date() -> None:
 
 
 def test_built_and_public_hsaco_artifacts_pass_check() -> None:
+    before = (
+        {p.name: p.stat().st_mtime_ns for p in SOURCE_DIR.iterdir()}
+        if SOURCE_DIR.is_dir()
+        else None
+    )
     build_kernels(target="all", check=True)
+    after = (
+        {p.name: p.stat().st_mtime_ns for p in SOURCE_DIR.iterdir()}
+        if SOURCE_DIR.is_dir()
+        else None
+    )
+    assert after == before
 
 
 def test_package_and_directory_import_boundaries() -> None:

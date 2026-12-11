@@ -119,8 +119,7 @@ def _include_problems(name: str, raw: list[str]) -> list[str]:
     """Check the include prologue: local first, then parent directory, then system.
 
     Only the first include block is checked. Includes that appear inside the file
-    are placed deliberately (the vendored llama.cpp fragments are configured that
-    way), so they are left alone.
+    are placed deliberately, so they are left alone.
     """
     problems: list[str] = []
     seen_parent = False

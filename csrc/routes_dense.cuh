@@ -6,6 +6,7 @@
 #include <torch/csrc/stable/accelerator.h>
 
 #include <cstdint>
+#include <limits>
 
 namespace torch_ggml_ops::ops {
 
@@ -121,6 +122,11 @@ inline void mmq_grad_input_split_reduce_launch(
     STD_TORCH_CHECK(
         rows > 0 && in_features > 0 && slices > 0,
         "split-K reduction requires positive rows, in_features, and slices");
+    STD_TORCH_CHECK(
+        rows <= std::numeric_limits<int>::max() &&
+            in_features <= std::numeric_limits<int>::max() &&
+            slices <= std::numeric_limits<int>::max(),
+        "split-K reduction dimensions exceed kernel limits");
     validate_explicit_buffer(
         partials,
         partials,

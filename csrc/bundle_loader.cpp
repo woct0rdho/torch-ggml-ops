@@ -3,6 +3,8 @@
 #include <dlfcn.h>
 #include <hip/hip_runtime_api.h>
 
+#include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -19,16 +21,19 @@ namespace torch_ggml_ops::bundle::detail {
 namespace {
 
 constexpr unsigned int kDefaultDynamicSharedBytes = 48u * 1024u;
+constexpr int kMaxCachedDevices = 16;
 
 struct LoadedKernel {
     std::vector<std::uint8_t> image;
     hipModule_t module = nullptr;
     hipFunction_t function = nullptr;
-    unsigned int max_dynamic_shared_bytes = kDefaultDynamicSharedBytes;
+    std::atomic<unsigned int> max_dynamic_shared_bytes{kDefaultDynamicSharedBytes};
 };
 
 std::mutex loaded_kernels_mutex;
 std::map<std::pair<int, KernelIndex>, std::unique_ptr<LoadedKernel>> loaded_kernels;
+std::array<std::array<std::atomic<LoadedKernel *>, kKernelSymbols.size()>, kMaxCachedDevices>
+    fast_kernel_cache{};
 
 void check_hip(hipError_t status, const std::string & operation) {
     if (status != hipSuccess) {
@@ -71,6 +76,18 @@ hipFunction_t resolve_function(KernelIndex index, unsigned int shared_memory) {
     }
     int device = -1;
     check_hip(hipGetDevice(&device), "hipGetDevice");
+
+    // Lock-free steady-state fast path indexed directly by (device, KernelIndex).
+    if (device >= 0 && device < kMaxCachedDevices) {
+        LoadedKernel * cached =
+            fast_kernel_cache[device][index].load(std::memory_order_acquire);
+        if (cached != nullptr &&
+            shared_memory <=
+                cached->max_dynamic_shared_bytes.load(std::memory_order_acquire)) {
+            return cached->function;
+        }
+    }
+
     const auto cache_key = std::make_pair(device, index);
     std::lock_guard<std::mutex> lock(loaded_kernels_mutex);
     LoadedKernel * entry = nullptr;
@@ -97,14 +114,19 @@ hipFunction_t resolve_function(KernelIndex index, unsigned int shared_memory) {
         loaded_kernels.emplace(cache_key, std::move(loaded));
     }
 
-    if (shared_memory > entry->max_dynamic_shared_bytes) {
+    if (shared_memory >
+        entry->max_dynamic_shared_bytes.load(std::memory_order_relaxed)) {
         check_hip(
             hipFuncSetAttribute(
                 reinterpret_cast<const void *>(entry->function),
                 hipFuncAttributeMaxDynamicSharedMemorySize,
                 static_cast<int>(shared_memory)),
             "hipFuncSetAttribute for " + std::string(kernel_symbol(index)));
-        entry->max_dynamic_shared_bytes = shared_memory;
+        entry->max_dynamic_shared_bytes.store(
+            shared_memory, std::memory_order_release);
+    }
+    if (device >= 0 && device < kMaxCachedDevices) {
+        fast_kernel_cache[device][index].store(entry, std::memory_order_release);
     }
     return entry->function;
 }

@@ -22,6 +22,7 @@ def grouped_quant_workspace_elements(numel: int) -> int:
 def row_task_capacity(
     aggregate_rows: int, route_entries: int, row_task_rows: int
 ) -> int:
-    """Upper bound on device row-task descriptors for one routed batch."""
+    """Tight upper bound on device row-task descriptors for one routed batch."""
 
-    return (aggregate_rows + row_task_rows - 1) // row_task_rows + route_entries
+    active_upper = min(aggregate_rows, route_entries)
+    return (aggregate_rows - active_upper) // row_task_rows + active_upper

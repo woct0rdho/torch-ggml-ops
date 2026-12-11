@@ -73,10 +73,7 @@ def test_shallow_and_tab_indentation_are_rejected(tmp_path: Path) -> None:
 def test_include_order_is_enforced(tmp_path: Path) -> None:
     problems = _written(
         tmp_path,
-        '#include "../vendor/llama_cpp/common.cuh"\n'
-        '#include "detail.cuh"\n'
-        "\n"
-        "int f();\n",
+        '#include "../common/gguf_types.cuh"\n#include "detail.cuh"\n\nint f();\n',
     )
     assert problems == [
         f"{tmp_path / 'sample.cpp'}:2: local include after a parent-directory include"
@@ -86,7 +83,7 @@ def test_include_order_is_enforced(tmp_path: Path) -> None:
         _written(
             tmp_path,
             '#include "detail.cuh"\n'
-            '#include "../vendor/llama_cpp/common.cuh"\n'
+            '#include "../common/gguf_types.cuh"\n'
             "\n"
             "#include <cstdint>\n"
             "\n"

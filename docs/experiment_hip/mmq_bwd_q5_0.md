@@ -16,7 +16,7 @@ The type is Q4_0's nibble-plane payload plus one bit plane. `QK5_0 = 32` weights
 
 ## Kernel implementation
 
-The body is the reusable pipelined one (`csrc/ck/mmq_backward_pipelined.cuh`), the same body the Q2_0, Q4_0, Q3_K, Q4_K, Q5_K and Q6_K records use: a 128-thread workgroup, `n_tiles * 16` result columns, `K_ITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments.
+The body is the reusable pipelined one (`csrc/mmq/backward_dense.cuh`), the same body the Q2_0, Q4_0, Q3_K, Q4_K, Q5_K and Q6_K records use: a 128-thread workgroup, `n_tiles * 16` result columns, `K_ITERATION` contraction values per stage, two shared tiles with one barrier per stage, and register double buffering of the activation fragments.
 
 The decode reads the nibble plane and the fifth bit per value: `(qs[value & 15] >> (4 * ((value >> 4) & 1))) & 0x0f` into bit 4 from `(qh_word >> value) & 1`, minus sixteen, times the block's fp16 `d`. The width-16 group form is what the deployed tile uses. A prefetched form reads the block's sixteen payload bytes as one `uint4` and takes the fifth bits from one word.
 

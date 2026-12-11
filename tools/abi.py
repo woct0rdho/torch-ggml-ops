@@ -215,9 +215,9 @@ SPLIT_K_REDUCE_ABI = KernelAbi(
     (
         pointer_argument("partials", KernelValueType.Struct),
         pointer_argument("grad_input", KernelValueType.BFloat16),
-        value_argument("rows", KernelValueType.UInt32),
-        value_argument("in_features", KernelValueType.UInt32),
-        value_argument("splits", KernelValueType.UInt32),
+        value_argument("rows", KernelValueType.Int32),
+        value_argument("in_features", KernelValueType.Int32),
+        value_argument("splits", KernelValueType.Int32),
     )
 )
 
@@ -421,6 +421,7 @@ ROW_TASK_SETUP_ABI = KernelAbi(
         value_argument("num_groups", KernelValueType.Int32),
         value_argument("nrows_activation", KernelValueType.Int32),
         value_argument("row_tile", KernelValueType.Int32),
+        value_argument("task_capacity", KernelValueType.Int32),
     )
 )
 

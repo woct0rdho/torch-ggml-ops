@@ -6,15 +6,15 @@ This record covers the fixed-group Q8_0 backward kernel for gfx1151: eight indep
 
 ## Final Results
 
-`TFLOPS = 2*T*N*K / (median_ms * 1e9)`, and `Speedup vs HIP = HIP median time / GGTensile median time`, so a value above `1.0x` favors GGTensile. Medians are the repository benchmark's, re-measured in the current clock state. They replace the earlier recorded values, which came from a different clock state with the same artifacts.
+`TFLOPS = 2*8*T*N*K / (median_ms * 1e9)`, and `Speedup vs HIP = HIP median time / GGTensile median time`, so a value above `1.0x` favors GGTensile. Medians are the repository benchmark's, measured at pinned 2500 MHz GPU clock against the pipelined HIP `batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64` kernel.
 
 | Batch | Logical shape `(T,N,K)` | GGTensile TFLOPS | Speedup vs HIP | GGTensile kernel | HIP kernel |
 | --- | --- | ---: | ---: | --- | --- |
-| 1 | `8 x (2048,1024,4096)` | 29.496 | 1.2623x | `fixed_grouped_mmq_bwd_q8_0_t2048_n1024_k4096_91b378711ef9f564` | `grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64` |
-| 4 | `8 x (8192,1024,4096)` | 29.787 | 1.2321x | `fixed_grouped_mmq_bwd_q8_0_t8192_n1024_k4096_76fda90dcdc0eb99` | `grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64` |
-| 16 | `8 x (32768,1024,4096)` | 29.962 | 1.1782x | `fixed_grouped_mmq_bwd_q8_0_t32768_n1024_k4096_0f604e7e68ba164f` | `grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64` |
+| 1 | `8 x (2048,1024,4096)` | 26.878 | 0.9390x | `fixed_grouped_mmq_bwd_q8_0_t2048_n1024_k4096_91b378711ef9f564` | `batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64` |
+| 4 | `8 x (8192,1024,4096)` | 27.116 | 0.9445x | `fixed_grouped_mmq_bwd_q8_0_t8192_n1024_k4096_76fda90dcdc0eb99` | `batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64` |
+| 16 | `8 x (32768,1024,4096)` | 27.502 | 0.9204x | `fixed_grouped_mmq_bwd_q8_0_t32768_n1024_k4096_0f604e7e68ba164f` | `batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64` |
 
-GGTensile is ahead on all 3 token counts, with speedups from `1.178x` to `1.262x` (mean `1.224x`).
+After the HIP batched backward kernel was modernized to a two-stage swizzled pipeline (`28.63/28.71/29.88` TFLOPS at 2500 MHz), HIP moved ahead of the existing single-buffer GGTensile DepthU64 kernel (`0.920x-0.945x`, previously `1.178x-1.262x` against the pre-refactor unswizzled single-stage HIP body).
 
 ## Accepted Kernel Experiments
 
