@@ -4700,7 +4700,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedBackward",
+    "KernelFamily": "BatchedBackward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 2048,
@@ -4708,10 +4708,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_91b378711ef9f564",
-    "Symbol": "fixed_grouped_mmq_bwd_q8_0_t2048_n1024_k4096_91b378711ef9f564",
-    "NormalizedSourceDigest": "79b1e423ec34e40b7c1828e71f443b96c6a45cd6309943169f9cf6bd5837c4f0",
-    "ABIName": "FixedGroupedBackward",
+    "ExactHash": "ggsol_b8cbaf694a7b7d12",
+    "Symbol": "batched_mmq_bwd_q8_0_t2048_n1024_k4096_b8cbaf694a7b7d12",
+    "NormalizedSourceDigest": "96c6fd9ef8794d2d2fade7c9543a3944d3d16c92adf1974f48eb9128671b5e69",
+    "ABIName": "BatchedBackward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -4768,7 +4768,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,
@@ -4788,7 +4788,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedBackward",
+    "KernelFamily": "BatchedBackward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 8192,
@@ -4796,10 +4796,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_76fda90dcdc0eb99",
-    "Symbol": "fixed_grouped_mmq_bwd_q8_0_t8192_n1024_k4096_76fda90dcdc0eb99",
-    "NormalizedSourceDigest": "79b1e423ec34e40b7c1828e71f443b96c6a45cd6309943169f9cf6bd5837c4f0",
-    "ABIName": "FixedGroupedBackward",
+    "ExactHash": "ggsol_f1af50777baaa237",
+    "Symbol": "batched_mmq_bwd_q8_0_t8192_n1024_k4096_f1af50777baaa237",
+    "NormalizedSourceDigest": "96c6fd9ef8794d2d2fade7c9543a3944d3d16c92adf1974f48eb9128671b5e69",
+    "ABIName": "BatchedBackward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -4856,7 +4856,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,
@@ -4876,7 +4876,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedBackward",
+    "KernelFamily": "BatchedBackward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 32768,
@@ -4884,10 +4884,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_0f604e7e68ba164f",
-    "Symbol": "fixed_grouped_mmq_bwd_q8_0_t32768_n1024_k4096_0f604e7e68ba164f",
-    "NormalizedSourceDigest": "79b1e423ec34e40b7c1828e71f443b96c6a45cd6309943169f9cf6bd5837c4f0",
-    "ABIName": "FixedGroupedBackward",
+    "ExactHash": "ggsol_0f31271025ce7a17",
+    "Symbol": "batched_mmq_bwd_q8_0_t32768_n1024_k4096_0f31271025ce7a17",
+    "NormalizedSourceDigest": "96c6fd9ef8794d2d2fade7c9543a3944d3d16c92adf1974f48eb9128671b5e69",
+    "ABIName": "BatchedBackward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -4944,7 +4944,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,
@@ -4964,7 +4964,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedForward",
+    "KernelFamily": "BatchedForward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 2048,
@@ -4972,10 +4972,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_80d2a010f2ca3571",
-    "Symbol": "fixed_grouped_mmq_fwd_q8_0_t2048_n1024_k4096_80d2a010f2ca3571",
-    "NormalizedSourceDigest": "24e560487d68eb8e3c862e29c60ba6bc284ebc4323cd8069e22503a6a7ce32e5",
-    "ABIName": "FixedGroupedForward",
+    "ExactHash": "ggsol_de019d19e6c8191b",
+    "Symbol": "batched_mmq_fwd_q8_0_t2048_n1024_k4096_de019d19e6c8191b",
+    "NormalizedSourceDigest": "0528cc9bfb9177d0a098a6b8448df2464efd3854af78922fb99e870532e9f866",
+    "ABIName": "BatchedForward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -5032,7 +5032,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,
@@ -5052,7 +5052,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedForward",
+    "KernelFamily": "BatchedForward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 8192,
@@ -5060,10 +5060,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_da8fb61dcac7e099",
-    "Symbol": "fixed_grouped_mmq_fwd_q8_0_t8192_n1024_k4096_da8fb61dcac7e099",
-    "NormalizedSourceDigest": "24e560487d68eb8e3c862e29c60ba6bc284ebc4323cd8069e22503a6a7ce32e5",
-    "ABIName": "FixedGroupedForward",
+    "ExactHash": "ggsol_eea4f68ffbf75e0e",
+    "Symbol": "batched_mmq_fwd_q8_0_t8192_n1024_k4096_eea4f68ffbf75e0e",
+    "NormalizedSourceDigest": "0528cc9bfb9177d0a098a6b8448df2464efd3854af78922fb99e870532e9f866",
+    "ABIName": "BatchedForward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -5120,7 +5120,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,
@@ -5140,7 +5140,7 @@
     }
   },
   {
-    "KernelFamily": "FixedGroupedForward",
+    "KernelFamily": "BatchedForward",
     "QuantDataType": "Q8_0",
     "Problem": {
       "M": 32768,
@@ -5148,10 +5148,10 @@
       "K": 4096,
       "GroupCount": 8
     },
-    "ExactHash": "ggsol_716bf2d5468c5672",
-    "Symbol": "fixed_grouped_mmq_fwd_q8_0_t32768_n1024_k4096_716bf2d5468c5672",
-    "NormalizedSourceDigest": "24e560487d68eb8e3c862e29c60ba6bc284ebc4323cd8069e22503a6a7ce32e5",
-    "ABIName": "FixedGroupedForward",
+    "ExactHash": "ggsol_ec8ef53578d96bbc",
+    "Symbol": "batched_mmq_fwd_q8_0_t32768_n1024_k4096_ec8ef53578d96bbc",
+    "NormalizedSourceDigest": "0528cc9bfb9177d0a098a6b8448df2464efd3854af78922fb99e870532e9f866",
+    "ABIName": "BatchedForward",
     "KernargSegmentSize": 40,
     "ABIArguments": [
       [
@@ -5208,7 +5208,7 @@
       8
     ],
     "StaticGroupSegmentBytes": 18432,
-    "Ownership": "FixedGroupZ",
+    "Ownership": "BatchedGroupZ",
     "RowTaskRows": null,
     "RowTaskCapacity": null,
     "RouteSplitFactor": 1,

@@ -1,8 +1,8 @@
-# HIP Fixed-Grouped MMQ Forward Q8_0 Experiment
+# HIP Batched MMQ Forward Q8_0 Experiment
 
 ## Scope
 
-This record covers the fixed eight-group DeepSeek Q8_0 forward kernel.
+This record covers the eight-group batched DeepSeek Q8_0 forward kernel (`batched_fwd`).
 
 ## Final kernel result
 
@@ -20,15 +20,15 @@ That step is not free: it costs `0.964/3.820/15.267 ms` at B1/B4/B16, `8.7%` of 
 
 ### Initial geometry
 
-The generic fixed body used narrow eight-wave ownership, N16/K16 work, and serial row handling. The first exact four-wave M256/N64/K32 body improved the generic fixed kernel by `8.09x`, `8.33x`, and `8.75x` at B1/B4/B16.
+The generic batched body used narrow eight-wave ownership, N16/K16 work, and serial row handling. The first exact four-wave M256/N64/K32 body improved the generic batched kernel by `8.09x`, `8.33x`, and `8.75x` at B1/B4/B16.
 
-The retained fixed body uses `213 VGPR / 48 SGPR / 4096 B LDS`. M64 and M128 were slower at the smaller fixed batches. Width32, swizzle4, and M512 were rejected by timing or the resource warning boundary.
+The retained batched body uses `213 VGPR / 48 SGPR / 4096 B LDS`. M64 and M128 were slower at the smaller batches. Width32, swizzle4, and M512 were rejected by timing or the resource warning boundary.
 
-M64 and M128 were screened but M256 remained the better fixed-group geometry at B1/B4. Width32 decode, swizzle4, M512, broad scale staging, rolled dot loops, and group-major Q8_1 workspace alternatives were invalid, resource-heavy, or slower.
+M64 and M128 were screened but M256 remained the better batched geometry at B1/B4. Width32 decode, swizzle4, M512, broad scale staging, rolled dot loops, and group-major Q8_1 workspace alternatives were invalid, resource-heavy, or slower.
 
 ### Coefficient-only geometry
 
-The full typed campaign retained fixed Q8_0 J64 full/bounded bodies and tested J16, J80, wider ownership, bounded tails, decoder width, and LDS layout. No alternate geometry passed the timing and resource gates. The `_j64_bounded` twin measured `0.9-1.2%` slower at the three batch sizes in the table, so it is not deployed for them. The fixed path retains token rows rather than routed rows and has no inactive-expert work to suppress.
+The full typed campaign retained batched Q8_0 J64 full/bounded bodies and tested J16, J80, wider ownership, bounded tails, decoder width, and LDS layout. No alternate geometry passed the timing and resource gates. The `_j64_bounded` twin measured `0.9-1.2%` slower at the three batch sizes in the table, so it is not deployed for them. The batched path retains token rows rather than routed rows and has no inactive-expert work to suppress.
 
 The residual is representation mismatch: Q8_0 packed payloads and scales must be reconstructed before WMMA, while BMM consumes a predecoded BF16 tensor. A lossless prepared payload/scale layout would be a separate representation experiment.
 
@@ -38,4 +38,4 @@ The epilogue metadata of this quant was hoisted out of the column loop in the sa
 
 ### HIP kernel refactor (2500 MHz)
 
-Replacing `__syncthreads()` with local-only `lds_barrier()` (no `buffer_gl0_inv`) and cleaning up the batched forward body improved B1 (`8 x (2048,1024,4096)`) at pinned 2500 MHz from `10.891 ms` to `10.727 ms` (`12.81 TFLOPS`, `+1.5%`). The symbol was renamed from `grouped_fwd_fixed_q8_0_g8_k4096_j64_full` to `batched_fwd_q8_0_g8_k4096_j64_full`.
+Replacing `__syncthreads()` with local-only `lds_barrier()` (no `buffer_gl0_inv`) and cleaning up the batched forward body improved B1 (`8 x (2048,1024,4096)`) at pinned 2500 MHz from `10.891 ms` to `10.727 ms` (`12.81 TFLOPS`, `+1.5%`).

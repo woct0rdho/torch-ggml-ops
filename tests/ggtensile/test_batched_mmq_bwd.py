@@ -3,20 +3,20 @@ from pathlib import Path
 
 import pytest
 
+from tools.ggtensile.batched_mmq_bwd_model import BatchedBackwardProblem
+from tools.ggtensile.batched_mmq_bwd_spec import (
+    BatchedBackwardKernelSpec,
+    DerivedBatchedBackwardState,
+)
+from tools.ggtensile.batched_mmq_bwd_validation import (
+    validate_batched_backward_solution,
+)
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
     launch_for_instance,
     mapping_for_instance,
     parse_instance,
     writer_for_instance,
-)
-from tools.ggtensile.fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from tools.ggtensile.fixed_grouped_mmq_bwd_spec import (
-    DerivedFixedBackwardState,
-    FixedBackwardKernelSpec,
-)
-from tools.ggtensile.fixed_grouped_mmq_bwd_validation import (
-    validate_fixed_backward_solution,
 )
 from tools.ggtensile.inspection import inspect_artifact
 from tools.ggtensile.kernel_instance import KernelInstance
@@ -27,26 +27,26 @@ _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
 
 
 def _instances() -> tuple[KernelInstance, ...]:
-    catalog = load_catalog(_CONFIG / "mmq_fixed_grouped_bwd_q8_0_catalog.json")
+    catalog = load_catalog(_CONFIG / "mmq_batched_bwd_q8_0_catalog.json")
     return tuple(entry.instance for entry in catalog.entries)
 
 
 def _problem_spec(
     instance: KernelInstance,
-) -> tuple[FixedBackwardProblem, FixedBackwardKernelSpec]:
-    assert isinstance(instance.problem, FixedBackwardProblem)
-    assert isinstance(instance.kernel_spec, FixedBackwardKernelSpec)
+) -> tuple[BatchedBackwardProblem, BatchedBackwardKernelSpec]:
+    assert isinstance(instance.problem, BatchedBackwardProblem)
+    assert isinstance(instance.kernel_spec, BatchedBackwardKernelSpec)
     return instance.problem, instance.kernel_spec
 
 
-def test_fixed_backward_catalog_keys_round_trip_and_derive() -> None:
+def test_batched_backward_catalog_keys_round_trip_and_derive() -> None:
     instances = _instances()
     assert len(instances) == 3
     for instance in instances:
         assert parse_instance(mapping_for_instance(instance)) == instance
         problem, spec = _problem_spec(instance)
-        validate_fixed_backward_solution(problem, spec)
-        state = DerivedFixedBackwardState.from_problem_spec(problem, spec)
+        validate_batched_backward_solution(problem, spec)
+        state = DerivedBatchedBackwardState.from_problem_spec(problem, spec)
         assert state.expected_grad_output_shape == (
             problem.tokens,
             problem.groups,
@@ -57,16 +57,18 @@ def test_fixed_backward_catalog_keys_round_trip_and_derive() -> None:
         assert state.physical.resources.private_bytes == 0
 
 
-def test_fixed_backward_spec_is_the_compute_authority() -> None:
+def test_batched_backward_spec_is_the_compute_authority() -> None:
     spec = _problem_spec(_instances()[0])[1]
-    assert isinstance(spec, FixedBackwardKernelSpec)
+    assert isinstance(spec, BatchedBackwardKernelSpec)
     assert spec.compute.geometry.depth_u == 64
     assert spec.work_group_order == "NMajor"
     assert spec.store_schedule == "ElementSerial"
-    assert FixedBackwardKernelSpec.from_mapping(spec.to_mapping()) == spec
+    assert BatchedBackwardKernelSpec.from_mapping(spec.to_mapping()) == spec
 
 
-def test_fixed_backward_writer_is_deterministic_and_inspectable(tmp_path: Path) -> None:
+def test_batched_backward_writer_is_deterministic_and_inspectable(
+    tmp_path: Path,
+) -> None:
     instance = _instances()[0]
     toolchain = Toolchain.discover()
     writer = writer_for_instance(instance, toolchain)
@@ -78,7 +80,7 @@ def test_fixed_backward_writer_is_deterministic_and_inspectable(tmp_path: Path) 
     toolchain.assemble(assembly, obj)
     toolchain.link(obj, code_object)
     inspection = inspect_artifact(instance, code_object, toolchain)
-    resources = DerivedFixedBackwardState.from_problem_spec(
+    resources = DerivedBatchedBackwardState.from_problem_spec(
         *_problem_spec(instance)
     ).physical.resources
     assert inspection.vgpr_count == resources.vgprs
@@ -89,14 +91,14 @@ def test_fixed_backward_writer_is_deterministic_and_inspectable(tmp_path: Path) 
     assert inspection.sgpr_spill_count == 0
 
 
-def test_fixed_backward_mapping_rejects_unknown_fields() -> None:
+def test_batched_backward_mapping_rejects_unknown_fields() -> None:
     mapping = mapping_for_instance(_instances()[0])
     mapping["Unknown"] = 1
     with pytest.raises(SchemaError):
         parse_instance(mapping)
 
 
-def test_fixed_backward_problem_axes_are_not_repaired() -> None:
+def test_batched_backward_problem_axes_are_not_repaired() -> None:
     instance = _instances()[0]
     problem, spec = _problem_spec(instance)
     invalid = type(problem)(
@@ -107,10 +109,10 @@ def test_fixed_backward_problem_axes_are_not_repaired() -> None:
         4,
     )
     with pytest.raises(AssertionError):
-        validate_fixed_backward_solution(invalid, spec)
+        validate_batched_backward_solution(invalid, spec)
 
 
-def test_fixed_backward_work_group_mapping_preserves_group_z_and_order() -> None:
+def test_batched_backward_work_group_mapping_preserves_group_z_and_order() -> None:
     base = _instances()[0]
     _, spec = _problem_spec(base)
     mapped = replace(
@@ -123,11 +125,11 @@ def test_fixed_backward_work_group_mapping_preserves_group_z_and_order() -> None
             ),
         ),
     )
-    validate_fixed_backward_solution(*_problem_spec(mapped))
+    validate_batched_backward_solution(*_problem_spec(mapped))
     assert launch_for_instance(base).grid == (32, 16, 8)
     assert launch_for_instance(mapped).grid == (64, 8, 8)
     source = writer_for_instance(mapped, Toolchain.discover()).source()
-    assert "Decode the WGM-packed fixed-group M/N grid." in source
+    assert "Decode the WGM-packed batched M/N grid." in source
     assert "s_and_b32 s13, s2, 1" in source
     assert "s_lshr_b32 s2, s2, 1" in source
 
@@ -136,5 +138,5 @@ def test_fixed_backward_work_group_mapping_preserves_group_z_and_order() -> None
         mapped,
         kernel_spec=replace(mapped_spec, work_group_order="MMajor"),
     )
-    validate_fixed_backward_solution(*_problem_spec(mm_major))
+    validate_batched_backward_solution(*_problem_spec(mm_major))
     assert launch_for_instance(mm_major).grid == (8, 64, 8)

@@ -1,46 +1,46 @@
-"""Assembly writer facade for fixed-group Q8_0 backward."""
+"""Assembly writer facade for batched Q8_0 backward."""
 
 from tools.abi import BATCHED_BWD_ABI
 
-from .fixed_grouped_mmq_bwd_lowering import FixedGroupedQ8BackwardLowering
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_spec import (
-    DerivedFixedBackwardState,
-    FixedBackwardKernelSpec,
+from .batched_mmq_bwd_lowering import BatchedQ8BackwardLowering
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_spec import (
+    BatchedBackwardKernelSpec,
+    DerivedBatchedBackwardState,
 )
-from .fixed_grouped_mmq_bwd_validation import (
-    validate_fixed_backward_solution,
+from .batched_mmq_bwd_validation import (
+    validate_batched_backward_solution,
 )
 from .kernel_writer_assembly import AssemblyKernelWriter, KernelEmissionPlan
 from .toolchain import Toolchain
 
 
-class FixedGroupedBackwardKernelWriterAssembly(AssemblyKernelWriter):
-    """Emit one strict six-argument fixed-group Q8_0 backward kernel."""
+class BatchedBackwardKernelWriterAssembly(AssemblyKernelWriter):
+    """Emit one strict six-argument batched Q8_0 backward kernel."""
 
     def __init__(
         self,
-        problem: FixedBackwardProblem,
-        kernel_spec: FixedBackwardKernelSpec,
+        problem: BatchedBackwardProblem,
+        kernel_spec: BatchedBackwardKernelSpec,
         kernel_name: str,
         toolchain: Toolchain,
     ) -> None:
-        validate_fixed_backward_solution(problem, kernel_spec)
+        validate_batched_backward_solution(problem, kernel_spec)
         self.kernel_name = kernel_name
-        self.state = DerivedFixedBackwardState.from_problem_spec(problem, kernel_spec)
+        self.state = DerivedBatchedBackwardState.from_problem_spec(problem, kernel_spec)
         self.assembler = toolchain.assembler
 
     def emission_plan(self) -> KernelEmissionPlan:
         state = self.state
         resources = state.physical.resources
         geometry = state.spec.compute.geometry
-        emission = FixedGroupedQ8BackwardLowering(self.kernel_name, state).emission()
+        emission = BatchedQ8BackwardLowering(self.kernel_name, state).emission()
         return KernelEmissionPlan(
-            module_name="GGTensileFixedGroupedBackwardKernel",
+            module_name="GGTensileBatchedBackwardKernel",
             kernel_name=self.kernel_name,
             isa=geometry.isa,
             wavefront_size=geometry.wavefront_size,
-            temporary_prefix="ggtensile-fixed-backward-rocisa-",
+            temporary_prefix="ggtensile-batched-backward-rocisa-",
             code_object_version=5,
             group_segment_size=resources.lds_bytes,
             sgpr_work_group=(1, 1, 1),
@@ -49,6 +49,6 @@ class FixedGroupedBackwardKernelWriterAssembly(AssemblyKernelWriter):
             total_vgprs=resources.vgprs,
             total_sgprs=resources.sgprs,
             abi=BATCHED_BWD_ABI,
-            description="GGTensile fixed-group Q8_0 backward",
+            description="GGTensile batched Q8_0 backward",
             lowering=emission,
         )

@@ -1,5 +1,5 @@
 {
-  "KernelFamily": "FixedGroupedBackward",
+  "KernelFamily": "BatchedBackward",
   "Target": {
     "ISA": [
       11,

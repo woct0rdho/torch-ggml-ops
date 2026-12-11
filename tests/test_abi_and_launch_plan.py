@@ -88,7 +88,7 @@ def test_generated_bundle_header_matches_launch_plans() -> None:
     assert len(mmb_rows) == len(mmb_entries)
     for row_str, entry in zip(mmb_rows, mmb_entries, strict=True):
         vals = [int(v.strip()) for v in row_str.split(",")]
-        rows = 65536 if entry.shape_wide else (entry.m_min or 16384)
+        rows = 262144 if entry.shape_wide else (entry.m_min or 16384)
         key = ProblemKey(
             entry.operation,
             entry.quant_type,

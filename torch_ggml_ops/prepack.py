@@ -42,27 +42,44 @@ def _prepack_iq2_s(
 ) -> torch.Tensor:
     _check_extents(out_features, in_features, "IQ2_S")
     blocks_per_row = in_features // _QK
+    groups = in_features // _TILE_VALUES
+    rows = out_features // _TILE_ROWS
     flat = packed.reshape(-1).to(torch.uint8)
     blocks = flat.reshape(out_features, blocks_per_row, 82)
-    d_plane = blocks[:, :, :2]
+    d_plane = blocks[:, :, :2].permute(1, 0, 2).contiguous()
     qs = blocks[:, :, 2:66]
     qh = blocks[:, :, 66:74]
     scales = blocks[:, :, 74:82]
-    groups = in_features // _TILE_VALUES
-    rows = out_features // _TILE_ROWS
     halves = qs.reshape(out_features, blocks_per_row, 2, groups // blocks_per_row, 4)
-    packed_qs = torch.cat([halves[:, :, 0], halves[:, :, 1]], dim=-1).reshape(
-        out_features, groups, 8
-    )
-    tiled = torch.cat(
+    # Pair each 16-value half's 2 grid-index bytes with its 2 sign bytes:
+    # [q0, q1, s0, s1, q2, q3, s2, s3], then split into an 8B-aligned [16][8]
+    # payload strip (128 B) followed by a 2B-aligned [16][2] [qh, scales] strip.
+    packed_qs = torch.cat(
         [
-            packed_qs.reshape(rows, _TILE_ROWS, groups, 8),
-            qh.reshape(rows, _TILE_ROWS, groups, 1),
-            scales.reshape(rows, _TILE_ROWS, groups, 1),
+            halves[:, :, 0, :, 0:2],
+            halves[:, :, 1, :, 0:2],
+            halves[:, :, 0, :, 2:4],
+            halves[:, :, 1, :, 2:4],
         ],
         dim=-1,
+    ).reshape(out_features, groups, 8)
+    words = (
+        packed_qs.reshape(rows, _TILE_ROWS, groups, 8)
+        .permute(0, 2, 1, 3)
+        .reshape(rows, groups, _TILE_ROWS * 8)
     )
-    q_plane = tiled.permute(0, 2, 1, 3).contiguous()
+    meta = (
+        torch.cat(
+            [
+                qh.reshape(rows, _TILE_ROWS, groups, 1),
+                scales.reshape(rows, _TILE_ROWS, groups, 1),
+            ],
+            dim=-1,
+        )
+        .permute(0, 2, 1, 3)
+        .reshape(rows, groups, _TILE_ROWS * 2)
+    )
+    q_plane = torch.cat([words, meta], dim=-1).contiguous()
     return torch.cat([d_plane.reshape(-1), q_plane.reshape(-1)])
 
 
@@ -72,23 +89,30 @@ def _unpack_iq2_s(
     _check_extents(out_features, in_features, "IQ2_S")
     blocks_per_row = in_features // _QK
     groups = in_features // _TILE_VALUES
+    rows = out_features // _TILE_ROWS
     flat = prepacked.reshape(-1).to(torch.uint8)
     split = _d_plane_bytes(out_features, in_features)
-    d_plane = flat[:split].reshape(out_features, blocks_per_row, 2)
-    q_plane = flat[split:].reshape(out_features // _TILE_ROWS, groups, _TILE_ROWS, 10)
-    tiled = q_plane.permute(0, 2, 1, 3)
-    halves = tiled[..., :8].reshape(
-        out_features, blocks_per_row, groups // blocks_per_row, 2, 4
+    d_plane = flat[:split].reshape(blocks_per_row, out_features, 2).permute(1, 0, 2)
+    q_plane = flat[split:].reshape(rows, groups, _TILE_ROWS * 10)
+    qs_bytes = _TILE_ROWS * 8
+    words = (
+        q_plane[..., :qs_bytes]
+        .reshape(rows, groups, _TILE_ROWS, 8)
+        .permute(0, 2, 1, 3)
+        .reshape(out_features, blocks_per_row, groups // blocks_per_row, 8)
     )
-    qs = torch.cat(
-        [
-            halves[..., 0, :].reshape(out_features, blocks_per_row, 32),
-            halves[..., 1, :].reshape(out_features, blocks_per_row, 32),
-        ],
-        dim=-1,
+    q_part = torch.cat([words[..., 0:2], words[..., 4:6]], dim=-1).reshape(
+        out_features, blocks_per_row, 32
     )
-    qh = tiled[..., 8:9].reshape(out_features, blocks_per_row, 8)
-    scales = tiled[..., 9:10].reshape(out_features, blocks_per_row, 8)
+    s_part = torch.cat([words[..., 2:4], words[..., 6:8]], dim=-1).reshape(
+        out_features, blocks_per_row, 32
+    )
+    qs = torch.cat([q_part, s_part], dim=-1)
+    meta = (
+        q_plane[..., qs_bytes:].reshape(rows, groups, _TILE_ROWS, 2).permute(0, 2, 1, 3)
+    )
+    qh = meta[..., 0:1].reshape(out_features, blocks_per_row, 8)
+    scales = meta[..., 1:2].reshape(out_features, blocks_per_row, 8)
     return torch.cat([d_plane, qs, qh, scales], dim=-1).reshape(-1).contiguous()
 
 
@@ -101,7 +125,7 @@ def _prepack_iq2_xxs(
     rows = out_features // _TILE_ROWS
     flat = packed.reshape(-1).to(torch.uint8)
     blocks = flat.reshape(out_features, blocks_per_row, 66)
-    d_plane = blocks[:, :, :2]
+    d_plane = blocks[:, :, :2].permute(1, 0, 2).contiguous()
     qs = blocks[:, :, 2:]
     tiled = qs.reshape(rows, _TILE_ROWS, groups, 8)
     q_plane = tiled.permute(0, 2, 1, 3).contiguous()
@@ -116,7 +140,7 @@ def _unpack_iq2_xxs(
     groups = in_features // _TILE_VALUES
     flat = prepacked.reshape(-1).to(torch.uint8)
     split = _d_plane_bytes(out_features, in_features)
-    d_plane = flat[:split].reshape(out_features, blocks_per_row, 2)
+    d_plane = flat[:split].reshape(blocks_per_row, out_features, 2).permute(1, 0, 2)
     q_plane = flat[split:].reshape(out_features // _TILE_ROWS, groups, _TILE_ROWS, 8)
     qs = q_plane.permute(0, 2, 1, 3).reshape(out_features, blocks_per_row, 64)
     return torch.cat([d_plane, qs], dim=-1).reshape(-1).contiguous()
@@ -131,7 +155,7 @@ def _prepack_iq2_xs(
     rows = out_features // _TILE_ROWS
     flat = packed.reshape(-1).to(torch.uint8)
     blocks = flat.reshape(out_features, blocks_per_row, 74)
-    d_plane = blocks[:, :, :2]
+    d_plane = blocks[:, :, :2].permute(1, 0, 2).contiguous()
     qs = blocks[:, :, 2:66]
     scales = blocks[:, :, 66:]
     words = (
@@ -157,7 +181,7 @@ def _unpack_iq2_xs(
     rows = out_features // _TILE_ROWS
     flat = prepacked.reshape(-1).to(torch.uint8)
     split = _d_plane_bytes(out_features, in_features)
-    d_plane = flat[:split].reshape(out_features, blocks_per_row, 2)
+    d_plane = flat[:split].reshape(blocks_per_row, out_features, 2).permute(1, 0, 2)
     q_plane = flat[split:].reshape(rows, groups, _TILE_ROWS * 9)
     qs_bytes = _TILE_ROWS * 8
     words = (
@@ -184,19 +208,22 @@ def _prepack_iq3_xxs(
     rows = out_features // _TILE_ROWS
     flat = packed.reshape(-1).to(torch.uint8)
     blocks = flat.reshape(out_features, blocks_per_row, 98)
-    d_plane = blocks[:, :, :2]
+    d_plane = blocks[:, :, :2].permute(1, 0, 2).contiguous()
     indices = blocks[:, :, 2:66]
     signs = blocks[:, :, 66:]
-    by_group = torch.cat(
-        [
-            indices.reshape(out_features, groups, 8),
-            signs.reshape(out_features, groups, 4),
-        ],
-        dim=-1,
+    # Split into an 8B-aligned [16][8] index strip (128 B) followed by a
+    # 4B-aligned [16][4] sign-and-scale strip (64 B).
+    idx_strip = (
+        indices.reshape(rows, _TILE_ROWS, groups, 8)
+        .permute(0, 2, 1, 3)
+        .reshape(rows, groups, _TILE_ROWS * 8)
     )
-    q_plane = (
-        by_group.reshape(rows, _TILE_ROWS, groups, 12).permute(0, 2, 1, 3).contiguous()
+    sign_strip = (
+        signs.reshape(rows, _TILE_ROWS, groups, 4)
+        .permute(0, 2, 1, 3)
+        .reshape(rows, groups, _TILE_ROWS * 4)
     )
+    q_plane = torch.cat([idx_strip, sign_strip], dim=-1).contiguous()
     return torch.cat([d_plane.reshape(-1), q_plane.reshape(-1)])
 
 
@@ -206,23 +233,25 @@ def _unpack_iq3_xxs(
     _check_extents(out_features, in_features, "IQ3_XXS")
     blocks_per_row = in_features // _QK
     groups = in_features // _TILE_VALUES
+    rows = out_features // _TILE_ROWS
     flat = prepacked.reshape(-1).to(torch.uint8)
     split = _d_plane_bytes(out_features, in_features)
-    d_plane = flat[:split].reshape(out_features, blocks_per_row, 2)
-    q_plane = flat[split:].reshape(out_features // _TILE_ROWS, groups, _TILE_ROWS, 12)
-    by_group = q_plane.permute(0, 2, 1, 3).reshape(out_features, groups, 12)
-    return (
-        torch.cat(
-            [
-                d_plane,
-                by_group[..., :8].reshape(out_features, blocks_per_row, 64),
-                by_group[..., 8:].reshape(out_features, blocks_per_row, 32),
-            ],
-            dim=-1,
-        )
-        .reshape(-1)
-        .contiguous()
+    d_plane = flat[:split].reshape(blocks_per_row, out_features, 2).permute(1, 0, 2)
+    q_plane = flat[split:].reshape(rows, groups, _TILE_ROWS * 12)
+    idx_bytes = _TILE_ROWS * 8
+    indices = (
+        q_plane[..., :idx_bytes]
+        .reshape(rows, groups, _TILE_ROWS, 8)
+        .permute(0, 2, 1, 3)
+        .reshape(out_features, blocks_per_row, 64)
     )
+    signs = (
+        q_plane[..., idx_bytes:]
+        .reshape(rows, groups, _TILE_ROWS, 4)
+        .permute(0, 2, 1, 3)
+        .reshape(out_features, blocks_per_row, 32)
+    )
+    return torch.cat([d_plane, indices, signs], dim=-1).reshape(-1).contiguous()
 
 
 _PREPACKS = {

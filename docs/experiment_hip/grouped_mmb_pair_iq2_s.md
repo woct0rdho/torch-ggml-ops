@@ -2,24 +2,26 @@
 
 ## Scope
 
-This record covers the HIP MMB prepacked kernels on the fused routed Qwen IQ2_S gate/up projection pair: `2 x (R, 512, 2048)` at `R = 16384 / 65536 / 262144` under the `qwen-learned` route prior, forward and input gradient. All rows are measured at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`), with prepacking outside the timed region.
+This record covers the HIP MMB prepacked kernels on the fused routed Qwen IQ2_S gate/up projection pair: `2 x (R, 512, 2048)` at `R = 16384 / 65536 / 262144` under the `qwen-learned` route prior, forward and input gradient. All rows are measured at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`) via `python -m bench.benchmark --repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache` (MALL-cold), with prepacking outside the timed region.
 
 ## Final kernel result
 
 | Batch | Logical shape | MMB direction | MMB ms | HIP TFLOPS | AITER/mmb | MMQ TFLOPS | MMQ/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | `2 x (16384,512,2048)` | forward | 4.804 | 14.30 | 2.476x | 11.25 | 1.272x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | forward | 12.259 | 22.42 | 2.013x | 15.99 | 1.402x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | forward | 41.505 | 26.49 | 1.642x | 18.08 | 1.465x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
-| 1 | `2 x (16384,512,2048)` | input gradient | 4.358 | 15.77 | 2.040x | 14.29 | 1.103x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
-| 4 | `2 x (65536,512,2048)` | input gradient | 10.911 | 25.19 | 2.186x | 22.42 | 1.124x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
-| 16 | `2 x (262144,512,2048)` | input gradient | 35.723 | 30.78 | 2.191x | 28.45 | 1.082x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | forward | 2.977 | 23.09 | 3.864x | 13.47 | 1.709x | `grouped_mmb_pair_forward_iq2_s_n512_k2048_mt1` |
+| 4 | `2 x (65536,512,2048)` | forward | 8.424 | 32.63 | 2.953x | 18.84 | 1.722x | `grouped_mmb_pair_forward_iq2_s_n512_k2048_mt1` |
+| 16 | `2 x (262144,512,2048)` | forward | 28.487 | 38.60 | 2.452x | 20.68 | 1.865x | `grouped_mmb_pair_forward_iq2_s_n512_k2048` |
+| 1 | `2 x (16384,512,2048)` | input gradient | 3.067 | 22.40 | 3.009x | 14.19 | 1.571x | `grouped_mmb_pair_backward_iq2_s_n512_k2048_mt1` |
+| 4 | `2 x (65536,512,2048)` | input gradient | 8.640 | 31.81 | 2.778x | 22.98 | 1.379x | `grouped_mmb_pair_backward_iq2_s_n512_k2048_mt1` |
+| 16 | `2 x (262144,512,2048)` | input gradient | 29.955 | 36.71 | 2.611x | 26.01 | 1.408x | `grouped_mmb_pair_backward_iq2_s_n512_k2048` |
 
-Every ratio is a speed ratio (`control_ms / mmb_ms`, `> 1` means MMB is faster), measured back-to-back in the same session over 10 route partitions and 10 repeats across 2 blocks against two AITER GMM calls (`AITER/mmb`) and against the deployed canonical HIP MMQ pair kernel (`MMQ/mmb`):
-- Prepacked MMB beats canonical HIP MMQ at every batch in both directions: `1.27-1.47x` forward (long `K = 2048` contraction avoids Q8_1 quantization and int8 decode overhead) and `1.08-1.12x` input gradient.
-- Deployed resources (post-refactor):
-  - `grouped_mmb_pair_forward_iq2_s_n512_k2048` (`k32 s3 nt4 mt2 sw8 gr2`): `182 VGPR / 28 SGPR / 12,288 B LDS / 0 B scratch` (8 waves/SIMD).
-  - `grouped_mmb_pair_backward_iq2_s_n512_k2048` (`k32 s2 nt4 mt2 sw8 gr4`): `195 VGPR / 28 SGPR / 16,384 B LDS / 0 B scratch` (7 waves/SIMD).
+Every ratio is a matched-partition speed ratio (`control_ms / mmb_ms`, `> 1` means MMB is faster) measured via `bench.benchmark --repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache` against two AITER GMM calls (`AITER/mmb`) and against canonical HIP MMQ (`MMQ/mmb`):
+- Prepacked MMB beats canonical HIP MMQ by `1.71-1.87x` forward and `1.38-1.57x` input gradient, and beats AITER BF16 GMM by `2.45-3.86x` forward and `2.61-3.01x` input gradient. At B16, gradient-checkpointed `2 * fwd + 1 * bwd` drops from `148.59 ms` (MMQ) to `87.03 ms` (MMB, `1.71x` faster).
+- Deployed resources (zero spills, zero scratch):
+  - `grouped_mmb_pair_forward_iq2_s_n512_k2048_mt1` (`t128 k64 s2 nt4 mt1 sw8 gr0`, `R <= 65536`): `127 VGPR / 36 SGPR / 16,384 B LDS` (8 waves/SIMD by LDS).
+  - `grouped_mmb_pair_forward_iq2_s_n512_k2048` (`t128 k64 s2 nt4 mt2 sw8 gr0`, `R > 65536`): `192 VGPR / 38 SGPR / 16,384 B LDS` (8 waves/SIMD).
+  - `grouped_mmb_pair_backward_iq2_s_n512_k2048_mt1` (`t256 k32 s2 nt8 mt1 sw8 gr2`, `R <= 65536`): `145 VGPR / 46 SGPR / 32,768 B LDS` (8 waves/SIMD).
+  - `grouped_mmb_pair_backward_iq2_s_n512_k2048` (`t128 k32 s2 nt4 mt2 sw8 gr2`, `R > 65536`): `166 VGPR / 46 SGPR / 16,384 B LDS` (8 waves/SIMD by LDS).
 
 ## Optimization log
 
@@ -111,3 +113,15 @@ Replacing `__syncthreads()` with local-only `lds_barrier()`, removing the redund
 | `v_cvt_pk_bf16_f32` packed conversion | does not compile | unsupported on `gfx1151` (f16 tile path deferred to `docs/mmb_f16_tile.md`) |
 | Wider written tile (`n_tiles = 8`) | - | closed by 128-VGPR accumulator budget (5-7 waves, same loss as `mt4`) |
 | Tiled activation producer (targets `18%` activation share) | - | deferred: would pay off only at B16 and lose at B1 |
+| Inverted `A-in-LDS, W-in-register` (Pure BF16, `v_permlanex16_b32`) | fwd `19.27 / 27.84 / 31.76` TF (cold & warm) | rejected: decode-VALU bound (4x vs 8x M-reuse of decoded weights) vs `38.35 TF` `W-in-LDS` |
+
+### Fourth pass: prepack v2, `v_perm_b32 + v_bfi_b32` decode, selective nontemporal stores, and `s2_k64`
+
+Applying the shared MMB optimization pass (`grouped_mmb_iq2_s.md`) plus pair-specific changes lifted paired IQ2_S throughput to `38.15 TF` forward (`+44.0%` over `26.49 TF`) and `36.35 TF` input gradient (`+18.1%` over `30.78 TF`) at B16:
+- Forward pair (`s2_k64_sw8g0`, `mt1` for `R <= 65536`, `mt2` for `R > 65536`): Reopening `STAGES = 2, K = 64` (with `lds_barrier()`, `WIDE_DECODE`, `CACHE_FORWARD_D` per 256-value block, `UNROLL_FACTOR = 2`, `b[2]` ping-pong, and `__builtin_nontemporal_store` on `mt2` so outputs do not evict shared `K=2048` activations from L2/MALL, `+5.1%` at B16) jumped B16 from `33.82 -> 38.35 TF` (`192 VGPR`, 8 waves/SIMD), while adding `grouped_mmb_pair_forward_iq2_s_n512_k2048_mt1` jumped B1 from `14.30 -> 22.76 TF` (`+59%`) and B4 from `22.42 -> 32.09 TF` (`+43%`).
+- Gradient pair (`s2_k32_mt2_sw8g4`): Wave-uniform `decode_bank` (`readfirstlane`) halved decode code size, streaming `store_group` + `b[2]` ping-pong dropped VGPRs from `195` (7 waves) to `176` (8 waves/SIMD), and DPP `global_store_b64` with normal cached stores (write-heavy `WRITTEN = 2048`) lifted B1/B4/B16 to `18.00 / 29.50 / 36.35 TF`.
+
+### Fifth pass: `sw8 gr2`, wide `t256 nt8 mt1` paired backward, `dlc` `mt1` loads, and epilogue fast path
+
+- Forward pair: Hoisting the wave-uniform full-tile epilogue branch lifted B16 `mt2` (`192 VGPR`, 8 waves/SIMD) from `38.15 -> 38.60 TF` (`+1.2%`), and adding `raw_buffer_load_b128(..., aux=4 /* dlc */)` on `_mt1` lifted B1/B4 from `22.76 / 32.09` to `23.09 / 32.63 TF` (`+1.4% / +1.7%`). Wave-split fused 2-bank `pair_fwd` (`t256`, bank 0 on waves 0-3 and bank 1 on waves 4-7) was rejected (`34.74` vs `38.60 TF`) due to 8-wave barrier overhead.
+- Gradient pair: Switching `mt2` from `sw8 gr4` (`44.2%` LDS bank conflicts at `K=32`) to `sw8 gr2` (zero `ds_load_b128` conflicts) + epilogue fast path dropped VGPRs `176 -> 166` and lifted B16 from `36.35 -> 36.71 TF`. Deploying `grouped_mmb_pair_backward_iq2_s_n512_k2048_mt1` (`t256 nt8 mt1 s2 k32 sw8 gr2`, coalesced `slot % K`, `R <= 65536`) jumped B1 from `18.00 -> 22.40 TF` (`+24.5%`) and B4 from `29.50 -> 31.81 TF` (`+7.8%`).

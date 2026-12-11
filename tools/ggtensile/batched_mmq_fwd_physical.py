@@ -1,4 +1,4 @@
-"""Physical ownership for the fixed-group Q8_0 forward experiment."""
+"""Physical ownership for the batched Q8_0 forward experiment."""
 
 from dataclasses import dataclass
 
@@ -11,8 +11,8 @@ from .physical_resources import PhysicalResourceUsage
 
 
 @dataclass(frozen=True)
-class FixedQ8ForwardPhysicalPlan:
-    """Fixed-group ABI wrapper around the compatible Q8 small-M plan."""
+class BatchedQ8ForwardPhysicalPlan:
+    """Batched ABI wrapper around the compatible Q8 small-M plan."""
 
     ordinary: SignedInt8SmallMTiledLdsPhysicalPlan
     resources: PhysicalResourceUsage
@@ -23,20 +23,20 @@ class FixedQ8ForwardPhysicalPlan:
     weight_scale_lds_address_vgpr: int | None
 
 
-def fixed_q8_forward_physical_plan(
+def batched_q8_forward_physical_plan(
     kernel_spec: ForwardKernelSpec,
-    fixed_address_hoist: str,
-) -> FixedQ8ForwardPhysicalPlan:
-    """Derive fixed resources from the ordinary Q8 physical authority."""
+    batched_address_hoist: str,
+) -> BatchedQ8ForwardPhysicalPlan:
+    """Derive batched resources from the ordinary Q8 physical authority."""
     ordinary = derive_forward_physical_plan(kernel_spec)
     assert isinstance(ordinary, SignedInt8SmallMTiledLdsPhysicalPlan)
-    if fixed_address_hoist == "None":
+    if batched_address_hoist == "None":
         paired_scale_address = None
         activation_stride_sgpr = None
         weight_lane_offset = None
         weight_payload_address = None
         weight_scale_address = None
-    elif fixed_address_hoist in (
+    elif batched_address_hoist in (
         "ReductionLoop",
         "ReductionLoopAndWeightStage",
     ):
@@ -44,7 +44,7 @@ def fixed_q8_forward_physical_plan(
         paired_scale_address = ordinary.registers.register_count
         assert paired_scale_address < ordinary.registers.declared_vgprs
         activation_stride_sgpr = 15
-        if fixed_address_hoist == "ReductionLoopAndWeightStage":
+        if batched_address_hoist == "ReductionLoopAndWeightStage":
             weight_lane_offset = paired_scale_address + 1
             weight_payload_address = paired_scale_address + 2
             weight_scale_address = paired_scale_address + 3
@@ -55,7 +55,7 @@ def fixed_q8_forward_physical_plan(
             weight_scale_address = None
     else:
         raise AssertionError
-    return FixedQ8ForwardPhysicalPlan(
+    return BatchedQ8ForwardPhysicalPlan(
         ordinary,
         ordinary.resources,
         paired_scale_address,

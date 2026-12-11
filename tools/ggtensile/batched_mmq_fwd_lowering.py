@@ -1,11 +1,11 @@
-"""Dedicated six-argument lowering for fixed-group Q8_0 forward."""
+"""Dedicated six-argument lowering for batched Q8_0 forward."""
 
 from dataclasses import dataclass
 from typing import ClassVar
 
 from tools.abi import BATCHED_FWD_ABI
 
-from .fixed_grouped_mmq_fwd_spec import DerivedFixedForwardState
+from .batched_mmq_fwd_spec import DerivedBatchedForwardState
 from .kernel_writer_assembly import (
     Assembly,
     emit_bf16_rne,
@@ -21,23 +21,23 @@ from .model import ProblemSize
 
 
 @dataclass(frozen=True)
-class FixedForwardLoweringContext:
+class BatchedForwardLoweringContext:
     kernel_name: str
-    state: DerivedFixedForwardState
+    state: DerivedBatchedForwardState
 
 
 @dataclass(frozen=True)
-class FixedGroupedQ8ForwardLowering:
-    """Emit the fixed ABI around composed signed-int8 tiled-LDS mechanics."""
+class BatchedQ8ForwardLowering:
+    """Emit the batched ABI around composed signed-int8 tiled-LDS mechanics."""
 
-    context: FixedForwardLoweringContext
+    context: BatchedForwardLoweringContext
     KERNARG: ClassVar[int] = 6
     LOOP_COUNTER: ClassVar[int] = 5
 
     def body(self) -> str:
-        return self._body_fixed_grouped_small_m_tiled_lds()
+        return self._body_batched_small_m_tiled_lds()
 
-    def _body_fixed_grouped_small_m_tiled_lds(self) -> str:
+    def _body_batched_small_m_tiled_lds(self) -> str:
         asm = Assembly()
         state = self.context.state
         physical = state.physical.ordinary
@@ -93,7 +93,7 @@ class FixedGroupedQ8ForwardLowering:
         weight_payload_lds_address = state.physical.weight_payload_lds_address_vgpr
         weight_scale_lds_address = state.physical.weight_scale_lds_address_vgpr
 
-        asm.comment("Load the fixed-group Q8_0 pointers and scalar dimensions.")
+        asm.comment("Load the batched Q8_0 pointers and scalar dimensions.")
         emit_pointer_kernarg_loads(asm, self.KERNARG, BATCHED_FWD_ABI)
         asm.inst(
             f"s_load_dword s{self.KERNARG + 6}, s[0:1], "
@@ -121,7 +121,7 @@ class FixedGroupedQ8ForwardLowering:
         asm.inst(f"v_mul_lo_u32 v{temporary}, s4, s{self.KERNARG + 8}")
         asm.inst(f"v_add_nc_u32 v{weight_address}, v{temporary}, v{weight_address}")
 
-        asm.comment("Map the activation tile to token rows within one fixed group.")
+        asm.comment("Map the activation tile to token rows within one batched group.")
         asm.inst(f"v_lshlrev_b32 v{temporary}, 5, v{wave}")
         asm.inst(f"v_add_nc_u32 v{temporary}, v{temporary}, v{lane}")
         asm.inst(
@@ -243,7 +243,7 @@ class FixedGroupedQ8ForwardLowering:
             )
         asm.inst(f"s_mov_b32 s{self.LOOP_COUNTER}, 0")
 
-        asm.label(".LFixedGroupedQ80BlockLoop")
+        asm.label(".LBatchedQ80BlockLoop")
         if weight_lane_offset is None:
             mechanics.emit_weight_stage(
                 asm,
@@ -340,13 +340,13 @@ class FixedGroupedQ8ForwardLowering:
             asm.inst(f"v_add_nc_u32 v{address}, {activation_stride}, v{address}")
         asm.inst(f"s_add_u32 s{self.LOOP_COUNTER}, s{self.LOOP_COUNTER}, 1")
         asm.inst(f"s_cmp_lt_u32 s{self.LOOP_COUNTER}, {iteration_count}")
-        asm.inst("s_cbranch_scc1 .LFixedGroupedQ80BlockLoop")
+        asm.inst("s_cbranch_scc1 .LBatchedQ80BlockLoop")
 
-        self._emit_fixed_grouped_tiled_store(asm, tiled_registers, size, m_fragments)
+        self._emit_batched_tiled_store(asm, tiled_registers, size, m_fragments)
         emit_kernel_trailer(asm, name)
         return asm.text()
 
-    def _emit_fixed_grouped_tiled_store(
+    def _emit_batched_tiled_store(
         self,
         asm: Assembly,
         registers: SignedInt8TiledLdsRegisters,
@@ -360,7 +360,7 @@ class FixedGroupedQ8ForwardLowering:
         lane = registers.lane.first_register
         wave = registers.wave.first_register
         temporary = registers.temporary.first_register
-        asm.comment("Store fixed-group rows as BF16 RNE in [tokens, groups, N].")
+        asm.comment("Store batched rows as BF16 RNE in [tokens, groups, N].")
         asm.inst(f"v_and_b32 v{temporary}, 15, v{lane}")
         asm.inst(f"v_lshlrev_b32 v{temporary}, 3, v{temporary}")
         asm.inst(f"v_lshlrev_b32 v{output_address}, 9, s3")

@@ -211,14 +211,13 @@ def test_lowerers_do_not_use_untyped_cross_lowerer_borrowing() -> None:
         assert "cast(Any" not in source, path
         assert "getattr(" not in source, path
 
-    fixed_tree = ast.parse(_source(_TOOLS / "fixed_grouped_mmq_fwd_lowering.py"))
-    fixed_lowering = next(
+    batched_tree = ast.parse(_source(_TOOLS / "batched_mmq_fwd_lowering.py"))
+    batched_lowering = next(
         node
-        for node in fixed_tree.body
-        if isinstance(node, ast.ClassDef)
-        and node.name == "FixedGroupedQ8ForwardLowering"
+        for node in batched_tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "BatchedQ8ForwardLowering"
     )
-    assert fixed_lowering.bases == []
+    assert batched_lowering.bases == []
 
 
 def test_phase_six_removes_confirmed_one_hop_aliases_only() -> None:

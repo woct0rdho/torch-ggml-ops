@@ -20,8 +20,8 @@ class KernelFamily(str, Enum):
     GroupedBackward = "GroupedBackward"
     GroupedForwardPair = "GroupedForwardPair"
     GroupedBackwardPair = "GroupedBackwardPair"
-    FixedGroupedForward = "FixedGroupedForward"
-    FixedGroupedBackward = "FixedGroupedBackward"
+    BatchedForward = "BatchedForward"
+    BatchedBackward = "BatchedBackward"
 
     @property
     def is_forward(self) -> bool:
@@ -29,7 +29,7 @@ class KernelFamily(str, Enum):
             KernelFamily.OrdinaryForward,
             KernelFamily.GroupedForward,
             KernelFamily.GroupedForwardPair,
-            KernelFamily.FixedGroupedForward,
+            KernelFamily.BatchedForward,
         }
 
 
@@ -100,8 +100,8 @@ _FAMILY_QUANT_TYPES: dict[KernelFamily, frozenset[str]] = {
     KernelFamily.GroupedBackward: frozenset({"Q2_K", "Q4_K", "Q5_K", "IQ2_S"}),
     KernelFamily.GroupedForwardPair: frozenset({"Q3_K", "IQ2_S", "IQ2_XXS"}),
     KernelFamily.GroupedBackwardPair: frozenset({"Q3_K", "IQ2_S", "IQ2_XXS"}),
-    KernelFamily.FixedGroupedForward: frozenset({"Q8_0"}),
-    KernelFamily.FixedGroupedBackward: frozenset({"Q8_0"}),
+    KernelFamily.BatchedForward: frozenset({"Q8_0"}),
+    KernelFamily.BatchedBackward: frozenset({"Q8_0"}),
 }
 
 

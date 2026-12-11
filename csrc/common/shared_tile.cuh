@@ -79,25 +79,30 @@ struct shared_bf16_tile {
         return values[physical_index(index)];
     }
 
+    __device__ __forceinline__ void store_row_8(
+            int row,
+            int column,
+            uint4 packed) {
+        if constexpr (SWIZZLE_CHUNK == 4) {
+            *reinterpret_cast<uint2 *>(
+                values + physical_index(row, column)) =
+                make_uint2(packed.x, packed.y);
+            *reinterpret_cast<uint2 *>(
+                values + physical_index(row, column + 4)) =
+                make_uint2(packed.z, packed.w);
+        } else {
+            *reinterpret_cast<uint4 *>(
+                values + physical_index(row, column)) = packed;
+        }
+    }
+
     __device__ __forceinline__ void store_row_16(
             int row,
             int column,
             const __hip_bfloat16 (&src)[16]) {
-        if constexpr (SWIZZLE_CHUNK == 4) {
-            const auto * packed = reinterpret_cast<const uint2 *>(src);
-#pragma unroll
-            for (int chunk = 0; chunk < 4; ++chunk) {
-                *reinterpret_cast<uint2 *>(
-                    values + physical_index(row, column + 4 * chunk)) =
-                    packed[chunk];
-            }
-        } else {
-            const auto * packed = reinterpret_cast<const uint4 *>(src);
-            *reinterpret_cast<uint4 *>(
-                values + physical_index(row, column)) = packed[0];
-            *reinterpret_cast<uint4 *>(
-                values + physical_index(row, column + 8)) = packed[1];
-        }
+        const auto * packed = reinterpret_cast<const uint4 *>(src);
+        store_row_8(row, column, packed[0]);
+        store_row_8(row, column + 8, packed[1]);
     }
 
     __device__ __forceinline__ void load_fragment_vector(

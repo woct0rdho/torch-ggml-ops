@@ -17,10 +17,10 @@ from tools.abi import (
     KernelAbi,
 )
 
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_spec import FixedBackwardKernelSpec
-from .fixed_grouped_mmq_fwd_model import FixedForwardProblem
-from .fixed_grouped_mmq_fwd_spec import FixedForwardKernelSpec
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_spec import BatchedBackwardKernelSpec
+from .batched_mmq_fwd_model import BatchedForwardProblem
+from .batched_mmq_fwd_spec import BatchedForwardKernelSpec
 from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
 from .grouped_mmq_bwd_pair_spec import (
     GroupedBackwardPairContract,
@@ -49,11 +49,11 @@ from .identity import (
 )
 from .kernel_instance import KernelInstance
 from .kernel_writer_assembly import AssemblyKernelWriter
-from .kernel_writer_assembly_fixed_grouped_mmq_bwd import (
-    FixedGroupedBackwardKernelWriterAssembly,
+from .kernel_writer_assembly_batched_mmq_bwd import (
+    BatchedBackwardKernelWriterAssembly,
 )
-from .kernel_writer_assembly_fixed_grouped_mmq_fwd import (
-    FixedGroupedForwardKernelWriterAssembly,
+from .kernel_writer_assembly_batched_mmq_fwd import (
+    BatchedForwardKernelWriterAssembly,
 )
 from .kernel_writer_assembly_grouped_mmq_bwd import GroupedBackwardKernelWriterAssembly
 from .kernel_writer_assembly_grouped_mmq_bwd_pair import (
@@ -257,14 +257,14 @@ def _grouped_backward_pair(value: object) -> KernelInstance:
     )
 
 
-def _fixed_forward(value: object) -> KernelInstance:
-    item, target, quant_type = _common(value, KernelFamily.FixedGroupedForward)
+def _batched_forward(value: object) -> KernelInstance:
+    item, target, quant_type = _common(value, KernelFamily.BatchedForward)
     raw = strict_mapping(
         item["Problem"],
-        "FixedForwardProblem",
+        "BatchedForwardProblem",
         frozenset({"M", "N", "K", "GroupCount"}),
     )
-    problem = FixedForwardProblem(
+    problem = BatchedForwardProblem(
         quant_type,
         integer(raw, "M"),
         integer(raw, "N"),
@@ -272,22 +272,22 @@ def _fixed_forward(value: object) -> KernelInstance:
         integer(raw, "GroupCount"),
     )
     return KernelInstance(
-        KernelFamily.FixedGroupedForward,
+        KernelFamily.BatchedForward,
         target,
-        problem_type_for_family(KernelFamily.FixedGroupedForward, quant_type),
+        problem_type_for_family(KernelFamily.BatchedForward, quant_type),
         problem,
-        FixedForwardKernelSpec.from_mapping(item["KernelSpec"]),
+        BatchedForwardKernelSpec.from_mapping(item["KernelSpec"]),
     )
 
 
-def _fixed_backward(value: object) -> KernelInstance:
-    item, target, quant_type = _common(value, KernelFamily.FixedGroupedBackward)
+def _batched_backward(value: object) -> KernelInstance:
+    item, target, quant_type = _common(value, KernelFamily.BatchedBackward)
     raw = strict_mapping(
         item["Problem"],
-        "FixedBackwardProblem",
+        "BatchedBackwardProblem",
         frozenset({"M", "N", "K", "GroupCount"}),
     )
-    problem = FixedBackwardProblem(
+    problem = BatchedBackwardProblem(
         quant_type,
         integer(raw, "M"),
         integer(raw, "N"),
@@ -295,11 +295,11 @@ def _fixed_backward(value: object) -> KernelInstance:
         integer(raw, "GroupCount"),
     )
     return KernelInstance(
-        KernelFamily.FixedGroupedBackward,
+        KernelFamily.BatchedBackward,
         target,
-        problem_type_for_family(KernelFamily.FixedGroupedBackward, quant_type),
+        problem_type_for_family(KernelFamily.BatchedBackward, quant_type),
         problem,
-        FixedBackwardKernelSpec.from_mapping(item["KernelSpec"]),
+        BatchedBackwardKernelSpec.from_mapping(item["KernelSpec"]),
     )
 
 
@@ -310,8 +310,8 @@ _PARSERS: Mapping[KernelFamily, Callable[[object], KernelInstance]] = {
     KernelFamily.GroupedBackward: _grouped_backward,
     KernelFamily.GroupedForwardPair: _grouped_forward_pair,
     KernelFamily.GroupedBackwardPair: _grouped_backward_pair,
-    KernelFamily.FixedGroupedForward: _fixed_forward,
-    KernelFamily.FixedGroupedBackward: _fixed_backward,
+    KernelFamily.BatchedForward: _batched_forward,
+    KernelFamily.BatchedBackward: _batched_backward,
 }
 
 
@@ -370,16 +370,16 @@ def _problem_mapping(instance: KernelInstance) -> dict[str, object]:
             "MaxRouteEntries": problem.max_route_entries,
             "ProjectionCount": problem.projection_count,
         }
-    if family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem)
+    if family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem)
         return {
             "M": problem.tokens,
             "N": problem.out_features,
             "K": problem.in_features,
             "GroupCount": problem.groups,
         }
-    if family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem)
+    if family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem)
         return {
             "M": problem.tokens,
             "N": problem.out_features,
@@ -408,11 +408,11 @@ def _spec_mapping(instance: KernelInstance) -> dict[str, object]:
     if family is KernelFamily.GroupedForwardPair:
         assert isinstance(spec, GroupedForwardPairKernelSpec)
         return spec.to_mapping()
-    if family is KernelFamily.FixedGroupedForward:
-        assert isinstance(spec, FixedForwardKernelSpec)
+    if family is KernelFamily.BatchedForward:
+        assert isinstance(spec, BatchedForwardKernelSpec)
         return spec.to_mapping()
-    if family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(spec, FixedBackwardKernelSpec)
+    if family is KernelFamily.BatchedBackward:
+        assert isinstance(spec, BatchedBackwardKernelSpec)
         return spec.to_mapping()
     if family is KernelFamily.GroupedBackwardPair:
         assert isinstance(instance.problem, GroupedBackwardPairProblem)
@@ -473,11 +473,11 @@ def problem_size_for_instance(instance: KernelInstance) -> ProblemSize:
         return ProblemSize(
             problem.aggregate_rows, problem.out_features, problem.in_features
         )
-    if family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem)
+    if family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem)
         return ProblemSize(problem.tokens, problem.out_features, problem.in_features)
-    if family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem)
+    if family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem)
         return ProblemSize(problem.tokens, problem.out_features, problem.in_features)
     raise TypeError(f"unsupported kernel family {family!r}")
 
@@ -514,16 +514,16 @@ def instance_name(instance: KernelInstance) -> str:
             f"grouped_mmq_bwd_pair_{quant}_r{problem.aggregate_rows}_"
             f"n{problem.out_features}_k{problem.in_features}_{digest[8:]}"
         )
-    if family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem)
+    if family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem)
         return (
-            f"fixed_grouped_mmq_fwd_q8_0_t{problem.tokens}_"
+            f"batched_mmq_fwd_q8_0_t{problem.tokens}_"
             f"n{problem.out_features}_k{problem.in_features}_{digest[6:]}"
         )
-    if family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem)
+    if family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem)
         return (
-            f"fixed_grouped_mmq_bwd_q8_0_t{problem.tokens}_"
+            f"batched_mmq_bwd_q8_0_t{problem.tokens}_"
             f"n{problem.out_features}_k{problem.in_features}_{digest[6:]}"
         )
     raise TypeError(f"unsupported kernel family {family!r}")
@@ -537,8 +537,8 @@ class KernelAbiName(str, Enum):
     GroupedForwardPair = "GroupedForwardPair"
     GroupedForwardPairRowTask = "GroupedForwardPairRowTask"
     GroupedBackwardPair = "GroupedBackwardPair"
-    FixedGroupedForward = "FixedGroupedForward"
-    FixedGroupedBackward = "FixedGroupedBackward"
+    BatchedForward = "BatchedForward"
+    BatchedBackward = "BatchedBackward"
 
 
 def abi_for_instance(instance: KernelInstance) -> tuple[KernelAbiName, "KernelAbi"]:
@@ -559,8 +559,8 @@ def abi_for_instance(instance: KernelInstance) -> tuple[KernelAbiName, "KernelAb
         KernelFamily.GroupedBackward: GROUPED_BWD_ABI,
         KernelFamily.GroupedForwardPair: GROUPED_PAIR_FWD_ABI,
         KernelFamily.GroupedBackwardPair: GROUPED_PAIR_BWD_ABI,
-        KernelFamily.FixedGroupedForward: BATCHED_FWD_ABI,
-        KernelFamily.FixedGroupedBackward: BATCHED_BWD_ABI,
+        KernelFamily.BatchedForward: BATCHED_FWD_ABI,
+        KernelFamily.BatchedBackward: BATCHED_BWD_ABI,
     }
     return KernelAbiName(instance.family.value), values[instance.family]
 
@@ -615,18 +615,16 @@ def writer_for_instance(
         return GroupedBackwardPairKernelWriterAssembly(
             problem, spec, kernel_name, toolchain
         )
-    if instance.family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem) and isinstance(
-            spec, FixedForwardKernelSpec
+    if instance.family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem) and isinstance(
+            spec, BatchedForwardKernelSpec
         )
-        return FixedGroupedForwardKernelWriterAssembly(
-            problem, spec, kernel_name, toolchain
+        return BatchedForwardKernelWriterAssembly(problem, spec, kernel_name, toolchain)
+    if instance.family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem) and isinstance(
+            spec, BatchedBackwardKernelSpec
         )
-    if instance.family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem) and isinstance(
-            spec, FixedBackwardKernelSpec
-        )
-        return FixedGroupedBackwardKernelWriterAssembly(
+        return BatchedBackwardKernelWriterAssembly(
             problem, spec, kernel_name, toolchain
         )
     raise TypeError(f"unsupported kernel family {instance.family!r}")

@@ -14,17 +14,17 @@ from tools.abi import (
     GROUPED_BWD_ABI,
 )
 
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_spec import (
+    BatchedBackwardKernelSpec,
+    DerivedBatchedBackwardState,
+)
+from .batched_mmq_fwd_model import BatchedForwardProblem
+from .batched_mmq_fwd_spec import (
+    BatchedForwardKernelSpec,
+    DerivedBatchedForwardState,
+)
 from .family_registry import instance_name
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_spec import (
-    DerivedFixedBackwardState,
-    FixedBackwardKernelSpec,
-)
-from .fixed_grouped_mmq_fwd_model import FixedForwardProblem
-from .fixed_grouped_mmq_fwd_spec import (
-    DerivedFixedForwardState,
-    FixedForwardKernelSpec,
-)
 from .grouped_mmq_bwd_physical import derive_grouped_backward_physical_plan
 from .grouped_mmq_bwd_spec import (
     DerivedGroupedBackwardState,
@@ -181,8 +181,8 @@ def inspect_artifact(
     forward_state = None
     grouped_state = None
     backward_state = None
-    fixed_backward_state = None
-    fixed_forward_state = None
+    batched_backward_state = None
+    batched_forward_state = None
     if family is KernelFamily.OrdinaryForward:
         assert isinstance(problem, ProblemSize) and isinstance(spec, ForwardKernelSpec)
         forward_state = DerivedForwardState.from_problem_spec(problem, quant_type, spec)
@@ -198,26 +198,28 @@ def inspect_artifact(
         backward_state = DerivedBackwardState.from_problem_spec(
             problem, quant_type, spec
         )
-    elif family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem) and isinstance(
-            spec, FixedBackwardKernelSpec
+    elif family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem) and isinstance(
+            spec, BatchedBackwardKernelSpec
         )
-        fixed_backward_state = DerivedFixedBackwardState.from_problem_spec(
+        batched_backward_state = DerivedBatchedBackwardState.from_problem_spec(
             problem, spec
         )
-    elif family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem) and isinstance(
-            spec, FixedForwardKernelSpec
+    elif family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem) and isinstance(
+            spec, BatchedForwardKernelSpec
         )
-        fixed_forward_state = DerivedFixedForwardState.from_problem_spec(problem, spec)
+        batched_forward_state = DerivedBatchedForwardState.from_problem_spec(
+            problem, spec
+        )
     _validate_metadata(
         kernel,
         family,
         forward_state=forward_state,
         backward_state=backward_state,
         grouped_backward_state=grouped_state,
-        fixed_backward_state=fixed_backward_state,
-        fixed_forward_state=fixed_forward_state,
+        batched_backward_state=batched_backward_state,
+        batched_forward_state=batched_forward_state,
     )
 
     mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
@@ -244,10 +246,12 @@ def inspect_artifact(
     buffer_gl0_inv_count = mnemonics.count("buffer_gl0_inv")
     expected_wmmas = expected_wmma_count
     if expected_wmmas is None:
-        if fixed_backward_state is not None:
-            expected_wmmas = _backward_static_wmma_count(fixed_backward_state.ordinary)
-        elif fixed_forward_state is not None:
-            expected_wmmas = fixed_forward_state.spec.macro_tile_tokens // 2
+        if batched_backward_state is not None:
+            expected_wmmas = _backward_static_wmma_count(
+                batched_backward_state.ordinary
+            )
+        elif batched_forward_state is not None:
+            expected_wmmas = batched_forward_state.spec.macro_tile_tokens // 2
         elif forward_state is not None:
             expected_wmmas = forward_static_wmma_count(forward_state)
         elif backward_state is not None or grouped_state is not None:
@@ -262,11 +266,11 @@ def inspect_artifact(
     assert wmma_count == expected_wmmas
     expected_barriers = expected_barrier_count
     if expected_barriers is None:
-        if fixed_backward_state is not None:
+        if batched_backward_state is not None:
             expected_barriers = _backward_static_barrier_count(
-                fixed_backward_state.ordinary
+                batched_backward_state.ordinary
             )
-        elif fixed_forward_state is not None:
+        elif batched_forward_state is not None:
             expected_barriers = 2
         elif forward_state is not None:
             physical = forward_state.physical_plan
@@ -375,18 +379,18 @@ def _validate_metadata(
     forward_state: DerivedForwardState | None,
     backward_state: DerivedBackwardState | None,
     grouped_backward_state: DerivedGroupedBackwardState | None,
-    fixed_backward_state: DerivedFixedBackwardState | None,
-    fixed_forward_state: DerivedFixedForwardState | None,
+    batched_backward_state: DerivedBatchedBackwardState | None,
+    batched_forward_state: DerivedBatchedForwardState | None,
 ) -> None:
-    if family is KernelFamily.FixedGroupedBackward:
-        if fixed_backward_state is None:
-            raise TypeError("fixed backward metadata requires derived state")
-        _validate_fixed_backward_metadata(kernel, fixed_backward_state)
+    if family is KernelFamily.BatchedBackward:
+        if batched_backward_state is None:
+            raise TypeError("batched backward metadata requires derived state")
+        _validate_batched_backward_metadata(kernel, batched_backward_state)
         return
-    if family is KernelFamily.FixedGroupedForward:
-        if fixed_forward_state is None:
-            raise TypeError("fixed forward metadata requires derived state")
-        _validate_fixed_forward_metadata(kernel, fixed_forward_state)
+    if family is KernelFamily.BatchedForward:
+        if batched_forward_state is None:
+            raise TypeError("batched forward metadata requires derived state")
+        _validate_batched_forward_metadata(kernel, batched_forward_state)
         return
     if forward_state is not None:
         _validate_forward_metadata(kernel, forward_state)
@@ -416,9 +420,9 @@ def _validate_metadata(
     assert metadata_arguments(kernel) == DENSE_BWD_ABI.metadata_arguments
 
 
-def _validate_fixed_backward_metadata(
+def _validate_batched_backward_metadata(
     kernel: Mapping[str, Any],
-    state: DerivedFixedBackwardState,
+    state: DerivedBatchedBackwardState,
 ) -> None:
     resources = state.physical.resources
     geometry = state.spec.compute.geometry
@@ -494,9 +498,9 @@ def _validate_forward_metadata(
     assert metadata_arguments(kernel) == DENSE_FWD_ABI.metadata_arguments
 
 
-def _validate_fixed_forward_metadata(
+def _validate_batched_forward_metadata(
     kernel: Mapping[str, Any],
-    state: DerivedFixedForwardState,
+    state: DerivedBatchedForwardState,
 ) -> None:
     resources = state.physical.resources
     expected = {

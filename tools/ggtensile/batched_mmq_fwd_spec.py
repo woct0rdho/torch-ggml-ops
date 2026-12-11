@@ -1,16 +1,14 @@
-"""Typed contract and derived state for fixed-group Q8_0 forward."""
+"""Typed contract and derived state for batched Q8_0 forward."""
 
 from dataclasses import dataclass
 from typing import cast
 
 from tools.quant_formats import GGTENSILE_FORWARD_FORMATS, Q8_1_D4_BLOCK_VALUES
 
-from .fixed_grouped_mmq_fwd_model import (
-    FixedForwardProblem,
-)
-from .fixed_grouped_mmq_fwd_physical import (
-    FixedQ8ForwardPhysicalPlan,
-    fixed_q8_forward_physical_plan,
+from .batched_mmq_fwd_model import BatchedForwardProblem
+from .batched_mmq_fwd_physical import (
+    BatchedQ8ForwardPhysicalPlan,
+    batched_q8_forward_physical_plan,
 )
 from .mmq_fwd_spec import (
     DecodeSpec,
@@ -37,7 +35,7 @@ from .schema import enum_value, integer, integer_tuple, strict_mapping, string
 _U32_MAX = 0xFFFFFFFF
 
 
-def validate_fixed_forward_problem(problem: FixedForwardProblem) -> None:
+def validate_batched_forward_problem(problem: BatchedForwardProblem) -> None:
     quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
     assert quant is not None
     assert problem.quant_data_type == "Q8_0"
@@ -64,8 +62,8 @@ def validate_fixed_forward_problem(problem: FixedForwardProblem) -> None:
 
 
 @dataclass(frozen=True)
-class FixedForwardProblemContract:
-    """Non-tunable fixed-group data, arithmetic, and ABI contract."""
+class BatchedForwardProblemContract:
+    """Non-tunable batched data, arithmetic, and ABI contract."""
 
     quant_type: str
     out_features: int
@@ -87,13 +85,15 @@ class FixedForwardProblemContract:
     wmma_clamp: bool
     destination_type: str = "BFloat16"
     bf16_rounding: str = "RNEPreserveNaN"
-    abi: str = "FixedGroupedQ8OutputV1"
+    abi: str = "BatchedQ8OutputV1"
 
     @classmethod
-    def for_problem(cls, problem: FixedForwardProblem) -> "FixedForwardProblemContract":
+    def for_problem(
+        cls, problem: BatchedForwardProblem
+    ) -> "BatchedForwardProblemContract":
         quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
         assert quant is not None
-        validate_fixed_forward_problem(problem)
+        validate_batched_forward_problem(problem)
         return cls(
             quant_type=problem.quant_data_type,
             out_features=problem.out_features,
@@ -108,15 +108,15 @@ class FixedForwardProblemContract:
             isa=(11, 5, 1),
             wavefront_size=32,
             weight_decode="DirectSignedInt8",
-            activation_staging=ForwardActivationStaging.FixedGroupRows,
+            activation_staging=ForwardActivationStaging.BatchedGroupRows,
             scale_arithmetic="Int32ScaleF32",
             signed_weight=True,
             signed_activation=True,
             wmma_clamp=False,
         )
 
-    def problem(self, tokens: int) -> FixedForwardProblem:
-        return FixedForwardProblem(
+    def problem(self, tokens: int) -> BatchedForwardProblem:
+        return BatchedForwardProblem(
             self.quant_type,
             tokens,
             self.out_features,
@@ -146,7 +146,7 @@ class FixedForwardProblemContract:
 
 
 @dataclass(frozen=True)
-class FixedForwardKernelSpec:
+class BatchedForwardKernelSpec:
     work_group: tuple[int, int, int]
     matrix_instruction: tuple[int, ...]
     macro_tile_tokens: int
@@ -154,18 +154,18 @@ class FixedForwardKernelSpec:
     depth_u: int
     weight_staging: ForwardWeightStaging
     lds_address_hoist: str
-    fixed_address_hoist: str
+    batched_address_hoist: str
 
     @classmethod
-    def from_mapping(cls, value: object) -> "FixedForwardKernelSpec":
+    def from_mapping(cls, value: object) -> "BatchedForwardKernelSpec":
         item = strict_mapping(
             value,
-            "FixedForwardKernelSpec",
+            "BatchedForwardKernelSpec",
             frozenset({"Geometry", "Lowering"}),
         )
         geometry = strict_mapping(
             item["Geometry"],
-            "FixedForwardKernelSpec.Geometry",
+            "BatchedForwardKernelSpec.Geometry",
             frozenset(
                 {
                     "WorkGroup",
@@ -178,8 +178,8 @@ class FixedForwardKernelSpec:
         )
         lowering = strict_mapping(
             item["Lowering"],
-            "FixedForwardKernelSpec.Lowering",
-            frozenset({"WeightStaging", "LdsAddressHoist", "FixedAddressHoist"}),
+            "BatchedForwardKernelSpec.Lowering",
+            frozenset({"WeightStaging", "LdsAddressHoist", "BatchedAddressHoist"}),
         )
         return cls(
             work_group=integer_tuple(geometry, "WorkGroup", 3),
@@ -193,7 +193,7 @@ class FixedForwardKernelSpec:
                 ForwardWeightStaging,
             ),
             lds_address_hoist=string(lowering, "LdsAddressHoist"),
-            fixed_address_hoist=string(lowering, "FixedAddressHoist"),
+            batched_address_hoist=string(lowering, "BatchedAddressHoist"),
         )
 
     def to_mapping(self) -> dict[str, object]:
@@ -208,12 +208,12 @@ class FixedForwardKernelSpec:
             "Lowering": {
                 "WeightStaging": self.weight_staging.value,
                 "LdsAddressHoist": self.lds_address_hoist,
-                "FixedAddressHoist": self.fixed_address_hoist,
+                "BatchedAddressHoist": self.batched_address_hoist,
             },
         }
 
     def forward_kernel_spec(
-        self, contract: FixedForwardProblemContract
+        self, contract: BatchedForwardProblemContract
     ) -> ForwardKernelSpec:
         mechanism = forward_mechanism_contract(self.weight_staging)
         assert mechanism.physical_plan == "SignedInt8SmallMTiledLds"
@@ -264,24 +264,24 @@ class FixedForwardKernelSpec:
 
 
 @dataclass(frozen=True)
-class DerivedFixedForwardState:
-    """All fixed-group values consumed by validation, lowering, and runtime."""
+class DerivedBatchedForwardState:
+    """All batched values consumed by validation, lowering, and runtime."""
 
-    problem: FixedForwardProblem
-    contract: FixedForwardProblemContract
-    spec: FixedForwardKernelSpec
+    problem: BatchedForwardProblem
+    contract: BatchedForwardProblemContract
+    spec: BatchedForwardKernelSpec
     ordinary: DerivedForwardState
-    physical: FixedQ8ForwardPhysicalPlan
+    physical: BatchedQ8ForwardPhysicalPlan
     grid: tuple[int, int, int]
 
     @classmethod
     def from_problem_spec(
         cls,
-        problem: FixedForwardProblem,
-        fixed_spec: FixedForwardKernelSpec,
-    ) -> "DerivedFixedForwardState":
-        contract = FixedForwardProblemContract.for_problem(problem)
-        kernel_spec = fixed_spec.forward_kernel_spec(contract)
+        problem: BatchedForwardProblem,
+        batched_spec: BatchedForwardKernelSpec,
+    ) -> "DerivedBatchedForwardState":
+        contract = BatchedForwardProblemContract.for_problem(problem)
+        kernel_spec = batched_spec.forward_kernel_spec(contract)
         ordinary_state = DerivedForwardState.from_contract_spec(
             ProblemSize(
                 problem.tokens,
@@ -292,15 +292,15 @@ class DerivedFixedForwardState:
             kernel_spec,
             activation_rows=problem.total_activation_rows,
         )
-        fixed_plan = fixed_q8_forward_physical_plan(
-            kernel_spec, fixed_spec.fixed_address_hoist
+        batched_plan = batched_q8_forward_physical_plan(
+            kernel_spec, batched_spec.batched_address_hoist
         )
         for name, value, divisor in (
-            ("tokens", problem.tokens, fixed_spec.macro_tile_tokens),
+            ("tokens", problem.tokens, batched_spec.macro_tile_tokens),
             (
                 "output features",
                 problem.out_features,
-                fixed_spec.macro_tile_features,
+                batched_spec.macro_tile_features,
             ),
             ("input features", problem.in_features, 4 * 32),
         ):
@@ -308,12 +308,12 @@ class DerivedFixedForwardState:
         return cls(
             problem=problem,
             contract=contract,
-            spec=fixed_spec,
+            spec=batched_spec,
             ordinary=ordinary_state,
-            physical=fixed_plan,
+            physical=batched_plan,
             grid=(
-                problem.out_features // fixed_spec.macro_tile_features,
-                problem.tokens // fixed_spec.macro_tile_tokens,
+                problem.out_features // batched_spec.macro_tile_features,
+                problem.tokens // batched_spec.macro_tile_tokens,
                 problem.groups,
             ),
         )

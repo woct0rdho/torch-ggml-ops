@@ -13,7 +13,7 @@ The current generator targets:
 - ordinary MMQ forward and input-gradient kernels.
 - routed grouped forward and input-gradient kernels.
 - fused paired grouped forward and input-gradient kernels.
-- fixed eight-group Q8_0 forward and input-gradient kernels.
+- batched eight-group Q8_0 forward and input-gradient kernels.
 - authoritative packed GGUF weights decoded by the generated multiply kernel.
 - BF16 activation and destination contracts.
 - exact positive dimensions and explicit complete mechanism choices.
@@ -25,7 +25,7 @@ Current quant-format coverage is:
 | Ordinary forward/backward | `Q3_K`, `Q4_K`, `Q5_K`, `Q6_K`, `Q8_0` |
 | Grouped single forward/backward | `Q2_K`, `Q4_K`, `Q5_K`, `IQ2_S` |
 | Grouped paired forward/backward | `Q3_K`, `IQ2_S`, `IQ2_XXS` |
-| Fixed grouped forward/backward | `Q8_0` |
+| Batched forward/backward | `Q8_0` |
 
 This is generator coverage, not a promise that every formula-capable shape is deployed. The exact public deployment matrix is in `kernel_bundle.md`.
 
@@ -120,7 +120,7 @@ BackwardProblemContract -> BackwardKernelSpec -> DerivedBackwardState
 
 Backward reads BF16 output gradients, decodes packed weights to the common BF16 representation, and uses a shared BF16-WMMA pipeline. Forward and backward share only direction-neutral assembly and typed invariants. They do not share a universal tile pipeline.
 
-Grouped families compose route ownership around the relevant arithmetic contract. Serial routes, static split routes, device row tasks, paired projection interleave, and fixed group-Z ownership are distinct typed policies. Runtime route values are not generator or tuning inputs.
+Grouped families compose route ownership around the relevant arithmetic contract. Serial routes, static split routes, device row tasks, paired projection interleave, and batched group-Z ownership are distinct typed policies. Runtime route values are not generator or tuning inputs.
 
 ### Responsibility boundaries
 
@@ -141,7 +141,7 @@ The current module ownership is:
 | `grouped_mmq_fwd_pair_*` and its writer facade | Paired forward contracts, shared route/task ownership, physical plans, K128 mechanics, runtime packing, lowering, and inspection |
 | `grouped_mmq_bwd_spec.py` / `grouped_mmq_bwd_physical.py` / `grouped_mmq_bwd_lowering.py` | Routed backward contracts, ownership/tail policies, physical plans, and grouped compute emission |
 | `grouped_mmq_bwd_pair_*` and its writer facade | Paired backward contracts, pair physical plans, projection interleave, runtime controls, lowering, and inspection |
-| `fixed_grouped_mmq_fwd_*` and `fixed_grouped_mmq_bwd_*` | Fixed eight-group Q8_0 contracts, fixed launch ownership, composed physical plans, lowering, runtime packing, and validation |
+| `batched_mmq_fwd_*` and `batched_mmq_bwd_*` | Batched eight-group Q8_0 contracts, batched launch ownership, composed physical plans, lowering, runtime packing, and validation |
 | `inspection.py` and family inspection modules | Artifact checks derived from typed keys and physical plans. No independent resource allocation or winner selection |
 | `mmq_*_search.py` / `campaign.py` / `cli.py` | Complete-candidate construction, bounded neighborhoods, validity predicates, phase manifests, and offline evidence handling |
 | `deployment.py` | Strict catalog-derived deployment validation |
@@ -156,7 +156,7 @@ The routed and shared lowering boundaries are equally explicit:
 - `GroupedActivationStagingPlan`, `GroupedRowTileDispatchPolicy`, and `GroupedRowTileDispatchEmitter` own bounds-masked staging and the row-body topology derived from macro and tail geometry. That topology derives store-clause widths and masked tails.
 - `GroupedPairRouteEmitter` and `GroupedPairRowTaskEmitter` own paired route/task setup. Paired lowerers consume their public operations and do not call sibling private emitters.
 - `DecodedWeightLdsStageEmitter` is the common boundary only for compatible decoded-weight staging, scaled WMMA, and BF16 stores. Ordinary and grouped orchestration retain separate contexts.
-- Grouped backward derives primary and optional secondary tile state together from one contract/specification. Fixed grouped forward and backward derive fixed address and group-Z ownership directly from their own typed contracts rather than projecting through an ordinary key.
+- Grouped backward derives primary and optional secondary tile state together from one contract/specification. Batched forward and backward derive batched address and group-Z ownership directly from their own typed contracts rather than projecting through an ordinary key.
 
 ## Physical planning and lowering
 
@@ -247,7 +247,7 @@ The implementation has dedicated model/specification, physical-plan, lowering, w
 - ordinary forward and backward.
 - grouped single forward and backward.
 - grouped paired forward and backward.
-- fixed grouped forward and backward.
+- batched forward and backward.
 - grouped forward device-row-task setup contracts.
 
 All selected winners live in canonical catalogs under `tools/ggtensile/configs/mmq_*_catalog.json`. Catalogs retain exact identity only. Rejected candidates, timing data, model labels, and experiment chronology stay outside deployment configuration.

@@ -2,25 +2,27 @@
 
 ## Scope
 
-This record covers the HIP MMB prepacked kernels (`bf16` WMMA in both directions over a byte-permuted IQ2_S weight layout) on the single-projection Qwen IQ2_S down projection: `(R, 2048, 512)` at `R = 16384 / 65536 / 262144` under the `qwen-learned` route prior. All measurements run at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`), with weight prepacking outside the timed region.
+This record covers the HIP MMB prepacked kernels (`bf16` WMMA in both directions over a byte-permuted IQ2_S weight layout) on the single-projection Qwen IQ2_S down projection: `(R, 2048, 512)` at `R = 16384 / 65536 / 262144` under the `qwen-learned` route prior. All measurements run at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`) via `python -m bench.benchmark --repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache` (MALL-cold), with weight prepacking outside the timed region.
 
 ## Final kernel result
 
-| Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | HIP TFLOPS | AITER/mmb | MMQ TFLOPS (its own session) | Kernel |
-| ---: | --- | --- | ---: | --- | --- | --- | --- |
-| 1 | `(16384,2048,512)` | forward | 2.303 | 14.92 | 1.491x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 4 | `(65536,2048,512)` | forward | 5.754 | 23.89 | 1.536x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 16 | `(262144,2048,512)` | forward | 19.415 | 28.32 | 1.548x | - | `grouped_mmb_forward_iq2_s_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 2.877 | 11.94 | 1.157x | 12.12 | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 7.489 | 18.35 | 1.158x | 19.08 | `grouped_mmb_backward_iq2_s_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 24.762 | 22.20 | 1.198x | 23.58 | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | HIP TFLOPS | AITER/mmb | MMQ TFLOPS | MMQ/mmb | Kernel |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | `(16384,2048,512)` | forward | 1.501 | 22.89 | 2.275x | 15.43 | 1.500x | `grouped_mmb_forward_iq2_s_n2048_k512_mt1` |
+| 4 | `(65536,2048,512)` | forward | 4.401 | 31.23 | 2.000x | 19.33 | 1.611x | `grouped_mmb_forward_iq2_s_n2048_k512_mt1` |
+| 16 | `(262144,2048,512)` | forward | 15.080 | 36.46 | 1.998x | 20.57 | 1.775x | `grouped_mmb_forward_iq2_s_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 1.898 | 18.11 | 1.834x | 11.92 | 1.516x | `grouped_mmb_backward_iq2_s_n2048_k512_mt1` |
+| 4 | `(65536,2048,512)` | input gradient | 5.113 | 26.88 | 1.705x | 19.41 | 1.400x | `grouped_mmb_backward_iq2_s_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 16.186 | 33.96 | 1.833x | 23.97 | 1.409x | `grouped_mmb_backward_iq2_s_n2048_k512` |
 
-`AITER/mmb` is a speed ratio (`control_ms / mmb_ms`, `> 1` means MMB is faster) measured as a matched-partition paired ratio against two AITER GMM calls over 10 route partitions and 10 repeats across 2 blocks:
-- Both directions beat the AITER BF16 baseline at every batch (`1.49-1.55x` forward, `1.16-1.20x` input gradient).
-- On the input gradient alone, canonical HIP MMQ stayed ahead (`0.931x` in same-process comparison at B16 before the packed conversion pass. ~`0.96 / 0.93 / 0.90x` against MMQ's own session after), while the combined forward + backward step time favors MMB because the forward's lead over canonical MMQ outweighs the gradient deficit (`45.6 ms` vs `49.8 ms`, `-8.5%` at B16 even before the packed conversion and layout pass).
-- Deployed resources (post-refactor):
-  - `grouped_mmb_forward_iq2_s_n2048_k512` (`k64 s2 nt4 mt2 sw8 gr4`): `230 VGPR / 24 SGPR / 16,384 B LDS / 0 B scratch` (6 waves/SIMD).
-  - `grouped_mmb_backward_iq2_s_n2048_k512` (`k32 s3 nt4 mt2 sw8 gr4`): `184 VGPR / 24 SGPR / 12,288 B LDS / 0 B scratch` (8 waves/SIMD).
+`AITER/mmb` and `MMQ/mmb` are matched-partition speed ratios (`control_ms / mmb_ms`, `> 1` means MMB is faster) measured in dedicated same-process sessions (`--repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache`):
+- Prepacked MMB beats both predecoded BF16 AITER GMM (`2.00-2.28x` forward, `1.71-1.83x` input gradient) and canonical HIP MMQ (`1.50-1.78x` forward, `1.40-1.52x` input gradient) at every batch size in both directions.
+- At B16, training-step totals favor MMB by `1.59x` for `fwd + bwd` (`31.33` vs `49.66 ms`) and `1.65x` for gradient-checkpointed `2 * fwd + 1 * bwd` (`46.39` vs `76.38 ms`).
+- Deployed resources (zero spills, zero scratch):
+  - `grouped_mmb_forward_iq2_s_n2048_k512_mt1` (`t128 k32 s2 nt8 mt1 sw8 gr2`, `R <= 65536`): `139 VGPR / 31 SGPR / 16,384 B LDS` (8 waves/SIMD by LDS).
+  - `grouped_mmb_forward_iq2_s_n2048_k512` (`t128 k32 s3 nt4 mt2 sw8 gr2`, `R > 65536`): `141 VGPR / 31 SGPR / 12,288 B LDS` (10 waves/SIMD).
+  - `grouped_mmb_backward_iq2_s_n2048_k512_mt1` (`t128 k64 s2 nt4 mt1 pad8`, `R <= 32768`): `128 VGPR / 31 SGPR / 18,432 B LDS` (7 waves/SIMD by LDS).
+  - `grouped_mmb_backward_iq2_s_n2048_k512` (`t128 k64 s2 nt4 mt2 pad8`, `R > 32768`): `191 VGPR / 31 SGPR / 18,432 B LDS` (7 waves/SIMD by LDS).
 
 ## Optimization log
 
@@ -179,3 +181,31 @@ Relative percentages below are runtime deltas (`+` = slower):
 | post-pass stage re-screen (`k32 s3` / `k32 s2` / `k32 s4`) | `k32 s4` +0.9 % | `k32 s3` +3.9 %, `k32 s2` +8.3 % | 64 MMAs/barrier at `k64 s2` (6 waves) beats `k32 s3` (8 waves, `182` VGPR) |
 | grains `5, 7, 8` at deployed swizzle | +1.8 / - / +3.2 % | +0.5 / +3.2 / +3.6 % | `grain 4` remains best across `0..8` |
 | `swizzle 4, grain 4` | +11.5 % | +10.5 % | doubles LDS fragment instructions (`4 x uint2` vs `2 x uint4`) |
+
+### Prepack v2, `v_perm_b32 + v_bfi_b32` decode, DPP epilogue, and reopened sweeps
+
+A second major optimization pass across all four MMB formats (`torch_ggml_ops/prepack.py`, `csrc/mmb/mmb_perm_grids.cuh`, `csrc/mmb/grouped_mmb.cuh`) lifted pinned-2500 MHz MALL-cold throughput by `+25-50%` on single projection and `+18-59%` on paired projection:
+- Zero-overhead prepack v2: Transposed `d_plane` from `[out_features, in_features/256, 2]` to `[in_features/256, out_features, 2]` (100% coalesced `d` loads in both directions, workgroup-uniform `k256` base) and split `IQ2_S` (`160 B -> 128 B [16][8] + 32 B [16][2]`) and `IQ3_XXS` (`192 B -> 128 B [16][8] + 64 B [16][4]`) tiles so all four formats start with an 8B-aligned `[16][8]` payload strip with exact canonical byte size and lossless `unpack_mmb_weight` inverse.
+- Pure-BF16 `v_perm_b32 + v_bfi_b32` decode: Precomputed `uint4` selector grids (`4-16 KiB`, L0-cached) build the 3-level IQ2 (`{8,25,43}*db`) or 8-level IQ3 (`{4..62}*db`) bf16 palette once per scale and decode each 8-value group in 13 full-rate 32/64-bit VALU ops (using `sgpr_const` to avoid 96-bit inline literals and `+v` barriers on sign shifts to prevent LLVM folding shifts into quarter-rate `v_mul_lo_u32`). Each 8-value group streams directly to LDS (`store_row_8`), eliminating the 16-value temporary buffer. `docs/mmb_f16_tile.md` remains deferred because pure-BF16 permute decode closes most of the decode cost without A-stream f16 conversion overhead.
+- Workgroup-uniform scalar base pointers, forward `d` hoisting, and `WIDE_DECODE`: Hoisted `d` loading out of the K-loop (`PRELOAD_TWO_D` for `K = 512`, `CACHE_FORWARD_D` per 256-value block for `K = 2048` including `WIDE_DECODE`), used 32-bit byte offsets against scalar bases, unrolled main loops by `STAGES` when exact, and merged `pair_backward` `decode_bank` into one wave-uniform path.
+- Register-only DPP `global_store_b64` epilogue and selective nontemporal stores: A 4-lane quad transpose (`v_perm_b32_e64_dpp` + `v_mov_b32_dpp`) packs 4 `n_tiles` into 16 coalesced 128B full-cache-line `global_store_b64`s per wave with zero LDS and zero trailing barrier. `__builtin_nontemporal_store` (`glc slc dlc`, bypassing L2/MALL) wins `+4.6-5.1%` on high-input-reuse, write-light shapes (`CONTRACTED > WRITTEN`, except `M_TILES == 1` forward), while normal cached stores win `+1.2-4.7%` on write-heavy `WRITTEN > CONTRACTED` shapes.
+- VGPR occupancy unlocks (`b[2]` ping-pong / `sched_barrier`): Capping live `b` fragments from 64 VGPRs to 16-32 VGPRs lifted occupancy to 8-10 waves/SIMD across all deployed kernels with zero spills.
+- Reopened geometry and layout sweeps: Eliminating `buffer_gl0_inv` (`lds_barrier()`), `v_perm_b32` decode, and `WIDE_DECODE` overturned earlier closed screens:
+  - Single forward (`N=2048, K=512`): `s2_k64_mt1_sw8g4` jumped B1 from `17.37 -> 22.59 TF` (`+30%`) and B4 from `29.08 -> 30.88 TF`, while `s3_k32_mt2_sw8g2` (10 waves/SIMD, `135 VGPR`) won B16 at `35.62 TF` (`+3.8%` over `s2_k64_mt2`).
+  - Single backward (`N=2048, K=512`): `k64 s2` activated `WIDE_DECODE` and halved barriers (`32` vs `64`), jumping B16 from `26.70 -> 30.92 TF` (`sw8g4`) and `32.72 TF` (`pad8`, `183 VGPR`, 8 waves/SIMD - eliminating XOR address VGPRs. `s2_k64_mt1_sw8g4` jumped B1 from `13.99 -> 18.03 TF` (`+29%`).
+- Rejected in this pass:
+  - 2-deep `a[2][2]` ping-pong on `K=64` forward: dropped VGPRs to 184 (8 waves), but issuing `k=2,3` A-loads inside `multiply` exposed MALL latency (`33.73` vs `34.39 TF`). Keeping full `a[4][2]` with `b[2]` ping-pong achieved 8 waves without exposing latency.
+  - LDS-staged `global_store_b128` epilogue: extra trailing `lds_barrier()` regressed short `K=512` forward by `-0.6%` to `-1.6%`. Replaced by barrier-free DPP `global_store_b64`.
+  - Backward 4-lane DPP `ds_store_b64` transpose: cut `ds_store_b16` by 4x and lowered VGPRs to `130`, but added 24 VALU/DPP instructions per 16 values, regressing `grouped_bwd` by `-10%` (`26.16 -> 23.56 TF`) and `grouped_pair_bwd` by `-3-4%`.
+  - Inverted `A-in-LDS, W-in-register` (Pure BF16, `v_permlanex16_b32` half-wave exchange): verified exact on gfx1151 hardware and reached `30.68 TF` (`grouped_fwd`) and `31.76 TF` (`grouped_pair_fwd`), identical warm and cold - decode-VALU bound because each decoded weight tile is reused over only 4 M-tiles instead of 8 M-tiles across waves in `W-in-LDS` (`35.62 / 38.35 TF`).
+
+### Profile-guided final HIP pass: buffer-resource cache control, backward 2x2 `ds_store_b32`, and wide `nt8 mt1` tiles
+
+`rocprofv3` PMC (`L2CacheHit`, `VALUInsts`, `LDSBankConflict`) and stochastic PC sampling on the v1 kernels exposed four remaining bottlenecks: `s3 k32` forward was missing `PRELOAD_TWO_D` and remainder-peeled `STAGES` unrolling (`s_mul_hi_u32` every iteration), backward `pad8` had `17.3%` LDS bank conflicts and 64-bit `v_add_co` activation pointers, `pair_backward` `sw8 gr4` had `44.2%` LDS bank conflicts (`gr4` aliases rows `0..3` with `4..7` at `K=32`), and `nt8 mt1` macro-tiles (`64` acc VGPRs) had never been swept:
+- Forward (`PRELOAD_TWO_D` + remainder-peeled unroll + `buffer_load_b128 dlc` + `nt8 mt1`): Extending `PRELOAD_TWO_D` to `DECODE_PASSES == 1`, peeling `ITERATIONS % STAGES` so `step % 3` folds into immediates, hoisting a wave-uniform full-tile epilogue branch, and loading activations via `__builtin_amdgcn_raw_buffer_load_b128(..., aux=4 /* dlc */)` (MALL no-allocate, GL2 LRU - keeping `128 KiB/task` activations in 4 MiB L2 without evicting hot expert weights from 32 MiB MALL) lifted B16 forward from `35.53 -> 36.46 TF` (`+2.6%`). Switching `_mt1` to `t128 nt8 mt1 s2 k32 sw8 gr2` (`M=64, N=128`, 2x fewer activation reads) lifted B1/B4 from `22.31 / 30.36` to `22.89 / 31.23 TF` (`+2.6% / +2.9%`).
+- Input gradient (coalesced `slot % K` + 2x2 DPP `ds_store_b32` + raw buffer loads/stores): Remapping backward `slot` along `K` coalesced 128 B tile/`d_plane` loads, a 2-lane DPP `ds_store_b32` transpose (`4 mov_dpp + 4 v_perm_b32`, zero `v_cndmask`) halved `pad8` LDS stores, and raw buffer `load_a` (`aux=0`, keeping `dY` in MALL across 30 concurrent tasks) + hardware-OOB `buffer_store_b64` (`aux=7`, `glc slc dlc`, zero epilogue bounds branches) dropped VGPRs `193 -> 191` and lifted B1/B4/B16 from `17.56 / 26.21 / 32.54` to `18.11 / 26.88 / 33.96 TF` (`+3.1% / +2.5% / +4.4%`).
+- Rejected in this pass:
+  - Inline `asm("" : "+v")` scalar-base `load_a`: blocked LLVM load hoisting (`-1.0%` to `-3.5%` everywhere). Replaced cleanly by `__builtin_amdgcn_raw_buffer_load_b128`.
+  - Swapped `STAGES == 2` (`multiply` before `decode`) and early raw-weight prefetch (`ord1`/`ord2`): regressed `-1%` to `-9%` by moving decode latency directly in front of `s_barrier`.
+  - `dlc` on `grouped_bwd` `load_a` or write-heavy outputs: `dlc` on `dY` regressed `grouped_bwd` `-2.3%` (`15 MB` active `dY` > 4 MiB L2 needs MALL). `dlc` output stores regressed small-batch `grouped_fwd` and `grouped_pair_bwd` (`-1.5%` to `-3.1%`).
+  - `(panel, task)` grid swizzling and full-before-partial task bucketing: swizzling regressed `grouped_pair_fwd` `-14%` (`36.56 -> 31.51 TF`) by breaking panel-first L2 activation reuse. Sorting tasks by descending length regressed B1/B4 by `-1.5%` to `-14%` by scattering partial tail tasks away from their expert's weights in L2/MALL.

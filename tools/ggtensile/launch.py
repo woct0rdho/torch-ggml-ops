@@ -4,17 +4,17 @@ from dataclasses import dataclass
 
 from tools.work_group_mapping import mapped_grid_extent
 
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_spec import (
+    BatchedBackwardKernelSpec,
+    DerivedBatchedBackwardState,
+)
+from .batched_mmq_fwd_model import BatchedForwardProblem
+from .batched_mmq_fwd_spec import (
+    BatchedForwardKernelSpec,
+    DerivedBatchedForwardState,
+)
 from .family_registry import KernelAbiName, abi_for_instance
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_spec import (
-    DerivedFixedBackwardState,
-    FixedBackwardKernelSpec,
-)
-from .fixed_grouped_mmq_fwd_model import FixedForwardProblem
-from .fixed_grouped_mmq_fwd_spec import (
-    DerivedFixedForwardState,
-    FixedForwardKernelSpec,
-)
 from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
 from .grouped_mmq_bwd_pair_physical import derive_grouped_backward_pair_physical_plan
 from .grouped_mmq_bwd_pair_spec import (
@@ -118,29 +118,29 @@ def derive_launch_metadata(instance: KernelInstance) -> LaunchMetadata:
             ("SerialRoutes" if split == 1 else f"PackedSplitRoutes{split}"),
             route_split_factor=split,
         )
-    if family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem) and isinstance(
-            spec, FixedForwardKernelSpec
+    if family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem) and isinstance(
+            spec, BatchedForwardKernelSpec
         )
-        state = DerivedFixedForwardState.from_problem_spec(problem, spec)
+        state = DerivedBatchedForwardState.from_problem_spec(problem, spec)
         return LaunchMetadata(
             abi,
             state.ordinary.kernel_spec.geometry.work_group,
             state.grid,
             state.ordinary.resources.lds_bytes,
-            "FixedGroupZ",
+            "BatchedGroupZ",
         )
-    if family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem) and isinstance(
-            spec, FixedBackwardKernelSpec
+    if family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem) and isinstance(
+            spec, BatchedBackwardKernelSpec
         )
-        state = DerivedFixedBackwardState.from_problem_spec(problem, spec)
+        state = DerivedBatchedBackwardState.from_problem_spec(problem, spec)
         return LaunchMetadata(
             abi,
             state.spec.compute.geometry.work_group,
             state.grid,
             state.physical.resources.lds_bytes,
-            "FixedGroupZ",
+            "BatchedGroupZ",
         )
     if family is KernelFamily.OrdinaryForward:
         assert isinstance(problem, ProblemSize) and isinstance(spec, ForwardKernelSpec)

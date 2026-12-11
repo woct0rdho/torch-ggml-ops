@@ -78,8 +78,8 @@ def test_forward_enumeration_writes_kernel_spec_artifacts(tmp_path: Path) -> Non
         "mmq_grouped_fwd_pair_q3_k_catalog.json",
         "mmq_grouped_fwd_pair_iq2_s_catalog.json",
         "mmq_grouped_bwd_pair_q3_k_catalog.json",
-        "mmq_fixed_grouped_fwd_q8_0_catalog.json",
-        "mmq_fixed_grouped_bwd_q8_0_catalog.json",
+        "mmq_batched_fwd_q8_0_catalog.json",
+        "mmq_batched_bwd_q8_0_catalog.json",
     ),
 )
 def test_cli_generate_accepts_every_typed_kernel_family(

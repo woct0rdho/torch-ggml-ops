@@ -1,8 +1,8 @@
-# GGTensile Fixed-Group MMQ Forward Q8_0 Experiment
+# GGTensile Batched MMQ Forward Q8_0 Experiment
 
 ## Scope
 
-This record covers the fixed-group Q8_0 forward kernel for gfx1151: eight independent packed weight groups over one Q8_1 activation workspace, with BF16 output.
+This record covers the batched Q8_0 forward kernel for gfx1151: eight independent packed weight groups over one Q8_1 activation workspace, with BF16 output.
 
 ## Final Results
 
@@ -10,9 +10,9 @@ This record covers the fixed-group Q8_0 forward kernel for gfx1151: eight indepe
 
 | Batch | Logical shape `(T,N,K)` | GGTensile TFLOPS | Speedup vs HIP | GGTensile kernel | HIP kernel |
 | --- | --- | ---: | ---: | --- | --- |
-| 1 | `8 x (2048,1024,4096)` | 31.298 | 2.2880x | `fixed_grouped_mmq_fwd_q8_0_t2048_n1024_k4096_80d2a010f2ca3571` | `batched_fwd_q8_0_g8_k4096_j64_full` |
-| 4 | `8 x (8192,1024,4096)` | 30.189 | 2.2153x | `fixed_grouped_mmq_fwd_q8_0_t8192_n1024_k4096_da8fb61dcac7e099` | `batched_fwd_q8_0_g8_k4096_j64_full` |
-| 16 | `8 x (32768,1024,4096)` | 31.120 | 2.2713x | `fixed_grouped_mmq_fwd_q8_0_t32768_n1024_k4096_716bf2d5468c5672` | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 1 | `8 x (2048,1024,4096)` | 31.298 | 2.2880x | `batched_mmq_fwd_q8_0_t2048_n1024_k4096_de019d19e6c8191b` | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 4 | `8 x (8192,1024,4096)` | 30.189 | 2.2153x | `batched_mmq_fwd_q8_0_t8192_n1024_k4096_eea4f68ffbf75e0e` | `batched_fwd_q8_0_g8_k4096_j64_full` |
+| 16 | `8 x (32768,1024,4096)` | 31.120 | 2.2713x | `batched_mmq_fwd_q8_0_t32768_n1024_k4096_ec8ef53578d96bbc` | `batched_fwd_q8_0_g8_k4096_j64_full` |
 
 GGTensile is ahead on all 3 rows, with speedups from `2.215x` to `2.288x`. The HIP side reproduces its own record. The GGTensile side is the noisier arm and moves a few percent between runs, and it is also clock-sensitive: the same artifacts read 3.6-14% higher in the earlier recordings, which were taken in a faster clock state.
 
@@ -20,13 +20,13 @@ GGTensile is ahead on all 3 rows, with speedups from `2.215x` to `2.288x`. The H
 
 ### Correct Small-M baseline
 
-The initial `Q8SmallMTiledLds` kernel established the fixed ABI, group-Z ownership, flattened output addressing, signed-int8 WMMA correction, and exact BF16 stores. Its resource profile was 144 VGPRs, 16 SGPRs, 28,672 LDS bytes, 32 WMMAs, and two barriers.
+The initial `Q8SmallMTiledLds` kernel established the batched ABI, group-Z ownership, flattened output addressing, signed-int8 WMMA correction, and exact BF16 stores. Its resource profile was 144 VGPRs, 16 SGPRs, 28,672 LDS bytes, 32 WMMAs, and two barriers.
 
 An early emission was rejected before timing because it used the wrong scalar pointer for output, omitted scalar kernarg loads, and used dense-row rather than eight-group output spacing. Correcting those address-contract defects produced the accepted baseline.
 
 ### Compact depth-32 LDS ownership
 
-`CompactDepth32WeightRows` changed the fixed `64x64`, `DepthU=32` representation to 144-byte LDS rows and paired weight-scale reads. It reduced LDS from 28,672 to 18,432 bytes without changing the 144-VGPR, 16-SGPR, 32-WMMA, two-barrier resource class. It was faster than the small-M baseline at every required token count on the prequantized and complete-call surfaces.
+`CompactDepth32WeightRows` changed the batched `64x64`, `DepthU=32` representation to 144-byte LDS rows and paired weight-scale reads. It reduced LDS from 28,672 to 18,432 bytes without changing the 144-VGPR, 16-SGPR, 32-WMMA, two-barrier resource class. It was faster than the small-M baseline at every required token count on the prequantized and complete-call surfaces.
 
 This is the retained data-layout mechanism. The compact row layout is also the basis for all final kernels.
 
@@ -36,9 +36,9 @@ This is the retained data-layout mechanism. The compact row layout is also the b
 
 ### Weight-stage address hoisting
 
-`ReductionLoopAndWeightStage` retained the lane-parity packed-weight offset and the payload and scale LDS write addresses across the reduction loop. The weight staging emitter was split into address generation, global loads, and ready-address LDS writes so the fixed lowerer could consume the hoisted values without changing ordinary signed-int8 streams.
+`ReductionLoopAndWeightStage` retained the lane-parity packed-weight offset and the payload and scale LDS write addresses across the reduction loop. The weight staging emitter was split into address generation, global loads, and ready-address LDS writes so the batched lowerer could consume the hoisted values without changing ordinary signed-int8 streams.
 
-The candidate remained at 144 VGPRs, 16 SGPRs, 18,432 LDS bytes, 32 WMMAs, and two barriers. Two independent seven-warmup, 25-repeat confirmations selected it as the fastest fixed-group kernel at all three matrix shapes.
+The candidate remained at 144 VGPRs, 16 SGPRs, 18,432 LDS bytes, 32 WMMAs, and two barriers. Two independent seven-warmup, 25-repeat confirmations selected it as the fastest batched kernel at all three matrix shapes.
 
 ### Store-clause scheduling
 
@@ -76,4 +76,4 @@ The hand-authored final artifact contains no `s_delay_alu` instructions, and no 
 
 The final kernels were independently regenerated and linked deterministically.
 
-The retained artifacts are gfx1151 code-object-v5 wave32 kernels of the `ReductionLoopAndWeightStage` lowering. All protected ordinary writer streams remained byte-identical, and the final fixed-group source and artifacts contain no unqualified kernel identity. The final result is the `ReductionLoopAndWeightStage` compact depth-32 kernel at each measured matrix shape.
+The retained artifacts are gfx1151 code-object-v5 wave32 kernels of the `ReductionLoopAndWeightStage` lowering. All protected ordinary writer streams remained byte-identical, and the final batched source and artifacts contain no unqualified kernel identity. The final result is the `ReductionLoopAndWeightStage` compact depth-32 kernel at each measured matrix shape.

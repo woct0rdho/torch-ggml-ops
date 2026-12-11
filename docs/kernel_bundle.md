@@ -92,7 +92,7 @@ Workspace and task-bank formulas:
 
 Normalized configuration files under `tools/configs/` and `tools/ggtensile/configs/`:
 - `tools/configs/workloads.json` - model families, expert counts, group counts, and batch row sizes per problem shape.
-- `tools/configs/hip_kernels.json` - build specs for all 155 catalogued HIP kernels (141 MMQ + 14 MMB), maintained in strict 1:1 correspondence with symbols referenced by the HIP catalogs.
+- `tools/configs/hip_kernels.json` - build specs for all 164 catalogued HIP kernels (141 MMQ + 23 MMB), maintained in strict 1:1 correspondence with symbols referenced by the HIP catalogs.
 - `tools/configs/catalog_mmq_hip.json` - fastest `mmq:hip` kernel per exact shape (`dense`, `batched`) and per routed rule (`grouped`, `grouped_pair`).
 - `tools/configs/catalog_mmb_hip.json` - fastest `mmb:hip` kernel per `(operation, quant_type, n, k, m_min, m_max)`.
 - `tools/ggtensile/configs/mmq_*_catalog.json` - fastest `mmq:ggtensile` kernel per exact problem key.
@@ -101,7 +101,7 @@ Normalized configuration files under `tools/configs/` and `tools/ggtensile/confi
 
 ### Public bundle inventory
 
-The public wheel ships 261 independently loadable gfx1151 `.hsaco` code objects in `torch_ggml_ops/kernels/gfx1151/`:
+The public wheel ships 270 independently loadable gfx1151 `.hsaco` code objects in `torch_ggml_ops/kernels/gfx1151/`:
 
 | Artifact class | Count |
 | --- | ---: |
@@ -110,19 +110,19 @@ The public wheel ships 261 independently loadable gfx1151 `.hsaco` code objects 
 | Dense split-K reduction (`dense_bwd_split_k_reduce`) | 1 |
 | GGTensile MMQ kernels (148 exact deployments) | 148 |
 | HIP MMQ kernels (serving 301 HIP-only exact deployments) | 94 |
-| HIP prepacked MMB kernels (14 catalog entries) | 14 |
+| HIP prepacked MMB kernels (23 catalog entries) | 23 |
 
-All 261 symbols share one generated symbol table (`kKernelSymbols`) in `csrc/generated/bundle_table.cuh`, which also defines `kQuantLayouts` (all 15 GGML formats), strictly sorted `kMmqDeployments` (449 exact records, looked up via `std::lower_bound`), and `kMmbDeployments` (14 range-keyed records). `csrc/bundle.cpp` launches every deployment uniformly from its generated record with zero implementation-specific branching through a lock-free per-device kernel cache in `csrc/bundle_loader.cpp`: HIP and GGTensile kernels share identical positional ABIs across all operations (including the unified 14-argument `GROUPED_PAIR_FWD_ROW_TASK_ABI`). Both `csrc/bundle_loader.cpp` and `tools/hip_runtime.py` automatically opt into >48 KiB dynamic LDS via `hipFuncAttributeMaxDynamicSharedMemorySize` whenever a launch requests it.
+All 270 symbols share one generated symbol table (`kKernelSymbols`) in `csrc/generated/bundle_table.cuh`, which also defines `kQuantLayouts` (all 15 GGML formats), strictly sorted `kMmqDeployments` (449 exact records, looked up via `std::lower_bound`), and `kMmbDeployments` (23 range-keyed records). `csrc/bundle.cpp` launches every deployment uniformly from its generated record with zero implementation-specific branching through a lock-free per-device kernel cache in `csrc/bundle_loader.cpp`: HIP and GGTensile kernels share identical positional ABIs across all operations (including the unified 14-argument `GROUPED_PAIR_FWD_ROW_TASK_ABI`). Both `csrc/bundle_loader.cpp` and `tools/hip_runtime.py` automatically opt into >48 KiB dynamic LDS via `hipFuncAttributeMaxDynamicSharedMemorySize` whenever a launch requests it.
 
 ## Build and packaging pipeline
 
 `tools/build_kernels.py` is the single kernel builder for HIP MMQ, HIP MMB, GGTensile MMQ, and runtime support kernels:
 
 ```bash
-# Build public wheel bundle (261 kernels) and regenerate C++/Python tables:
+# Build public wheel bundle (270 kernels) and regenerate C++/Python tables:
 python -m tools.build_kernels --target public
 
-# Build complete catalog cache (all 308 kernels, including non-public HIP kernels):
+# Build complete catalog cache (all 317 kernels, including non-public HIP kernels):
 python -m tools.build_kernels --target all
 
 # Verify generated tables, public bundle, and cache freshness without rebuilding or writing build/kernel_sources/:
@@ -193,11 +193,11 @@ Prepacked MMB weights have shape `[E, bytes_per_expert]` as produced by `prepack
 
 | Direction | Quant type | `(N,K)` | Batch range split |
 | --- | --- | --- | --- |
-| Forward | IQ2_S, IQ2_XS, IQ3_XXS | `(2048,512)` | any `R` |
-| Backward | IQ2_S, IQ2_XS, IQ3_XXS | `(2048,512)` | any `R` |
-| Paired forward | IQ2_S | `(512,2048)` | any `R` |
-| Paired forward | IQ2_XXS, IQ2_XS | `(512,2048)` | `R <= 65535` (`mt1`) vs `R > 65535` (`mt2`) |
-| Paired backward | IQ2_S, IQ2_XS, IQ2_XXS | `(512,2048)` | any `R` |
+| Forward | IQ2_S, IQ2_XS | `(2048,512)` | `R <= 65536` (`mt1`) vs `R > 65536` (`mt2`) |
+| Forward | IQ3_XXS | `(2048,512)` | any `R` (`t256 nt8 mt1`) |
+| Backward | IQ2_S, IQ2_XS, IQ3_XXS | `(2048,512)` | `R <= 32768` (`mt1`) vs `R > 32768` (`mt2`) |
+| Paired forward | IQ2_S, IQ2_XS, IQ2_XXS | `(512,2048)` | `R <= 65536` (`mt1`) vs `R > 65536` (`mt2`) |
+| Paired backward | IQ2_S, IQ2_XS, IQ2_XXS | `(512,2048)` | `R <= 65536` (`mt1`, `t256 nt8`) vs `R > 65536` (`mt2`) |
 
 ## Benchmarking and verification gates
 

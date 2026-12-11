@@ -71,8 +71,8 @@ _GGT_FAMILY_TO_OPERATION: Mapping[str, Operation] = MappingProxyType(
         "GroupedBackward": Operation.GROUPED_BWD,
         "GroupedForwardPair": Operation.GROUPED_PAIR_FWD,
         "GroupedBackwardPair": Operation.GROUPED_PAIR_BWD,
-        "FixedGroupedForward": Operation.BATCHED_FWD,
-        "FixedGroupedBackward": Operation.BATCHED_BWD,
+        "BatchedForward": Operation.BATCHED_FWD,
+        "BatchedBackward": Operation.BATCHED_BWD,
     }
 )
 

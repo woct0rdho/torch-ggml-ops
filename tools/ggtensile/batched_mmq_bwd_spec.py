@@ -1,4 +1,4 @@
-"""Typed contract and derived state for fixed-group Q8_0 backward."""
+"""Typed contract and derived state for batched Q8_0 backward."""
 
 from dataclasses import dataclass
 
@@ -8,10 +8,10 @@ from tools.work_group_mapping import (
     mapped_m_tile_count,
 )
 
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_physical import (
-    FixedBackwardPhysicalPlan,
-    derive_fixed_backward_physical_plan,
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_physical import (
+    BatchedBackwardPhysicalPlan,
+    derive_batched_backward_physical_plan,
 )
 from .mmq_bwd_physical import derive_backward_physical_plan
 from .mmq_bwd_spec import (
@@ -26,7 +26,7 @@ from .schema import strict_mapping, string
 _U32_MAX = 0xFFFFFFFF
 
 
-def validate_fixed_backward_problem(problem: FixedBackwardProblem) -> None:
+def validate_batched_backward_problem(problem: BatchedBackwardProblem) -> None:
     assert problem.quant_data_type == "Q8_0"
     for value in (
         problem.tokens,
@@ -47,7 +47,7 @@ def validate_fixed_backward_problem(problem: FixedBackwardProblem) -> None:
 
 
 @dataclass(frozen=True)
-class FixedBackwardProblemContract:
+class BatchedBackwardProblemContract:
     quant_type: str = "Q8_0"
     out_features: int = 1024
     in_features: int = 4096
@@ -55,9 +55,9 @@ class FixedBackwardProblemContract:
 
     @classmethod
     def for_problem(
-        cls, problem: FixedBackwardProblem
-    ) -> "FixedBackwardProblemContract":
-        validate_fixed_backward_problem(problem)
+        cls, problem: BatchedBackwardProblem
+    ) -> "BatchedBackwardProblemContract":
+        validate_batched_backward_problem(problem)
         return cls(
             problem.quant_data_type,
             problem.out_features,
@@ -65,8 +65,8 @@ class FixedBackwardProblemContract:
             problem.groups,
         )
 
-    def problem(self, tokens: int) -> FixedBackwardProblem:
-        return FixedBackwardProblem(
+    def problem(self, tokens: int) -> BatchedBackwardProblem:
+        return BatchedBackwardProblem(
             self.quant_type,
             tokens,
             self.out_features,
@@ -85,7 +85,7 @@ class FixedBackwardProblemContract:
 
 
 @dataclass(frozen=True)
-class FixedBackwardKernelSpec:
+class BatchedBackwardKernelSpec:
     compute: BackwardKernelSpec
     work_group_order: str
     store_schedule: str
@@ -97,7 +97,7 @@ class FixedBackwardKernelSpec:
     def from_mapping(cls, value: object):
         item = strict_mapping(
             value,
-            "FixedBackwardKernelSpec",
+            "BatchedBackwardKernelSpec",
             frozenset({"Compute", "Addressing", "Epilogue"}),
         )
         addressing = strict_mapping(
@@ -138,28 +138,28 @@ class FixedBackwardKernelSpec:
 
 
 @dataclass(frozen=True)
-class DerivedFixedBackwardState:
-    problem: FixedBackwardProblem
-    contract: FixedBackwardProblemContract
-    spec: FixedBackwardKernelSpec
+class DerivedBatchedBackwardState:
+    problem: BatchedBackwardProblem
+    contract: BatchedBackwardProblemContract
+    spec: BatchedBackwardKernelSpec
     ordinary: DerivedBackwardState
-    physical: FixedBackwardPhysicalPlan
+    physical: BatchedBackwardPhysicalPlan
 
     @classmethod
     def from_problem_spec(
         cls,
-        problem: FixedBackwardProblem,
-        spec: FixedBackwardKernelSpec,
-    ) -> "DerivedFixedBackwardState":
+        problem: BatchedBackwardProblem,
+        spec: BatchedBackwardKernelSpec,
+    ) -> "DerivedBatchedBackwardState":
         # Local import: it imports this spec module at module scope.
-        from .fixed_grouped_mmq_bwd_validation import validate_fixed_backward_solution
+        from .batched_mmq_bwd_validation import validate_batched_backward_solution
 
-        validate_fixed_backward_solution(problem, spec)
-        contract = FixedBackwardProblemContract.for_problem(problem)
+        validate_batched_backward_solution(problem, spec)
+        contract = BatchedBackwardProblemContract.for_problem(problem)
         ordinary = DerivedBackwardState.from_contract_spec(
             contract.ordinary(problem.tokens), spec.compute
         )
-        physical = derive_fixed_backward_physical_plan(
+        physical = derive_batched_backward_physical_plan(
             derive_backward_physical_plan(ordinary)
         )
         return cls(problem, contract, spec, ordinary, physical)

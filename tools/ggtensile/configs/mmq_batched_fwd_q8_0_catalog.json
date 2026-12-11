@@ -1,5 +1,5 @@
 {
-  "KernelFamily": "FixedGroupedForward",
+  "KernelFamily": "BatchedForward",
   "Target": {
     "ISA": [
       11,
@@ -46,7 +46,7 @@
       "Lowering": {
         "WeightStaging": "Q8SmallMTiledLds",
         "LdsAddressHoist": "CompactDepth32WeightRows",
-        "FixedAddressHoist": "ReductionLoopAndWeightStage"
+        "BatchedAddressHoist": "ReductionLoopAndWeightStage"
       }
     }
   ],

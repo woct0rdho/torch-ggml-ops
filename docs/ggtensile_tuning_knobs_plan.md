@@ -115,7 +115,7 @@ ActivationStaging -> direct, single-LDS, double-LDS, or register-tiled activatio
 WeightStaging     -> direct, decoded-LDS, full-weight-LDS, or register-tiled weight ownership
 ```
 
-In the current ordinary forward schema, `ActivationStaging` and `WeightStaging` replace or decompose the former `ActivationAddressing` and `OperandSource` choices. They are not additive selectors, and the pre-migration fields are not accepted. The exact enum members are family-specific where the physical contracts differ. Route ownership, paired projection ownership, fixed grouped ownership, and external workspaces remain outside these generic selectors.
+In the current ordinary forward schema, `ActivationStaging` and `WeightStaging` replace or decompose the former `ActivationAddressing` and `OperandSource` choices. They are not additive selectors, and the pre-migration fields are not accepted. The exact enum members are family-specific where the physical contracts differ. Route ownership, paired projection ownership, batched ownership, and external workspaces remain outside these generic selectors.
 
 ### Producer ownership, metadata, and traversal
 
@@ -235,7 +235,7 @@ Grouped forward should share the common names for geometry, LDS, staging, data-p
 
 Paired grouped kernels require separate projection-interleave, dual-LDS, route-task, and accumulation policies. A common `PrefetchGlobalRead`, `WaveSeparateGlobalReadA/B`, or vector-width name is acceptable only if it selects an emitter with the paired ABI and both projection ownerships accounted for.
 
-Q3 pair, IQ2 pair, fixed Q8 group ownership, device row tasks, and route split thresholds must not be represented as ordinary MMQ knobs. Their values are part of specialized problem contracts.
+Q3 pair, IQ2 pair, batched Q8 group ownership, device row tasks, and route split thresholds must not be represented as ordinary MMQ knobs. Their values are part of specialized problem contracts.
 
 ## StreamK and deferred mechanisms
 
@@ -251,7 +251,7 @@ StreamK may be revisited later as an enum-backed execution mode with explicit pa
 - Complete. The typed semantic schema, canonical serialization, candidate identity, and per-operation/per-quant capability matrix are in place. The one-time migration is complete. Old field names and incomplete applicable policy blocks are rejected without a second parser or silent compatibility projection.
 - Complete. The `complete typed spec -> derived state -> physical plan -> lowering -> inspection/validation -> candidate identity` flow from `ggtensile_plan.md` is implemented, including the Priority 2 codegen-effect boundary. Generation remains independent of search, catalogs, benchmark reports, and deployment policy.
 - Complete for the current forward boundary. Applicability, lowering-effect, unsupported-combination, pre-lowering, and canonical-identity tests cover the migrated schema.
-- Complete. Applicability boundaries are explicit for ordinary forward/backward, grouped forward, and paired grouped kernels, including specialized route, task, projection, and fixed ownership contracts.
+- Complete. Applicability boundaries are explicit for ordinary forward/backward, grouped forward, and paired grouped kernels, including specialized route, task, projection, and batched ownership contracts.
 
 ### Priority 1: existing mechanisms and backward-compatible behavior
 

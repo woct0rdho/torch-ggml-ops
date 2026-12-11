@@ -490,7 +490,7 @@ class ForwardActivationStaging(str, Enum):
     MadU24 = "MadU24"
     MultiplyAdd = "MultiplyAdd"
     ScalarPlaneBase = "ScalarPlaneBase"
-    FixedGroupRows = "FixedGroupRows"
+    BatchedGroupRows = "BatchedGroupRows"
 
 
 @dataclass(frozen=True)

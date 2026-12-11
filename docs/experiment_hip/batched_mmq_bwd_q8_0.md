@@ -18,13 +18,13 @@ The multiply-only result beats the BF16 `torch.bmm` baseline by `1.25x-1.33x` ac
 
 ## Optimization log
 
-### Initial fixed-group redesign
+### Initial batched redesign
 
-The generic baseline used narrow eight-wave N16/K16 ownership and serial row work. The first exact four-wave M256/N64/K32 body improved representative B1/B4/B16 times by `8.09x`, `8.33x`, and `8.75x` over that generic fixed kernel. M64 and M128 alternatives were slower at B1/B4, and width-32 decode, swizzle4, and M512 were rejected by timing or resource limits.
+The generic baseline used narrow eight-wave N16/K16 ownership and serial row work. The first exact four-wave M256/N64/K32 body improved representative B1/B4/B16 times by `8.09x`, `8.33x`, and `8.75x` over that generic batched kernel. M64 and M128 alternatives were slower at B1/B4, and width-32 decode, swizzle4, and M512 were rejected by timing or resource limits.
 
 ### Exact-token geometry
 
-Screening M256 against M192 at token rows `2048`, `8192`, and `32768` selected M192/N64 (`batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64`, originally `grouped_bwd_tuned_fixed_q8_0_g8_k4096_mt192_nt64`), which beat M256/N64 by `4.5%-8.5%` across all three sizes (`22.989/23.837/25.054` TFLOPS before pipelining).
+Screening M256 against M192 at token rows `2048`, `8192`, and `32768` selected M192/N64 (`batched_bwd_q8_0_g8_n1024_k4096_mt192_nt64`), which beat M256/N64 by `4.5%-8.5%` across all three sizes (`22.989/23.837/25.054` TFLOPS before pipelining).
 
 ### Reduced-precision kernels
 

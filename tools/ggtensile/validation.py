@@ -5,11 +5,11 @@ from tools.work_group_mapping import (
     mapped_route_stride,
 )
 
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_spec import FixedBackwardKernelSpec
-from .fixed_grouped_mmq_fwd_model import FixedForwardProblem
-from .fixed_grouped_mmq_fwd_spec import FixedForwardKernelSpec
-from .fixed_grouped_mmq_fwd_validation import validate_fixed_forward_solution
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_spec import BatchedBackwardKernelSpec
+from .batched_mmq_fwd_model import BatchedForwardProblem
+from .batched_mmq_fwd_spec import BatchedForwardKernelSpec
+from .batched_mmq_fwd_validation import validate_batched_forward_solution
 from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
 from .grouped_mmq_bwd_pair_spec import GroupedBackwardPairKernelSpec
 from .grouped_mmq_bwd_pair_validation import validate_grouped_backward_pair_solution
@@ -203,7 +203,7 @@ def validate_grouped_backward_solution(
 
 def validate_instance(instance: KernelInstance) -> None:
     # Local import: it imports this module at module scope.
-    from .fixed_grouped_mmq_bwd_validation import validate_fixed_backward_solution
+    from .batched_mmq_bwd_validation import validate_batched_backward_solution
 
     family = instance.family
     problem = instance.problem
@@ -235,15 +235,15 @@ def validate_instance(instance: KernelInstance) -> None:
             spec, GroupedBackwardPairKernelSpec
         )
         validate_grouped_backward_pair_solution(problem, spec)
-    elif family is KernelFamily.FixedGroupedForward:
-        assert isinstance(problem, FixedForwardProblem) and isinstance(
-            spec, FixedForwardKernelSpec
+    elif family is KernelFamily.BatchedForward:
+        assert isinstance(problem, BatchedForwardProblem) and isinstance(
+            spec, BatchedForwardKernelSpec
         )
-        validate_fixed_forward_solution(problem, spec)
-    elif family is KernelFamily.FixedGroupedBackward:
-        assert isinstance(problem, FixedBackwardProblem) and isinstance(
-            spec, FixedBackwardKernelSpec
+        validate_batched_forward_solution(problem, spec)
+    elif family is KernelFamily.BatchedBackward:
+        assert isinstance(problem, BatchedBackwardProblem) and isinstance(
+            spec, BatchedBackwardKernelSpec
         )
-        validate_fixed_backward_solution(problem, spec)
+        validate_batched_backward_solution(problem, spec)
     else:
         raise TypeError(f"unsupported kernel family {family!r}")

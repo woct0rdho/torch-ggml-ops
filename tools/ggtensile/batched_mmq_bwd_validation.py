@@ -1,13 +1,13 @@
-"""Validation gates for fixed-group Q8_0 backward."""
+"""Validation gates for batched Q8_0 backward."""
 
 from tools.work_group_mapping import mapped_grid_extent, mapped_m_tile_count
 
-from .fixed_grouped_mmq_bwd_model import FixedBackwardProblem
-from .fixed_grouped_mmq_bwd_physical import derive_fixed_backward_physical_plan
-from .fixed_grouped_mmq_bwd_spec import (
-    FixedBackwardKernelSpec,
-    FixedBackwardProblemContract,
-    validate_fixed_backward_problem,
+from .batched_mmq_bwd_model import BatchedBackwardProblem
+from .batched_mmq_bwd_physical import derive_batched_backward_physical_plan
+from .batched_mmq_bwd_spec import (
+    BatchedBackwardKernelSpec,
+    BatchedBackwardProblemContract,
+    validate_batched_backward_problem,
 )
 from .mmq_bwd_physical import derive_backward_physical_plan
 from .mmq_bwd_spec import DerivedBackwardState
@@ -16,11 +16,11 @@ from .physical_resources import GFX1151_RESOURCE_CAPACITY
 from .validation import validate_backward_spec_record
 
 
-def validate_fixed_backward_solution(
-    problem: FixedBackwardProblem,
-    spec: FixedBackwardKernelSpec,
+def validate_batched_backward_solution(
+    problem: BatchedBackwardProblem,
+    spec: BatchedBackwardKernelSpec,
 ) -> None:
-    validate_fixed_backward_problem(problem)
+    validate_batched_backward_problem(problem)
     compute = spec.compute
     assert spec.work_group_order in ("MMajor", "NMajor")
     assert spec.store_schedule in ("ElementSerial", "ClausePairs")
@@ -44,10 +44,10 @@ def validate_fixed_backward_solution(
     mapping = compute.geometry.work_group_mapping
     mapped_m_tile_count(m_tiles, mapping)
     mapped_grid_extent(n_tiles, mapping)
-    contract = FixedBackwardProblemContract.for_problem(problem)
+    contract = BatchedBackwardProblemContract.for_problem(problem)
     ordinary = DerivedBackwardState.from_contract_spec(
         contract.ordinary(problem.tokens), compute
     )
-    derive_fixed_backward_physical_plan(
+    derive_batched_backward_physical_plan(
         derive_backward_physical_plan(ordinary)
     ).resources.admit(GFX1151_RESOURCE_CAPACITY)

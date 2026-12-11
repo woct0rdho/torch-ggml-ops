@@ -1,11 +1,11 @@
-"""Dedicated six-argument lowering for fixed-group Q8_0 backward."""
+"""Dedicated six-argument lowering for batched Q8_0 backward."""
 
 from dataclasses import dataclass
 
 from tools.abi import BATCHED_BWD_ABI
 from tools.work_group_mapping import work_group_mapping_shift
 
-from .fixed_grouped_mmq_bwd_spec import DerivedFixedBackwardState
+from .batched_mmq_bwd_spec import DerivedBatchedBackwardState
 from .kernel_writer_assembly import (
     LoweringResult,
     emit_kernel_trailer,
@@ -17,7 +17,7 @@ from .mmq_bwd_lowering_quant import UnboundedBackwardTileAccess
 
 
 @dataclass(frozen=True)
-class FixedBackwardTileAccess(UnboundedBackwardTileAccess):
+class BatchedBackwardTileAccess(UnboundedBackwardTileAccess):
     groups: int
 
     def activation_row_stride_bytes(self, contiguous_stride: int) -> int:
@@ -28,15 +28,15 @@ class FixedBackwardTileAccess(UnboundedBackwardTileAccess):
 
 
 @dataclass(frozen=True)
-class FixedGroupedQ8BackwardLowering:
+class BatchedQ8BackwardLowering:
     kernel_name: str
-    state: DerivedFixedBackwardState
+    state: DerivedBatchedBackwardState
 
     def emission(self) -> LoweringResult:
         emitter = BackwardTileComputeEmitter(
             self.state.ordinary,
             self.state.physical.ordinary,
-            access=FixedBackwardTileAccess(self.state.problem.groups),
+            access=BatchedBackwardTileAccess(self.state.problem.groups),
             clause_batch_store=self.state.spec.store_schedule == "ClausePairs",
         )
         asm = Assembly()
@@ -59,7 +59,7 @@ class FixedGroupedQ8BackwardLowering:
             asm.inst(f"s_mov_b32 s3, s{offset}")
         elif mapping > 1:
             shift = work_group_mapping_shift(mapping)
-            asm.comment("Decode the WGM-packed fixed-group M/N grid.")
+            asm.comment("Decode the WGM-packed batched M/N grid.")
             if self.state.spec.work_group_order == "MMajor":
                 asm.inst(f"s_and_b32 s{registers.input_half}, s3, {mapping - 1}")
                 asm.inst(f"s_lshr_b32 s3, s3, {shift}")
@@ -71,7 +71,7 @@ class FixedGroupedQ8BackwardLowering:
                 asm.inst("s_mov_b32 s3, s2")
             asm.inst(f"s_add_u32 s2, s{offset}, s{registers.input_half}")
 
-        asm.comment("Load fixed-group pointers and the packed-bank byte stride.")
+        asm.comment("Load batched pointers and the packed-bank byte stride.")
         emit_pointer_kernarg_loads(asm, registers.kernarg, BATCHED_BWD_ABI)
         asm.inst(
             f"s_load_dword s{offset}, s[0:1], "
@@ -79,7 +79,7 @@ class FixedGroupedQ8BackwardLowering:
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
 
-        asm.comment("Offset all bases to the fixed group selected by workgroup Z.")
+        asm.comment("Offset all bases to the batched group selected by workgroup Z.")
         asm.inst(f"s_mul_i32 s{offset}, s4, s{offset}")
         self._emit_pointer_offset(asm, registers.kernarg + 2, offset)
         grad_output_shift = (2 * self.state.problem.out_features).bit_length() - 1

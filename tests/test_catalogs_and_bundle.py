@@ -72,18 +72,22 @@ def test_public_mmq_policy_prefers_ggtensile_over_hip() -> None:
 
 
 def test_mmb_catalog_splits_batch_ranges_and_renders_all_layout_knobs() -> None:
-    for quant_type in ("IQ2_XXS", "IQ2_XS"):
-        small = select_mmb_hip_entry(
-            Operation.GROUPED_PAIR_FWD, quant_type, 512, 2048, 16384
-        )
-        large = select_mmb_hip_entry(
-            Operation.GROUPED_PAIR_FWD, quant_type, 512, 2048, 65536
-        )
-        wide = select_mmb_hip_entry(Operation.GROUPED_PAIR_FWD, quant_type, 512, 2048)
-        assert small.config.row_tile == 64
+    for op, quant_type, n, k, small_m, large_m, small_row_tile in (
+        (Operation.GROUPED_FWD, "IQ2_S", 2048, 512, 16384, 262144, 64),
+        (Operation.GROUPED_BWD, "IQ2_S", 2048, 512, 16384, 65536, 64),
+        (Operation.GROUPED_PAIR_FWD, "IQ2_S", 512, 2048, 16384, 262144, 64),
+        (Operation.GROUPED_PAIR_FWD, "IQ2_XXS", 512, 2048, 16384, 262144, 64),
+        (Operation.GROUPED_PAIR_FWD, "IQ2_XS", 512, 2048, 16384, 262144, 64),
+        (Operation.GROUPED_PAIR_BWD, "IQ2_S", 512, 2048, 16384, 262144, 128),
+    ):
+        small = select_mmb_hip_entry(op, quant_type, n, k, small_m)
+        large = select_mmb_hip_entry(op, quant_type, n, k, large_m)
+        wide = select_mmb_hip_entry(op, quant_type, n, k)
+        assert small.config.row_tile == small_row_tile
+        assert small.config.m_tiles_per_wave == 1
         assert large.symbol == wide.symbol
         assert wide.shape_wide
-        assert not small.serves(65536)
+        assert not small.serves(large_m)
 
     # Every layout knob in MmbConfig must reach the rendered HIP wrapper.
     entry = select_mmb_hip_entry(Operation.GROUPED_BWD, "IQ2_S", 2048, 512)
@@ -106,7 +110,7 @@ def test_mmb_catalog_splits_batch_ranges_and_renders_all_layout_knobs() -> None:
         entry.config.grain,
     ]
     assert values[-1] == ("true" if entry.config.a_all_k else "false")
-    assert len(mmb_hip_catalog()) == 14
+    assert len(mmb_hip_catalog()) == 23
 
 
 def test_generated_bundle_files_are_up_to_date() -> None:

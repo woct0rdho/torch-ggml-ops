@@ -22,8 +22,8 @@ from tools.schema import MMB_HIP, MMQ_HIP, Category, Operation
 DOCS = Path(__file__).resolve().parents[1] / "docs/experiment_hip"
 
 OPERATIONS: dict[str, Operation] = {
-    "grouped_mmq_fwd_fixed": Operation.BATCHED_FWD,
-    "grouped_mmq_bwd_fixed": Operation.BATCHED_BWD,
+    "batched_mmq_fwd": Operation.BATCHED_FWD,
+    "batched_mmq_bwd": Operation.BATCHED_BWD,
     "grouped_mmq_fwd_pair": Operation.GROUPED_PAIR_FWD,
     "grouped_mmq_bwd_pair": Operation.GROUPED_PAIR_BWD,
     "grouped_mmq_fwd": Operation.GROUPED_FWD,

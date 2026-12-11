@@ -2,26 +2,26 @@
 
 ## Scope
 
-This record covers the HIP MMB prepacked kernels on the non-paired IQ2_XS `ffn_down_exps` projection of Qwen4-35B-A3B (decoder layers 0-23): `(R, 2048, 512)` at `R = 16384 / 65536 / 262144` under the `qwen4-35b-learned` route prior, forward and input gradient. All rows are measured at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`), with prepacking outside the timed region.
+This record covers the HIP MMB prepacked kernels on the non-paired IQ2_XS `ffn_down_exps` projection of Qwen4-35B-A3B (decoder layers 0-23): `(R, 2048, 512)` at `R = 16384 / 65536 / 262144` under the `qwen4-35b-learned` route prior, forward and input gradient. All rows are measured at pinned `2500 MHz` GPU clock (`~/ComfyUI-FeatherOps/docs/gfx1151_benchmark_clock.md`) via `python -m bench.benchmark --repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache` (MALL-cold), with prepacking outside the timed region.
 
 ## Final kernel result
 
 | Batch | Logical shape `(R,N,K)` | MMB direction | MMB ms | MMB TFLOPS | AITER/mmb | Kernel |
 | ---: | --- | --- | ---: | ---: | ---: | --- |
-| 1 | `(16384,2048,512)` | forward | 2.121 | 16.20 | 1.534x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 4 | `(65536,2048,512)` | forward | 5.722 | 24.02 | 1.497x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 16 | `(262144,2048,512)` | forward | 19.198 | 28.64 | 1.529x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
-| 1 | `(16384,2048,512)` | input gradient | 2.768 | 12.41 | 1.070x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
-| 4 | `(65536,2048,512)` | input gradient | 7.399 | 18.58 | 1.092x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
-| 16 | `(262144,2048,512)` | input gradient | 24.908 | 22.07 | 1.200x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
+| 1 | `(16384,2048,512)` | forward | 1.432 | 23.99 | 2.248x | `grouped_mmb_forward_iq2_xs_n2048_k512_mt1` |
+| 4 | `(65536,2048,512)` | forward | 4.364 | 31.49 | 1.945x | `grouped_mmb_forward_iq2_xs_n2048_k512_mt1` |
+| 16 | `(262144,2048,512)` | forward | 15.156 | 36.27 | 1.939x | `grouped_mmb_forward_iq2_xs_n2048_k512` |
+| 1 | `(16384,2048,512)` | input gradient | 1.748 | 19.65 | 1.552x | `grouped_mmb_backward_iq2_xs_n2048_k512_mt1` |
+| 4 | `(65536,2048,512)` | input gradient | 4.862 | 28.27 | 1.675x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
+| 16 | `(262144,2048,512)` | input gradient | 16.014 | 34.33 | 1.823x | `grouped_mmb_backward_iq2_xs_n2048_k512` |
 
-`AITER/mmb` is a speed ratio (`control_ms / mmb_ms`, `> 1` means MMB is faster) measured as a matched-partition paired ratio against two AITER GMM calls over 10 route partitions and 10 repeats across 2 blocks.
-
-- Both directions beat predecoded BF16 AITER GMM at every batch (`1.50-1.53x` forward, `1.07-1.20x` input gradient). Forward outperforms gradient because contracting `K = 512` across `N = 2048` gives a short loop over 32 written panels, whereas gradient contracts `2048` over 8 written panels.
-- Compared to IQ2_S at the same shape (`grouped_mmb_iq2_s.md`), IQ2_XS benefits from a smaller block size (`74 B` vs `82 B` per 256 values, `-9.8%` weight bytes) with identical staging and MMA work.
-- Deployed resources (post-refactor):
-  - `grouped_mmb_forward_iq2_xs_n2048_k512` (`k64 s2 nt4 mt2 sw8 gr4`): `232 VGPR / 24 SGPR / 16,384 B LDS / 0 B scratch` (6 waves/SIMD).
-  - `grouped_mmb_backward_iq2_xs_n2048_k512` (`k32 s3 nt4 mt2 sw8 gr4`): `182 VGPR / 24 SGPR / 12,288 B LDS / 0 B scratch` (8 waves/SIMD).
+`AITER/mmb` is a matched-partition speed ratio (`control_ms / mmb_ms`, `> 1` means MMB is faster) measured via `bench.benchmark --repeats 10 --blocks 2 --launches-per-sample 1 --flush-cache`:
+- Both directions beat predecoded BF16 AITER GMM by wide margins at every batch (`1.94-2.25x` forward, `1.55-1.82x` input gradient).
+- Deployed resources (zero spills, zero scratch):
+  - `grouped_mmb_forward_iq2_xs_n2048_k512_mt1` (`t128 k32 s2 nt8 mt1 sw8 gr2`, `R <= 65536`): `138 VGPR / 31 SGPR / 16,384 B LDS` (8 waves/SIMD by LDS).
+  - `grouped_mmb_forward_iq2_xs_n2048_k512` (`t128 k32 s3 nt4 mt2 sw8 gr2`, `R > 65536`): `141 VGPR / 31 SGPR / 12,288 B LDS` (10 waves/SIMD).
+  - `grouped_mmb_backward_iq2_xs_n2048_k512_mt1` (`t128 k64 s2 nt4 mt1 pad8`, `R <= 32768`): `126 VGPR / 31 SGPR / 18,432 B LDS` (7 waves/SIMD by LDS).
+  - `grouped_mmb_backward_iq2_xs_n2048_k512` (`t128 k64 s2 nt4 mt2 pad8`, `R > 32768`): `191 VGPR / 31 SGPR / 18,432 B LDS` (7 waves/SIMD by LDS).
 
 ## Optimization log
 
@@ -73,3 +73,15 @@ Switching the decode from `__float2bfloat16` to NaN-free integer RNE + `v_perm_b
 | forward, `swizzle 8 grain 4` re-screen on top | -1.3 % | -2.8 % | -3.8 % |
 
 The subsequent HIP refactor applied local-only `lds_barrier()`, the single-barrier `STAGES == 2` forward loop, and explicit `shared_bf16_tile::store_row_16` vector stores across all single-projection MMB formats (`grouped_mmb_iq2_s.md`).
+
+### Prepack v2, `v_perm_b32 + v_bfi_b32` decode, and reopened geometry sweeps
+
+Applying the shared MMB pass (`grouped_mmb_iq2_s.md`: `[k256][n]` transposed `d_plane`, `8 KiB` `iq2xs_perm_grid` `v_perm_b32 + v_bfi_b32` streaming decode, scalar bases, DPP `global_store_b64` epilogue with selective nontemporal stores, and `b[2]` ping-pong) plus reopened geometry screens lifted MALL-cold 2500 MHz throughput across all batches:
+- Forward: `s2_k64_mt1_sw8g4` jumped B1/B4 to `23.59 / 30.84 TF` (vs `19.13 / 29.86 TF` on `s2_k64_mt2`), and `s3_k32_mt2_sw8g2` (10 waves/SIMD) lifted B16 to `36.00 TF` (`+4.9%` over `s2_k64_mt2` `34.29 TF`, `+25.7%` over pre-pass `28.64 TF`).
+- Input gradient: `s2_k64_mt1_sw8g4` jumped B1 to `19.55 TF` (`+57.5%` over `12.41 TF`), and `s2_k64_mt2_pad8` (`183 VGPR`, 8 waves/SIMD) jumped B4/B16 to `27.35 / 32.88 TF` (`+47.2% / +49.0%` over `18.58 / 22.07 TF`).
+
+### Profile-guided final HIP pass
+
+Applying the final HIP pass (`grouped_mmb_iq2_s.md`: `PRELOAD_TWO_D` + remainder-peeled `STAGES` unrolling + `buffer_load_b128 dlc` on `s3` forward, `t128 nt8 mt1 s2 k32 sw8 gr2` on small-batch forward, and coalesced 2x2 DPP `ds_store_b32` + raw buffer loads/stores on `pad8` backward) lifted IQ2_XS further across all batches:
+- Forward: B1/B4/B16 improved from `23.59 / 30.84 / 36.00` to `23.99 / 31.49 / 36.27 TF` (`+1.7% / +2.1% / +0.7%`).
+- Input gradient: B1/B4/B16 improved from `19.55 / 27.35 / 32.88` to `19.65 / 28.27 / 34.33 TF` (`+0.6% / +3.4% / +4.4%`).

@@ -2,6 +2,7 @@
 // nine-bit index per eight values. Vendored from llama.cpp's
 // `ggml/src/ggml-common.h` (`iq2xs_grid`), which is the table the canonical
 // decode and every other implementation of this type index.
+
 #pragma once
 
 #include <cstdint>
