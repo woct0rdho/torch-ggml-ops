@@ -2,18 +2,17 @@
 
 from dataclasses import dataclass
 
-from .digest import sha256_hex
 from .family_registry import (
     abi_for_instance,
+    emission_plan_for_instance,
     family_for_instance,
     instance_hash,
     instance_name,
     launch_for_instance,
     mapping_for_instance,
-    writer_for_instance,
 )
-from .kernel_instance import KernelInstance
-from .toolchain import Toolchain
+from .identity import sha256_hex
+from .model import KernelInstance
 
 
 @dataclass(frozen=True)
@@ -127,12 +126,9 @@ def static_instruction_counts(source: str) -> StaticInstructionCounts:
     )
 
 
-def capture_structural_evidence(
-    instance: KernelInstance, toolchain: Toolchain
-) -> StructuralEvidence:
-    writer = writer_for_instance(instance, toolchain)
-    plan = writer.emission_plan()
-    source = plan.render(writer.assembler)
+def capture_structural_evidence(instance: KernelInstance) -> StructuralEvidence:
+    plan = emission_plan_for_instance(instance)
+    source = plan.render()
     mapping = mapping_for_instance(instance)
     problem = mapping["Problem"]
     if not isinstance(problem, dict):

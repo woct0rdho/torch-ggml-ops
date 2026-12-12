@@ -7,11 +7,12 @@ from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
     Assembly,
-    emit_bf16_conversion,
+    emit_bf16_rne,
+    emit_bf16_rne_batch,
     emit_kernel_trailer,
     emit_pointer_kernarg_loads,
 )
-from .mmq_fwd_lowering import ForwardKernelWriterError, ForwardLoweringContext
+from .mmq_fwd_lowering_common import ForwardKernelWriterError, ForwardLoweringContext
 from .mmq_fwd_lowering_decoded_stage import (
     DecodedWeightLdsStageEmitter,
     DecodedWeightLdsStageInputs,
@@ -41,7 +42,8 @@ class DecodedWeightLdsLowering:
 
     def body(self) -> str:
         physical = self.context.state.physical_plan
-        assert isinstance(physical, DecodedWeightLdsPhysicalPlan)
+        if not isinstance(physical, DecodedWeightLdsPhysicalPlan):
+            raise TypeError("expected DecodedWeightLdsPhysicalPlan")
         return self._body(physical)
 
     def _body(self, physical: DecodedWeightLdsPhysicalPlan) -> str:
@@ -53,7 +55,6 @@ class DecodedWeightLdsLowering:
                 quant_type=self.context.state.contract.quant_type,
                 packed_weight_row_bytes=self.context.state.packed_weight_row_bytes,
                 semantics=self.context.state.semantics,
-                decode_policy=self.context.state.kernel_spec.decode,
                 wmma_clamp=self.context.state.contract.wmma_clamp,
                 layout=physical.layout,
                 registers=registers,
@@ -71,7 +72,6 @@ class DecodedWeightLdsLowering:
         zero_accumulator = registers.zero_accumulator.first_register
         sum_base = registers.sums.first_register
         temporary = registers.temporary.first_register
-        metadata_address = registers.metadata_lds_address.first_register
         activation_plane_address = registers.activation_plane_address.first_register
         output_column = registers.output_column.first_register
         wave_column_base = registers.wave_column_base.first_register
@@ -106,7 +106,7 @@ class DecodedWeightLdsLowering:
             f"v_mul_lo_u32 v{activation_plane_address}, "
             f"{activation_metadata.block_bytes}, v{temporary}"
         )
-        asm.inst(f"v_lshlrev_b32 v{temporary}, 2, v{serial}")
+        asm.inst(f"v_lshlrev_b32 v{temporary}, 4, v{serial}")
         asm.inst(
             f"v_add_nc_u32 v{activation_plane_address}, v{temporary}, "
             f"v{activation_plane_address}"
@@ -116,7 +116,7 @@ class DecodedWeightLdsLowering:
             == "VopdPair"
         ):
             for register in range(zero_accumulator, sum_base + 64, 2):
-                x_source = "0" if register < sum_base else "v0"
+                x_source = "0" if register < sum_base else f"v{zero_accumulator}"
                 y_source = "0" if register < sum_base else "v1"
                 asm.inst(
                     f"v_dual_mov_b32 v{register}, {x_source} :: "
@@ -126,32 +126,29 @@ class DecodedWeightLdsLowering:
             for register in range(zero_accumulator, zero_accumulator + 8):
                 asm.inst(f"v_mov_b32 v{register}, 0")
             for register in range(sum_base, sum_base + 64):
-                asm.inst(f"v_mov_b32 v{register}, v0")
+                asm.inst(f"v_mov_b32 v{register}, v{zero_accumulator}")
         asm.inst(f"s_mov_b32 s{self.LOOP_COUNTER}, 0")
         asm.inst(f"s_mov_b32 s{self.SCALAR_TEMPORARY}, 0")
-        asm.inst(f"s_mov_b32 s{self.ACTIVATION_LDS_BASE}, 512")
         asm.inst(f"v_readfirstlane_b32 s{self.WAVE_INDEX}, v{wave}")
-        asm.inst(
-            f"v_mad_u32_u24 v{activation_base}, "
-            f"{activation_metadata.block_bytes}, v{lane}, "
-            f"s{self.ACTIVATION_LDS_BASE}"
-        )
+        if decoded_lds.activation_base:
+            asm.inst(
+                f"s_mov_b32 s{self.ACTIVATION_LDS_BASE}, {decoded_lds.activation_base}"
+            )
+            asm.inst(
+                f"v_mad_u32_u24 v{activation_base}, "
+                f"{activation_metadata.block_bytes}, v{lane}, "
+                f"s{self.ACTIVATION_LDS_BASE}"
+            )
+        else:
+            asm.inst(
+                f"v_mul_lo_u32 v{activation_base}, "
+                f"{activation_metadata.block_bytes}, v{lane}"
+            )
+
+        stage.emit_metadata_lds_address_setup(asm)
 
         asm.label(f".LForward{quant_label}HipStagedBlockLoop")
         stage.emit_weight_decode_stage(asm)
-
-        asm.inst(f"v_lshrrev_b32 v{temporary}, 4, v{serial}")
-        asm.inst(f"v_and_b32 v{temporary}, 1, v{temporary}")
-        asm.inst(f"v_lshlrev_b32 v{metadata_address}, 4, s{self.WAVE_INDEX}")
-        asm.inst(f"v_add_nc_u32 v{metadata_address}, v{temporary}, v{metadata_address}")
-        asm.inst(
-            f"v_mul_lo_u32 v{metadata_address}, {decoded_lds.metadata_row_stride}, "
-            f"v{metadata_address}"
-        )
-        asm.inst(
-            f"v_add_nc_u32 v{metadata_address}, {decoded_lds.weight_metadata_base}, "
-            f"v{metadata_address}"
-        )
 
         self._emit_f16_d4s4_activation_stage(asm)
         stage.emit_i8_mma_group_loop(asm, group_base=0)
@@ -189,8 +186,7 @@ class DecodedWeightLdsLowering:
         sum_base = registers.sums.first_register
         temporary = registers.temporary.first_register
         output_address = registers.output_address.first_register
-        epilogue_scratch = registers.decode_scratch.first_register
-        rounding = self.context.state.kernel_spec.instruction_policy.bf16_rounding
+        epilogue_scratch = registers.epilogue_scratch.first_register
         pipeline = self.context.state.kernel_spec.epilogue.pipeline
         if (
             pipeline is None
@@ -208,7 +204,7 @@ class DecodedWeightLdsLowering:
 
         if not scheduled:
             for total in range(sum_base, sum_base + 64):
-                emit_bf16_conversion(asm, total, temporary, rounding)
+                emit_bf16_rne(asm, total, temporary)
             self._emit_output_address(asm)
             for tile in range(8):
                 if tile:
@@ -234,34 +230,24 @@ class DecodedWeightLdsLowering:
             tile_count = min(tiles_ahead, 8 - first_tile)
             first_element = 8 * first_tile
             element_count = 8 * tile_count
-            if rounding != "RNEPreserveNaN":
-                for total in range(first_element, first_element + element_count):
-                    emit_bf16_conversion(asm, sum_base + total, temporary, rounding)
-            else:
-                for batch in range(
-                    first_element,
-                    first_element + element_count,
+            for batch in range(
+                first_element,
+                first_element + element_count,
+                dependency_width,
+            ):
+                batch_count = min(
                     dependency_width,
-                ):
-                    batch_count = min(
-                        dependency_width,
-                        first_element + element_count - batch,
-                    )
-                    if batch_count == 1:
-                        total = sum_base + batch
-                        emit_bf16_conversion(asm, total, temporary, rounding)
-                        continue
-                    for item in range(batch_count):
-                        total = sum_base + batch + item
-                        asm.inst(
-                            f"v_bfe_u32 v{epilogue_scratch + item}, v{total}, 16, 1"
-                        )
-                    for item in range(batch_count):
-                        total = sum_base + batch + item
-                        asm.inst(
-                            f"v_add3_u32 v{total}, v{epilogue_scratch + item}, "
-                            f"v{total}, 0x7fff"
-                        )
+                    first_element + element_count - batch,
+                )
+                if batch_count == 1:
+                    total = sum_base + batch
+                    emit_bf16_rne(asm, total, temporary)
+                    continue
+                emit_bf16_rne_batch(
+                    asm,
+                    tuple(sum_base + batch + item for item in range(batch_count)),
+                    tuple(epilogue_scratch + item for item in range(batch_count)),
+                )
             for relative_tile in range(tile_count):
                 tile = first_tile + relative_tile
                 if tile:
@@ -315,39 +301,33 @@ class DecodedWeightLdsLowering:
         lds_address = registers.lds_address.first_register
         staging_base = registers.staged_payload.first_register
         activation_plane_stride = self.context.state.activation_plane_stride_bytes
-        activation_lane_stride = physical.layout.activation_lane_stride
         lds_base = physical.layout.activation_base
         asm.comment("Cooperatively stage one contiguous 128-row Q8_1 F16_D4S4 plane.")
         for chunk in range(5):
-            chunk_start = 8 * chunk
-            chunk_count = min(8, 36 - chunk_start)
-            asm.inst(
-                f"v_add_nc_u32 v{temporary}, {4096 * chunk}, "
-                f"v{activation_plane_address}"
-            )
-            for item in range(chunk_count):
-                register = staging_base + chunk_start + item
+            chunk_start = 2 * chunk
+            chunk_count = min(2, 9 - chunk_start)
+            base_reg = activation_plane_address
+            if chunk:
                 asm.inst(
-                    f"global_load_b32 v{register}, v{temporary}, "
-                    f"s[{self.KERNARG + 2}:{self.KERNARG + 3}] "
-                    f"offset:{activation_lane_stride * item}"
+                    f"v_add_nc_u32 v{temporary}, {4096 * chunk}, "
+                    f"v{activation_plane_address}"
                 )
-        asm.inst(f"v_lshlrev_b32 v{lds_address}, 2, v{serial}")
-        if physical.layout.activation_row_padding:
-            asm.inst(f"v_lshrrev_b32 v{temporary}, 4, v{serial}")
-            asm.inst(
-                f"v_mul_lo_u32 v{temporary}, "
-                f"{physical.layout.activation_row_padding}, v{temporary}"
-            )
-            asm.inst(f"v_add_nc_u32 v{lds_address}, v{temporary}, v{lds_address}")
-        asm.inst(f"v_add_nc_u32 v{lds_address}, {lds_base}, v{lds_address}")
-        for item in range(0, 36, 2):
-            asm.inst(f"s_waitcnt vmcnt({34 - item})")
-            asm.inst(
-                f"ds_write2st64_b32 v{lds_address}, v{staging_base + item}, "
-                f"v{staging_base + item + 1} offset0:{2 * item} "
-                f"offset1:{2 * (item + 1)}"
-            )
+                base_reg = temporary
+            for item in range(chunk_count):
+                reg = staging_base + 4 * (chunk_start + item)
+                offset = f" offset:{2048 * item}" if item else ""
+                asm.inst(
+                    f"global_load_b128 v[{reg}:{reg + 3}], v{base_reg}, "
+                    f"s[{self.KERNARG + 2}:{self.KERNARG + 3}]{offset}"
+                )
+        asm.inst(f"v_lshlrev_b32 v{lds_address}, 4, v{serial}")
+        if lds_base:
+            asm.inst(f"v_add_nc_u32 v{lds_address}, {lds_base}, v{lds_address}")
+        for item in range(9):
+            asm.inst(f"s_waitcnt vmcnt({8 - item})")
+            reg = staging_base + 4 * item
+            offset = f" offset:{2048 * item}" if item else ""
+            asm.inst(f"ds_write_b128 v{lds_address}, v[{reg}:{reg + 3}]{offset}")
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
         asm.inst(

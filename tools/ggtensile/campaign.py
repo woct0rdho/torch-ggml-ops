@@ -1,13 +1,8 @@
-"""Strict canonical selected-kernel catalogs and campaign candidates."""
+"""Strict canonical selected-kernel catalogs."""
 
 import json
 from dataclasses import dataclass
 from pathlib import Path
-
-from tools.quant_formats import (
-    GGTENSILE_FORWARD_FORMATS,
-    GGTENSILE_GROUPED_FORMATS,
-)
 
 from .family_registry import (
     family_for_instance,
@@ -17,21 +12,19 @@ from .family_registry import (
     problem_type_for_family,
 )
 from .identity import (
-    GFX1151_TARGET,
     KernelFamily,
     KernelTarget,
-    problem_type_mapping,
     quant_type_from_problem_type,
 )
-from .kernel_instance import KernelInstance
-from .mmq_bwd_spec import BackwardKernelSpec
-from .mmq_fwd_spec import ForwardKernelSpec
-from .model import ProblemSize, ProblemType
+from .model import KernelInstance, ProblemSize, ProblemType
 from .schema import integer, strict_mapping
 
 
 class CatalogError(ValueError):
     """A selected-kernel catalog is malformed or internally inconsistent."""
+
+
+DEFAULT_CATALOG_DIR: Path = Path(__file__).resolve().parent / "configs"
 
 
 @dataclass(frozen=True)
@@ -56,22 +49,6 @@ class CatalogEntry:
     def slug(self) -> str:
         size = self.problem_size
         return f"m{size.m}_n{size.n}_k{size.k}"
-
-    @property
-    def expected_logical_weight_shape(self) -> tuple[int, int]:
-        size = self.problem_size
-        return (size.n, size.k)
-
-    @property
-    def expected_physical_weight_shape(self) -> tuple[int, int]:
-        size = self.problem_size
-        formats = {
-            **GGTENSILE_FORWARD_FORMATS,
-            **GGTENSILE_GROUPED_FORMATS,
-            **GGTENSILE_GROUPED_FORMATS,
-        }
-        quant = formats[self.quant_data_type]
-        return size.n, size.k // quant.block_values * quant.block_bytes
 
 
 @dataclass(frozen=True)
@@ -146,30 +123,6 @@ def unique_kernel_specs(catalog: DeploymentCatalog) -> tuple[object, ...]:
     return tuple(specs)
 
 
-def load_kernel_spec(path: Path, *, problem_type: ProblemType) -> object:
-    """Load one canonical candidate KernelSpec for a catalog problem type."""
-    item = strict_mapping(
-        json.loads(path.read_text(encoding="utf-8")),
-        "kernel candidate",
-        frozenset({"KernelFamily", "Target", "ProblemType", "KernelSpec"}),
-        error_type=CatalogError,
-    )
-    family = (
-        KernelFamily.OrdinaryForward
-        if problem_type.operation_type == "MMQForward"
-        else KernelFamily.OrdinaryBackward
-    )
-    if item["KernelFamily"] != family.value:
-        raise CatalogError("candidate KernelFamily does not match the campaign")
-    KernelTarget.from_mapping(item["Target"])
-    quant = quant_type_from_problem_type(item["ProblemType"], family)
-    if quant != problem_type.quant_data_type:
-        raise CatalogError("candidate ProblemType does not match the campaign")
-    if family is KernelFamily.OrdinaryForward:
-        return ForwardKernelSpec.from_mapping(item["KernelSpec"])
-    return BackwardKernelSpec.from_mapping(item["KernelSpec"], quant)
-
-
 def load_catalog(path: Path) -> DeploymentCatalog:
     root = strict_mapping(
         json.loads(path.read_text(encoding="utf-8")),
@@ -182,10 +135,6 @@ def load_catalog(path: Path) -> DeploymentCatalog:
     family = KernelFamily(root["KernelFamily"])
     KernelTarget.from_mapping(root["Target"])
     quant_type = quant_type_from_problem_type(root["ProblemType"], family)
-    if root["Target"] != GFX1151_TARGET.to_mapping():
-        raise CatalogError("catalog Target is not canonical")
-    if root["ProblemType"] != problem_type_mapping(family, quant_type):
-        raise CatalogError("catalog ProblemType is not canonical")
 
     raw_specs = root["KernelSpecs"]
     if type(raw_specs) is not list or not raw_specs:
@@ -234,4 +183,22 @@ def load_catalog(path: Path) -> DeploymentCatalog:
         family,
         problem_type_for_family(family, quant_type),
         tuple(entries),
+    )
+
+
+def load_all_catalogs(
+    directory: Path = DEFAULT_CATALOG_DIR,
+) -> tuple[DeploymentCatalog, ...]:
+    """Load every checked-in selected-kernel catalog in deterministic order."""
+    return tuple(load_catalog(path) for path in sorted(directory.glob("*catalog.json")))
+
+
+def catalog_instances(
+    directory: Path = DEFAULT_CATALOG_DIR,
+) -> tuple[KernelInstance, ...]:
+    """Return every selected kernel instance across all catalogs."""
+    return tuple(
+        instance
+        for catalog in load_all_catalogs(directory)
+        for instance in catalog.instances
     )

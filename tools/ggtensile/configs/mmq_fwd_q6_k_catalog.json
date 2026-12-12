@@ -64,16 +64,7 @@
         }
       },
       "InstructionPolicy": {
-        "DependencyDelayMode": "None",
-        "PhysicalPlan": "CanonicalRegisterRoles"
-      },
-      "SemanticSchedule": {
-        "Traversal": "OutputRoleWavefront",
-        "Clustering": "RowBatchedDecodeOrder",
-        "Latency": "WavefrontDependencyDistance",
-        "Pressure": "ExplicitRoleLifetime",
-        "Wait": "ProducerFirstUse",
-        "Pairing": "DependencyCompatibleDualIssue"
+        "DependencyDelayMode": "None"
       }
     },
     {
@@ -119,16 +110,7 @@
         }
       },
       "InstructionPolicy": {
-        "DependencyDelayMode": "Explicit",
-        "PhysicalPlan": "CanonicalRegisterRoles"
-      },
-      "SemanticSchedule": {
-        "Traversal": "OutputRoleWavefront",
-        "Clustering": "RowBatchedDecodeOrder",
-        "Latency": "WavefrontDependencyDistance",
-        "Pressure": "ExplicitRoleLifetime",
-        "Wait": "ProducerFirstUse",
-        "Pairing": "DependencyCompatibleDualIssue"
+        "DependencyDelayMode": "Explicit"
       }
     }
   ],

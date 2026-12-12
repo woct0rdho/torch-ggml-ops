@@ -326,11 +326,8 @@ GROUPED_PAIR_FWD_ROW_TASK_ABI = KernelAbi(
         pointer_argument("task_experts", KernelValueType.Int32),
         pointer_argument("task_row_starts", KernelValueType.Int32),
         pointer_argument("task_row_ends", KernelValueType.Int32),
-        value_argument("num_experts", KernelValueType.UInt32),
-        value_argument("nrows_weight", KernelValueType.UInt32),
-        value_argument("nrows_activation", KernelValueType.UInt32),
-        value_argument("blocks_per_weight_row", KernelValueType.UInt32),
-        value_argument("bytes_per_expert", KernelValueType.UInt64),
+        value_argument("nrows_activation", KernelValueType.Int32),
+        value_argument("bytes_per_expert", KernelValueType.Int64),
     )
 )
 

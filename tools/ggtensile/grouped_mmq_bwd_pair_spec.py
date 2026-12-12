@@ -7,6 +7,7 @@ from tools.work_group_mapping import (
     mapped_grid_extent,
     mapped_route_stride,
 )
+from torch_ggml_ops._contract import row_task_capacity as contract_row_task_capacity
 
 from .grouped_mmq_bwd_pair_model import (
     GroupedBackwardPairProblem,
@@ -29,6 +30,7 @@ from .schema import (
     boolean,
     enum_value,
     integer,
+    require,
     strict_mapping,
     strict_mapping_optional,
     string,
@@ -60,8 +62,12 @@ class GroupedBackwardPairContract:
         cls, problem: GroupedBackwardPairProblem
     ) -> "GroupedBackwardPairContract":
         quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
-        assert problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"}
-        assert quant_format is not None
+        require(
+            problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"},
+            'failed requirement: problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"}',
+        )
+        if quant_format is None:
+            raise ValueError("failed requirement: quant_format is not None")
         validate_grouped_backward_pair_problem(problem)
         return cls(
             quant_type=problem.quant_data_type,
@@ -77,7 +83,7 @@ class GroupedBackwardPairContract:
             projection_count=problem.projection_count,
             arithmetic_contract="InterleavedPairFP32Accumulator",
             destination_type="BFloat16",
-            bf16_rounding="RNEPreserveNaN",
+            bf16_rounding="RNE",
             abi_family="GroupedBackwardPairV1",
         )
 
@@ -116,7 +122,6 @@ def _projection_policy_from_mapping(
                 "SplitFullTiles",
                 "PointerMode",
                 "ReadConcurrency",
-                "ActivationPrefetch",
                 "PipelineK",
             }
         ),
@@ -127,7 +132,6 @@ def _projection_policy_from_mapping(
         boolean(item, "SplitFullTiles"),
         enum_value(item, "PointerMode", PairPointerMode),
         enum_value(item, "ReadConcurrency", PairReadConcurrency),
-        boolean(item, "ActivationPrefetch"),
         boolean(item, "PipelineK"),
     )
 
@@ -141,7 +145,6 @@ def _projection_policy_to_mapping(
         "SplitFullTiles": policy.split_full_tiles,
         "PointerMode": policy.pointer_mode.value,
         "ReadConcurrency": policy.read_concurrency.value,
-        "ActivationPrefetch": policy.activation_prefetch,
         "PipelineK": policy.pipeline_k,
     }
 
@@ -153,14 +156,25 @@ def _route_ownership_from_mapping(
         value,
         "GroupedBackwardPairKernelSpec.Ownership",
         frozenset({"Kind"}),
-        frozenset({"RouteSplitFactor"}),
+        frozenset({"RouteSplitFactor", "RowTaskRows"}),
     )
     kind = string(item, "Kind")
     if kind == "Serial":
-        if "RouteSplitFactor" in item:
-            raise SchemaError("serial paired ownership has no route split factor")
+        if any(k in item for k in ("RouteSplitFactor", "RowTaskRows")):
+            raise SchemaError(
+                "serial paired ownership has no route split factor or RowTaskRows"
+            )
         return GroupedBackwardPairRouteOwnership.serial()
-    if kind != "PackedSplit" or "RouteSplitFactor" not in item:
+    if kind == "DeviceRowTasks":
+        if "RouteSplitFactor" in item or "RowTaskRows" not in item:
+            raise SchemaError(
+                "device row-task ownership requires RowTaskRows without RouteSplitFactor"
+            )
+        rows = integer(item, "RowTaskRows")
+        if rows <= 0 or rows > _U32_MAX:
+            raise SchemaError("RowTaskRows must fit in a positive u32")
+        return GroupedBackwardPairRouteOwnership.device_row_tasks(rows)
+    if kind != "PackedSplit" or "RouteSplitFactor" not in item or "RowTaskRows" in item:
         raise SchemaError("packed-split ownership requires RouteSplitFactor")
     factor = integer(item, "RouteSplitFactor")
     if factor <= 1 or factor & (factor - 1):
@@ -172,8 +186,10 @@ def _route_ownership_to_mapping(
     ownership: GroupedBackwardPairRouteOwnership,
 ) -> dict[str, object]:
     result: dict[str, object] = {"Kind": ownership.kind}
-    if ownership.kind != "Serial":
+    if ownership.kind == "PackedSplit":
         result["RouteSplitFactor"] = ownership.split_factor
+    elif ownership.kind == "DeviceRowTasks":
+        result["RowTaskRows"] = ownership.row_task_rows
     return result
 
 
@@ -207,26 +223,52 @@ class GroupedBackwardPairKernelSpec:
 
 
 def validate_grouped_backward_pair_problem(problem: GroupedBackwardPairProblem) -> None:
-    assert problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"}
-    assert problem.physical_experts == 256
-    assert problem.max_route_entries == 256
-    assert problem.projection_count == 2
+    require(
+        problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"},
+        'failed requirement: problem.quant_data_type in {"Q3_K", "IQ2_S", "IQ2_XXS"}',
+    )
+    if not (1 <= problem.physical_experts <= 4096):
+        raise ValueError(
+            f"grouped pair backward physical_experts must be in 1..4096, got {problem.physical_experts}"
+        )
+    if not (1 <= problem.max_route_entries <= 65535):
+        raise ValueError(
+            f"grouped pair backward max_route_entries must be in 1..65535, got {problem.max_route_entries}"
+        )
+    require(
+        problem.projection_count == 2,
+        "failed requirement: problem.projection_count == 2",
+    )
     for value in (
         problem.aggregate_rows,
         problem.out_features,
         problem.in_features,
     ):
-        assert 0 < value <= _U32_MAX
+        require(0 < value <= _U32_MAX, "failed requirement: 0 < value <= _U32_MAX")
     quant_format = GGTENSILE_GROUPED_FORMATS[problem.quant_data_type]
-    assert problem.in_features % quant_format.block_values == 0
-    assert problem.out_features % 16 == 0
+    require(
+        problem.in_features % quant_format.block_values == 0,
+        "failed requirement: problem.in_features % quant_format.block_values == 0",
+    )
+    require(
+        problem.out_features % 16 == 0,
+        "failed requirement: problem.out_features % 16 == 0",
+    )
     packed_row_bytes = (
         problem.in_features // quant_format.block_values * quant_format.block_bytes
     )
     bytes_per_expert = problem.out_features * packed_row_bytes
-    assert bytes_per_expert <= _U32_MAX
-    assert problem.aggregate_rows * problem.out_features * 2 <= _U32_MAX
-    assert problem.aggregate_rows * problem.in_features * 2 <= _U32_MAX
+    require(
+        bytes_per_expert <= _U32_MAX, "failed requirement: bytes_per_expert <= _U32_MAX"
+    )
+    require(
+        problem.aggregate_rows * problem.out_features * 2 <= _U32_MAX,
+        "failed requirement: problem.aggregate_rows * problem.out_features * 2 <= _U32_MAX",
+    )
+    require(
+        problem.aggregate_rows * problem.in_features * 2 <= _U32_MAX,
+        "failed requirement: problem.aggregate_rows * problem.in_features * 2 <= _U32_MAX",
+    )
 
 
 def validate_grouped_backward_pair_capability(
@@ -242,19 +284,40 @@ def validate_grouped_backward_pair_capability(
     compute = kernel_spec.compute
     ordinary_contract = contract.ordinary(problem.aggregate_rows)
 
-    assert problem.projection_count == 2
+    require(
+        problem.projection_count == 2,
+        "failed requirement: problem.projection_count == 2",
+    )
     compute.validate(ordinary_contract)
-    assert problem.in_features % compute.geometry.macro_tile1 == 0
-    assert problem.out_features % compute.geometry.depth_u == 0
+    require(
+        problem.in_features % compute.geometry.macro_tile1 == 0,
+        "failed requirement: problem.in_features % compute.geometry.macro_tile1 == 0",
+    )
+    require(
+        problem.out_features % compute.geometry.depth_u == 0,
+        "failed requirement: problem.out_features % compute.geometry.depth_u == 0",
+    )
     kernel_spec.projection_policy.validate(problem.quant_data_type, compute)
     kernel_spec.route_ownership.validate(compute.geometry.macro_tile0)
     mapping = compute.geometry.work_group_mapping
+    if kernel_spec.route_ownership.is_row_tasks:
+        require(mapping == 1, "failed requirement: mapping == 1")
+        rows = kernel_spec.route_ownership.row_task_rows
+        if rows is None:
+            raise ValueError("failed requirement: rows is not None")
+        capacity = contract_row_task_capacity(
+            problem.aggregate_rows, problem.max_route_entries, rows
+        )
+        require(capacity <= 65535, "failed requirement: capacity <= 65535")
     mapped_grid_extent(problem.in_features // compute.geometry.macro_tile1, mapping)
     effective_split = mapped_route_stride(
         kernel_spec.route_ownership.split_factor,
         mapping,
     )
-    assert effective_split * compute.geometry.macro_tile0 <= _U32_MAX
+    require(
+        effective_split * compute.geometry.macro_tile0 <= _U32_MAX,
+        "failed requirement: effective_split * compute.geometry.macro_tile0 <= _U32_MAX",
+    )
 
     state = DerivedGroupedBackwardPairState.from_problem_spec(problem, kernel_spec)
     physical = derive_grouped_backward_pair_physical_plan(state)
@@ -300,4 +363,14 @@ class DerivedGroupedBackwardPairState:
             self.contract.physical_experts,
             self.contract.out_features,
             self.packed_row_bytes,
+        )
+
+    def row_task_capacity(self) -> int:
+        rows = self.kernel_spec.route_ownership.row_task_rows
+        if rows is None:
+            raise ValueError("row_task_rows is required for DeviceRowTasks")
+        return contract_row_task_capacity(
+            self.contract.problem(self.ordinary.contract.problem_size.m).aggregate_rows,
+            self.contract.max_route_entries,
+            rows,
         )

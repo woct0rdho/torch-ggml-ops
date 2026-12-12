@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -46,13 +41,8 @@
         "DepthU": 128
       },
       "Lowering": {
-        "WeightStaging": "GridHalfWeightLds",
         "RouteOwnership": "DeviceRowTasks",
-        "ActivationStaging": "AggregateRowsTiledLinear",
         "RowTaskRows": 64
-      },
-      "Projection": {
-        "Interleave": "Interleaved"
       }
     }
   ],

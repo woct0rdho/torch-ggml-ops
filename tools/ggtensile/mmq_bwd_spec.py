@@ -1,10 +1,7 @@
 """Typed problem and solution state for MMQ backward assembly lowering."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import Enum
-from typing import TypeVar
 
 from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, QuantFormat
 from tools.work_group_mapping import work_group_mapping_shift
@@ -13,22 +10,15 @@ from .model import ProblemSize
 from .schema import (
     SchemaError,
     boolean,
+    enum_value,
     integer,
     integer_tuple,
+    require,
     strict_mapping,
     strict_mapping_optional,
     string,
 )
 from .tuning_policy import LdsBuffering
-
-EnumT = TypeVar("EnumT", bound=Enum)
-
-
-def _serialized_enum(enum_type: type[EnumT], value: object, name: str) -> EnumT:
-    serialized = string(value, name)
-    if serialized not in enum_type._value2member_map_:
-        raise SchemaError(f"invalid {name}: {serialized!r}")
-    return enum_type(serialized)
 
 
 class BackwardPairing(str, Enum):
@@ -145,7 +135,7 @@ class BackwardQuantRegisterShape:
     dm_registers_per_row: int
     scale_registers_per_row: int
     scale_alias_offset: int | None
-    vector_metadata_shape: BackwardQuantRegisterShape | None = None
+    vector_metadata_shape: "BackwardQuantRegisterShape | None" = None
 
     def for_decode(self, decode):
         if decode.uses_vector_metadata_load and self.vector_metadata_shape is not None:
@@ -156,16 +146,12 @@ class BackwardQuantRegisterShape:
 @dataclass(frozen=True)
 class BackwardMechanismContract:
     packed_load_grouping_values: frozenset[PackedLoadGrouping]
-    padded_depth_values: frozenset[int]
     pipeline_n_values: frozenset[int]
     pipeline_depth_values: frozenset[int]
     next_packed_depth_values: frozenset[int]
     decoder: BackwardDecoderCapability
     address: BackwardAddressCapability
     quant_register_shape: BackwardQuantRegisterShape
-
-    def supports_padded_depth(self, depth: int) -> bool:
-        return depth in self.padded_depth_values
 
     def supports_pipeline_n(self, macro_tile1: int) -> bool:
         # `pipeline_n_values` are widths of the written dimension in elements,
@@ -184,31 +170,19 @@ class BackwardMechanismContract:
 
 
 def backward_mechanism_contract(quant_type: str) -> BackwardMechanismContract:
-    assert quant_type in GGTENSILE_GROUPED_FORMATS
+    require(
+        quant_type in GGTENSILE_GROUPED_FORMATS,
+        "failed requirement: quant_type in GGTENSILE_GROUPED_FORMATS",
+    )
     return BackwardMechanismContract(
         packed_load_grouping_values=(
             frozenset({PackedLoadGrouping.PerLane, PackedLoadGrouping.LanePair})
             if quant_type in ("Q4_K", "Q5_K", "Q6_K")
             else frozenset({PackedLoadGrouping.PerLane})
         ),
-        padded_depth_values=(
-            frozenset({32, 64})
-            if quant_type in ("Q3_K", "Q6_K", "Q8_0")
-            else frozenset({32})
-        ),
-        pipeline_n_values=(
-            frozenset({32, 64, 128})
-            if quant_type == "Q6_K"
-            else frozenset({64, 128})
-            if quant_type in ("Q2_K", "Q4_K")
-            else frozenset({128})
-        ),
-        pipeline_depth_values=(
-            frozenset({32, 64}) if quant_type in ("Q5_K", "Q6_K") else frozenset({32})
-        ),
-        next_packed_depth_values=(
-            frozenset({32, 64}) if quant_type == "Q6_K" else frozenset({32})
-        ),
+        pipeline_n_values=frozenset({32, 64, 128}),
+        pipeline_depth_values=frozenset({32, 64}),
+        next_packed_depth_values=frozenset({32, 64}),
         decoder=BackwardDecoderCapability(
             payload_register_count=(
                 4 if quant_type in ("Q2_K", "Q4_K", "Q8_0", "IQ2_S", "IQ2_XXS") else 8
@@ -284,7 +258,7 @@ class BackwardProblemContract:
     @classmethod
     def for_problem_spec(
         cls, problem_size: ProblemSize, quant_type: str
-    ) -> BackwardProblemContract:
+    ) -> "BackwardProblemContract":
         return cls(
             problem_size=problem_size,
             quant_type=quant_type,
@@ -318,25 +292,64 @@ class BackwardGeometrySpec:
         return self.work_group[0] * self.work_group[1] * self.work_group[2]
 
     def validate(self, contract: BackwardProblemContract) -> None:
-        assert self.isa == contract.isa
-        assert self.wavefront_size == contract.wavefront_size
-        assert len(self.work_group) == 3
-        assert min(self.work_group) > 0
-        assert self.work_group[0] == self.wavefront_size
-        assert self.work_group[2] == 1
-        assert len(self.matrix_instruction) == 9
-        assert self.matrix_instruction[:5] == (16, 16, 16, 1, 1)
+        require(
+            self.isa == contract.isa, "failed requirement: self.isa == contract.isa"
+        )
+        require(
+            self.wavefront_size == contract.wavefront_size,
+            "failed requirement: self.wavefront_size == contract.wavefront_size",
+        )
+        require(
+            len(self.work_group) == 3, "failed requirement: len(self.work_group) == 3"
+        )
+        require(
+            min(self.work_group) > 0, "failed requirement: min(self.work_group) > 0"
+        )
+        require(
+            self.work_group[0] == self.wavefront_size,
+            "failed requirement: self.work_group[0] == self.wavefront_size",
+        )
+        require(self.work_group[2] == 1, "failed requirement: self.work_group[2] == 1")
+        require(
+            len(self.matrix_instruction) == 9,
+            "failed requirement: len(self.matrix_instruction) == 9",
+        )
+        require(
+            self.matrix_instruction[:5] == (16, 16, 16, 1, 1),
+            "failed requirement: self.matrix_instruction[:5] == (16, 16, 16, 1, 1)",
+        )
         m_tiles, n_tiles, wave_count, k_groups = self.matrix_instruction[5:]
-        assert m_tiles > 0
-        assert n_tiles >= 2 and not (n_tiles & (n_tiles - 1))
-        assert n_tiles % 2 == 0
-        assert min(wave_count, k_groups) > 0
-        assert self.num_threads == self.wavefront_size * wave_count
-        assert self.work_group[1] == wave_count
-        assert k_groups == 1
-        assert self.macro_tile0 == 16 * m_tiles * wave_count
-        assert self.macro_tile1 == 16 * n_tiles
-        assert self.depth_u > 0 and self.depth_u % 32 == 0
+        require(m_tiles > 0, "failed requirement: m_tiles > 0")
+        require(
+            n_tiles >= 2 and not (n_tiles & (n_tiles - 1)),
+            "failed requirement: n_tiles >= 2 and not (n_tiles & (n_tiles - 1))",
+        )
+        require(n_tiles % 2 == 0, "failed requirement: n_tiles % 2 == 0")
+        require(
+            min(wave_count, k_groups) > 0,
+            "failed requirement: min(wave_count, k_groups) > 0",
+        )
+        require(
+            self.num_threads == self.wavefront_size * wave_count,
+            "failed requirement: self.num_threads == self.wavefront_size * wave_count",
+        )
+        require(
+            self.work_group[1] == wave_count,
+            "failed requirement: self.work_group[1] == wave_count",
+        )
+        require(k_groups == 1, "failed requirement: k_groups == 1")
+        require(
+            self.macro_tile0 == 16 * m_tiles * wave_count,
+            "failed requirement: self.macro_tile0 == 16 * m_tiles * wave_count",
+        )
+        require(
+            self.macro_tile1 == 16 * n_tiles,
+            "failed requirement: self.macro_tile1 == 16 * n_tiles",
+        )
+        require(
+            self.depth_u > 0 and self.depth_u % 32 == 0,
+            "failed requirement: self.depth_u > 0 and self.depth_u % 32 == 0",
+        )
         work_group_mapping_shift(self.work_group_mapping)
 
 
@@ -345,30 +358,19 @@ class BackwardMemorySpec:
     lds_pad_b: int
     lds_swizzle_chunk_b: int
 
-    @property
-    def global_read_vector_width_a(self) -> int:
-        return 16
-
-    @property
-    def global_read_vector_width_b(self) -> int:
-        return 16
-
-    @property
-    def local_read_vector_width(self) -> int:
-        return 16
-
-    @property
-    def transpose_lds(self) -> int:
-        return 0
-
-    @property
-    def lds_block_size_per_pad_b(self) -> int:
-        return 0
-
     def validate(self) -> None:
-        assert self.lds_pad_b >= 0 and self.lds_pad_b % 8 == 0
-        assert self.lds_swizzle_chunk_b in (0, 4, 8, 16)
-        assert not (self.lds_pad_b and self.lds_swizzle_chunk_b)
+        require(
+            self.lds_pad_b >= 0 and self.lds_pad_b % 8 == 0,
+            "failed requirement: self.lds_pad_b >= 0 and self.lds_pad_b % 8 == 0",
+        )
+        require(
+            self.lds_swizzle_chunk_b in (0, 4, 8, 16),
+            "failed requirement: self.lds_swizzle_chunk_b in (0, 4, 8, 16)",
+        )
+        require(
+            not (self.lds_pad_b and self.lds_swizzle_chunk_b),
+            "failed requirement: not (self.lds_pad_b and self.lds_swizzle_chunk_b)",
+        )
 
 
 @dataclass(frozen=True)
@@ -377,7 +379,6 @@ class BackwardPipelineSpec:
     local_read_prefetch: int
     lds_buffering: LdsBuffering
     iteration: BackwardIterationPolicy
-    prefetch_packed_weight: bool
     prefetch_next_packed_weight: bool
     packed_load_grouping: PackedLoadGrouping
 
@@ -402,20 +403,61 @@ class BackwardPipelineSpec:
         mechanism: BackwardMechanismContract,
         geometry: BackwardGeometrySpec,
     ) -> None:
-        assert self.global_read_prefetch in (1, 2)
-        assert self.local_read_prefetch in (1, 2)
-        assert self.iteration.supports_global_read_prefetch(self.global_read_prefetch)
-        assert self.iteration.supports_local_read_prefetch(self.local_read_prefetch)
-        assert self.packed_load_grouping in mechanism.packed_load_grouping_values
-        assert self.prefetch_packed_weight
+        require(
+            self.global_read_prefetch in (1, 2),
+            "failed requirement: self.global_read_prefetch in (1, 2)",
+        )
+        require(
+            self.local_read_prefetch in (1, 2),
+            "failed requirement: self.local_read_prefetch in (1, 2)",
+        )
+        require(
+            self.iteration.supports_global_read_prefetch(self.global_read_prefetch),
+            "failed requirement: self.iteration.supports_global_read_prefetch(self.global_read_prefetch)",
+        )
+        require(
+            self.iteration.supports_local_read_prefetch(self.local_read_prefetch),
+            "failed requirement: self.iteration.supports_local_read_prefetch(self.local_read_prefetch)",
+        )
+        require(
+            self.packed_load_grouping in mechanism.packed_load_grouping_values,
+            "failed requirement: self.packed_load_grouping in mechanism.packed_load_grouping_values",
+        )
+        if self.packed_load_grouping is PackedLoadGrouping.LanePair:
+            require(
+                geometry.matrix_instruction[6] >= 4,
+                "failed requirement: geometry.matrix_instruction[6] >= 4",
+            )
         if self.lds_buffering is LdsBuffering.Double:
-            assert self.iteration.prefetch_activation
-            assert self.global_read_prefetch == 2
-            assert self.local_read_prefetch == 1
-            assert mechanism.supports_pipeline_n(geometry.macro_tile1)
-            assert mechanism.supports_pipeline_depth(geometry.depth_u)
+            require(
+                geometry.num_threads >= 128,
+                "failed requirement: geometry.num_threads >= 128",
+            )
+            require(
+                self.iteration.prefetch_activation,
+                "failed requirement: self.iteration.prefetch_activation",
+            )
+            require(
+                self.global_read_prefetch == 2,
+                "failed requirement: self.global_read_prefetch == 2",
+            )
+            require(
+                self.local_read_prefetch == 1,
+                "failed requirement: self.local_read_prefetch == 1",
+            )
+            require(
+                mechanism.supports_pipeline_n(geometry.macro_tile1),
+                "failed requirement: mechanism.supports_pipeline_n(geometry.macro_tile1)",
+            )
+            require(
+                mechanism.supports_pipeline_depth(geometry.depth_u),
+                "failed requirement: mechanism.supports_pipeline_depth(geometry.depth_u)",
+            )
         if self.prefetch_next_packed_weight:
-            assert mechanism.supports_next_packed_depth(geometry.depth_u)
+            require(
+                mechanism.supports_next_packed_depth(geometry.depth_u),
+                "failed requirement: mechanism.supports_next_packed_depth(geometry.depth_u)",
+            )
 
 
 @dataclass(frozen=True)
@@ -440,8 +482,12 @@ class BackwardDecodeSpec:
         quant_type: str,
         geometry: BackwardGeometrySpec,
     ) -> None:
-        assert self.decoder_width == 16
-        assert self.dependency_width > 0
+        require(
+            self.decoder_width == 16, "failed requirement: self.decoder_width == 16"
+        )
+        require(
+            self.dependency_width > 0, "failed requirement: self.dependency_width > 0"
+        )
         inactive = (
             self.extraction,
             self.pairing,
@@ -449,48 +495,96 @@ class BackwardDecodeSpec:
             self.metadata_load,
         )
         if quant_type in {"Q2_K", "Q4_K"}:
-            assert self.dependency_width in (1, 4)
-            assert not any(value is not None for value in inactive[0:])
+            if quant_type == "Q4_K":
+                require(
+                    geometry.macro_tile1 <= 128,
+                    "failed requirement: geometry.macro_tile1 <= 128",
+                )
+            require(
+                self.dependency_width in (1, 4),
+                "failed requirement: self.dependency_width in (1, 4)",
+            )
+            require(
+                not any(value is not None for value in inactive[0:]),
+                "failed requirement: not any(value is not None for value in inactive[0:])",
+            )
             return
-        assert self.dependency_width == 1
+        require(
+            self.dependency_width == 1, "failed requirement: self.dependency_width == 1"
+        )
         if quant_type == "Q3_K":
-            assert self.extraction in {
-                BackwardExtraction.Packed,
-                BackwardExtraction.Scalar,
-            }
+            require(
+                self.extraction
+                in {
+                    BackwardExtraction.Packed,
+                    BackwardExtraction.Scalar,
+                },
+                "failed requirement: self.extraction in { BackwardExtraction.Packed, BackwardExtraction.Scalar, }",
+            )
             if self.extraction is BackwardExtraction.Packed:
-                assert self.pairing in {
-                    BackwardPairing.Partial,
-                    BackwardPairing.Full,
-                }
+                require(
+                    self.pairing
+                    in {
+                        BackwardPairing.Partial,
+                        BackwardPairing.Full,
+                    },
+                    "failed requirement: self.pairing in { BackwardPairing.Partial, BackwardPairing.Full, }",
+                )
             else:
-                assert self.pairing is None
-            assert self.bitfield_shift_placement is None
-            assert self.metadata_load is None
+                if self.pairing is not None:
+                    raise ValueError("failed requirement: self.pairing is None")
+            if self.bitfield_shift_placement is not None:
+                raise ValueError(
+                    "failed requirement: self.bitfield_shift_placement is None"
+                )
+            if self.metadata_load is not None:
+                raise ValueError("failed requirement: self.metadata_load is None")
             if self.pairing is BackwardPairing.Full:
                 rows = (
                     geometry.depth_u
                     * geometry.macro_tile1
                     // (min(geometry.num_threads, 128) * self.decoder_width)
                 )
-                assert rows <= 2
+                require(rows <= 2, "failed requirement: rows <= 2")
             return
         if quant_type == "Q5_K":
-            assert self.extraction in {
-                BackwardExtraction.Packed,
-                BackwardExtraction.Scalar,
-            }
-            assert self.pairing is None
-            assert self.bitfield_shift_placement is not None
-            assert self.metadata_load is not None
+            require(
+                geometry.macro_tile1 <= 128,
+                "failed requirement: geometry.macro_tile1 <= 128",
+            )
+            require(
+                self.extraction
+                in {
+                    BackwardExtraction.Packed,
+                    BackwardExtraction.Scalar,
+                },
+                "failed requirement: self.extraction in { BackwardExtraction.Packed, BackwardExtraction.Scalar, }",
+            )
+            if self.pairing is not None:
+                raise ValueError("failed requirement: self.pairing is None")
+            if self.bitfield_shift_placement is None:
+                raise ValueError(
+                    "failed requirement: self.bitfield_shift_placement is not None"
+                )
+            if self.metadata_load is None:
+                raise ValueError("failed requirement: self.metadata_load is not None")
             return
         if quant_type in {"Q6_K", "Q8_0"}:
-            assert self.extraction is not None
-            assert self.pairing is None
-            assert self.bitfield_shift_placement is None
-            assert self.metadata_load is None
+            if self.extraction is None:
+                raise ValueError("failed requirement: self.extraction is not None")
+            if self.pairing is not None:
+                raise ValueError("failed requirement: self.pairing is None")
+            if self.bitfield_shift_placement is not None:
+                raise ValueError(
+                    "failed requirement: self.bitfield_shift_placement is None"
+                )
+            if self.metadata_load is not None:
+                raise ValueError("failed requirement: self.metadata_load is None")
             return
-        assert not any(value is not None for value in inactive)
+        require(
+            not any(value is not None for value in inactive),
+            "failed requirement: not any(value is not None for value in inactive)",
+        )
 
 
 @dataclass(frozen=True)
@@ -533,7 +627,7 @@ class BackwardKernelSpec:
         elif memory.lds_pad_b == 0 and memory.lds_swizzle_chunk_b == 0:
             lds_layout = {"Kind": "Linear"}
         else:
-            raise AssertionError
+            raise ValueError("unsupported backward LDS layout combination")
         mapping: dict[str, object] = {
             "Geometry": {
                 "WorkGroup": list(self.geometry.work_group),
@@ -548,7 +642,6 @@ class BackwardKernelSpec:
                 "LdsBuffering": self.pipeline.lds_buffering.value,
                 "PrefetchActivation": self.pipeline.iteration.prefetch_activation,
                 "InterleaveWmmaWaits": (self.pipeline.iteration.interleave_wmma_waits),
-                "PrefetchPackedWeight": self.pipeline.prefetch_packed_weight,
                 "PrefetchNextPackedWeight": (self.pipeline.prefetch_next_packed_weight),
                 "PackedLoadGrouping": self.pipeline.packed_load_grouping.value,
             },
@@ -563,32 +656,46 @@ class BackwardKernelSpec:
             extraction = self.decode.extraction
             pairing = self.decode.pairing
             if extraction is BackwardExtraction.Packed:
-                assert pairing is not None
+                if pairing is None:
+                    raise ValueError("failed requirement: pairing is not None")
                 mapping["Decode"] = {
                     "PayloadExtraction": extraction.value,
                     "Pairing": pairing.value,
                 }
             elif extraction is BackwardExtraction.Scalar:
-                assert pairing is None
+                if pairing is not None:
+                    raise ValueError("failed requirement: pairing is None")
                 mapping["Decode"] = {"PayloadExtraction": extraction.value}
             else:
-                raise AssertionError
+                raise ValueError(f"unsupported Q3_K extraction {extraction!r}")
         elif quant_type == "Q5_K":
-            assert self.decode.extraction is not None
-            assert self.decode.bitfield_shift_placement is not None
-            assert self.decode.metadata_load is not None
+            if self.decode.extraction is None:
+                raise ValueError(
+                    "failed requirement: self.decode.extraction is not None"
+                )
+            if self.decode.bitfield_shift_placement is None:
+                raise ValueError(
+                    "failed requirement: self.decode.bitfield_shift_placement is not None"
+                )
+            if self.decode.metadata_load is None:
+                raise ValueError(
+                    "failed requirement: self.decode.metadata_load is not None"
+                )
             mapping["Decode"] = {
                 "PayloadExtraction": self.decode.extraction.value,
                 "BitfieldShiftPlacement": self.decode.bitfield_shift_placement.value,
                 "MetadataLoad": self.decode.metadata_load.value,
             }
         elif quant_type in {"Q6_K", "Q8_0"}:
-            assert self.decode.extraction is not None
+            if self.decode.extraction is None:
+                raise ValueError(
+                    "failed requirement: self.decode.extraction is not None"
+                )
             mapping["Decode"] = {"PayloadExtraction": self.decode.extraction.value}
         elif quant_type in {"IQ2_S", "IQ2_XXS"}:
             pass
         else:
-            raise AssertionError
+            raise ValueError(f"unsupported backward quant type {quant_type!r}")
         return mapping
 
     @classmethod
@@ -678,7 +785,6 @@ class BackwardKernelSpec:
                     "LdsBuffering",
                     "PrefetchActivation",
                     "InterleaveWmmaWaits",
-                    "PrefetchPackedWeight",
                     "PrefetchNextPackedWeight",
                     "PackedLoadGrouping",
                 }
@@ -687,23 +793,22 @@ class BackwardKernelSpec:
         pipeline = BackwardPipelineSpec(
             global_read_prefetch=integer(pipeline_item, "PrefetchGlobalRead"),
             local_read_prefetch=integer(pipeline_item, "PrefetchLocalRead"),
-            lds_buffering=_serialized_enum(
-                LdsBuffering,
+            lds_buffering=enum_value(
                 pipeline_item["LdsBuffering"],
                 "Pipeline.LdsBuffering",
+                LdsBuffering,
             ),
             iteration=BackwardIterationPolicy(
                 prefetch_activation=boolean(pipeline_item, "PrefetchActivation"),
                 interleave_wmma_waits=boolean(pipeline_item, "InterleaveWmmaWaits"),
             ),
-            prefetch_packed_weight=boolean(pipeline_item, "PrefetchPackedWeight"),
             prefetch_next_packed_weight=boolean(
                 pipeline_item, "PrefetchNextPackedWeight"
             ),
-            packed_load_grouping=_serialized_enum(
-                PackedLoadGrouping,
+            packed_load_grouping=enum_value(
                 pipeline_item["PackedLoadGrouping"],
                 "Pipeline.PackedLoadGrouping",
+                PackedLoadGrouping,
             ),
         )
         decode = BackwardDecodeSpec(decoder_width=16)
@@ -725,18 +830,18 @@ class BackwardKernelSpec:
                     required=frozenset({"PayloadExtraction"}),
                     optional=frozenset({"Pairing"}),
                 )
-                extraction = _serialized_enum(
-                    BackwardExtraction,
+                extraction = enum_value(
                     decode_item["PayloadExtraction"],
                     "Decode.PayloadExtraction",
+                    BackwardExtraction,
                 )
                 if extraction is BackwardExtraction.Packed:
                     if "Pairing" not in decode_item:
                         raise SchemaError("packed Q3 extraction requires Pairing")
-                    pairing = _serialized_enum(
-                        BackwardPairing,
+                    pairing = enum_value(
                         decode_item["Pairing"],
                         "Decode.Pairing",
+                        BackwardPairing,
                     )
                 elif extraction is BackwardExtraction.Scalar:
                     if "Pairing" in decode_item:
@@ -765,20 +870,20 @@ class BackwardKernelSpec:
                 )
                 decode = BackwardDecodeSpec(
                     16,
-                    extraction=_serialized_enum(
-                        BackwardExtraction,
+                    extraction=enum_value(
                         decode_item["PayloadExtraction"],
                         "Decode.PayloadExtraction",
+                        BackwardExtraction,
                     ),
-                    bitfield_shift_placement=_serialized_enum(
-                        BackwardBitfieldShiftPlacement,
+                    bitfield_shift_placement=enum_value(
                         decode_item["BitfieldShiftPlacement"],
                         "Decode.BitfieldShiftPlacement",
+                        BackwardBitfieldShiftPlacement,
                     ),
-                    metadata_load=_serialized_enum(
-                        BackwardMetadataLoad,
+                    metadata_load=enum_value(
                         decode_item["MetadataLoad"],
                         "Decode.MetadataLoad",
+                        BackwardMetadataLoad,
                     ),
                 )
             elif quant_type in {"Q6_K", "Q8_0"}:
@@ -789,10 +894,10 @@ class BackwardKernelSpec:
                 )
                 decode = BackwardDecodeSpec(
                     16,
-                    extraction=_serialized_enum(
-                        BackwardExtraction,
+                    extraction=enum_value(
                         decode_item["PayloadExtraction"],
                         "Decode.PayloadExtraction",
+                        BackwardExtraction,
                     ),
                 )
             else:
@@ -817,8 +922,8 @@ class BackwardKernelSpec:
             pipeline=pipeline,
             decode=decode,
             store=BackwardStoreSpec(
-                priority=_serialized_enum(
-                    BackwardStorePriority, store_item["Priority"], "Store.Priority"
+                priority=enum_value(
+                    store_item["Priority"], "Store.Priority", BackwardStorePriority
                 )
             ),
         )
@@ -841,7 +946,7 @@ class DerivedBackwardState:
         problem_size: ProblemSize,
         quant_type: str,
         spec: BackwardKernelSpec,
-    ) -> DerivedBackwardState:
+    ) -> "DerivedBackwardState":
         return cls.from_contract_spec(
             BackwardProblemContract.for_problem_spec(problem_size, quant_type), spec
         )

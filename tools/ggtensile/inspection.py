@@ -1,3 +1,6 @@
+"""Unified ELF and disassembly inspection for all GGTensile kernel families."""
+
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -6,47 +9,60 @@ from typing import Any
 
 import yaml
 
-from tools.abi import (
-    BATCHED_BWD_ABI,
-    BATCHED_FWD_ABI,
-    DENSE_BWD_ABI,
-    DENSE_FWD_ABI,
-    GROUPED_BWD_ABI,
-)
+from tools.abi import KernelAbi
 
-from .batched_mmq_bwd_model import BatchedBackwardProblem
 from .batched_mmq_bwd_spec import (
     BatchedBackwardKernelSpec,
     DerivedBatchedBackwardState,
 )
-from .batched_mmq_fwd_model import BatchedForwardProblem
 from .batched_mmq_fwd_spec import (
     BatchedForwardKernelSpec,
     DerivedBatchedForwardState,
 )
-from .family_registry import instance_name
+from .family_registry import abi_for_instance, instance_name
+from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProblem
+from .grouped_mmq_bwd_pair_physical import derive_grouped_backward_pair_physical_plan
+from .grouped_mmq_bwd_pair_spec import (
+    DerivedGroupedBackwardPairState,
+    GroupedBackwardPairKernelSpec,
+)
 from .grouped_mmq_bwd_physical import derive_grouped_backward_physical_plan
 from .grouped_mmq_bwd_spec import (
     DerivedGroupedBackwardState,
     GroupedBackwardKernelSpec,
 )
+from .grouped_mmq_fwd_model import (
+    GroupedForwardProblem,
+    GroupedWeightStaging,
+)
+from .grouped_mmq_fwd_pair_model import GroupedForwardPairProblem
+from .grouped_mmq_fwd_pair_spec import (
+    DerivedGroupedForwardPairState,
+    GroupedForwardPairKernelSpec,
+)
+from .grouped_mmq_fwd_spec import DerivedGroupedForwardState, GroupedForwardKernelSpec
 from .identity import KernelFamily
-from .kernel_instance import KernelInstance
 from .mmq_bwd_physical import derive_backward_physical_plan
 from .mmq_bwd_spec import BackwardKernelSpec, DerivedBackwardState
 from .mmq_fwd_physical import (
     DecodedWeightLdsPhysicalPlan,
-    Packed3BitTiledLdsPhysicalPlan,
     Q3FullWeightTiledLdsPhysicalPlan,
-    Q6StructuredPhysicalPlan,
-    SignedInt8DirectPhysicalPlan,
-    SignedInt8RegisterTiledPhysicalPlan,
     SignedInt8SmallMTiledLdsPhysicalPlan,
     SignedInt8WaveNTiledLdsPhysicalPlan,
 )
+from .mmq_fwd_physical_q6 import Q6StructuredPhysicalPlan
 from .mmq_fwd_spec import DerivedForwardState, ForwardKernelSpec
-from .model import ProblemSize
+from .model import (
+    BatchedBackwardProblem,
+    BatchedForwardProblem,
+    GroupedBackwardProblem,
+    KernelInstance,
+    ProblemSize,
+)
+from .physical_resources import PhysicalResourceUsage
+from .schema import require
 from .toolchain import Toolchain
+from .validation import validate_instance
 
 
 class InspectionError(RuntimeError):
@@ -111,6 +127,17 @@ class ArtifactInspection:
         }
 
 
+@dataclass(frozen=True)
+class _InspectionExpectation:
+    abi: KernelAbi
+    resources: PhysicalResourceUsage
+    flat_workgroup_size: int
+    wavefront_size: int
+    expected_wmmas: int
+    expected_barriers: int
+    allow_getpc: bool = False
+
+
 def _backward_static_wmma_count(state: DerivedBackwardState) -> int:
     geometry = state.spec.geometry
     count = (
@@ -128,22 +155,15 @@ def forward_static_wmma_count(state: DerivedForwardState) -> int:
     physical = state.physical_plan
     if isinstance(physical, Q6StructuredPhysicalPlan):
         return 8 * physical.layout.output_tile_rows
-    if isinstance(
-        physical,
-        (Packed3BitTiledLdsPhysicalPlan, Q3FullWeightTiledLdsPhysicalPlan),
-    ):
+    if isinstance(physical, Q3FullWeightTiledLdsPhysicalPlan):
         return 128
     if isinstance(physical, DecodedWeightLdsPhysicalPlan):
-        return 32
-    if isinstance(physical, SignedInt8DirectPhysicalPlan):
-        return 8
-    if isinstance(physical, SignedInt8RegisterTiledPhysicalPlan):
         return 32
     if isinstance(physical, SignedInt8WaveNTiledLdsPhysicalPlan):
         return 2 * state.kernel_spec.geometry.depth_u
     if isinstance(physical, SignedInt8SmallMTiledLdsPhysicalPlan):
         return physical.layout.activation_rows // 2
-    return 16
+    raise TypeError(f"unsupported forward physical plan {type(physical).__name__}")
 
 
 def _backward_static_barrier_count(state: DerivedBackwardState) -> int:
@@ -151,6 +171,222 @@ def _backward_static_barrier_count(state: DerivedBackwardState) -> int:
     if pipeline.decoded_b_pipeline:
         return 1 + int(state.contract.problem_size.n > state.spec.geometry.depth_u)
     return 3 if pipeline.prefetches_next_packed_tile else 2
+
+
+def _expectation_for_instance(instance: KernelInstance) -> _InspectionExpectation:
+    _, abi = abi_for_instance(instance)
+    family = instance.family
+    problem = instance.problem
+    spec = instance.kernel_spec
+    quant_type = instance.problem_type.quant_data_type
+
+    if family is KernelFamily.OrdinaryForward:
+        if not (
+            isinstance(problem, ProblemSize) and isinstance(spec, ForwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, ProblemSize) and isinstance(spec, ForwardKernelSpec)"
+            )
+        state = DerivedForwardState.from_problem_spec(problem, quant_type, spec)
+        physical = state.physical_plan
+        barriers = (
+            4
+            if isinstance(
+                physical,
+                (
+                    Q6StructuredPhysicalPlan,
+                    DecodedWeightLdsPhysicalPlan,
+                    Q3FullWeightTiledLdsPhysicalPlan,
+                ),
+            )
+            else 2 * spec.geometry.depth_u // 32
+            if isinstance(physical, SignedInt8WaveNTiledLdsPhysicalPlan)
+            else 2
+            if isinstance(physical, SignedInt8SmallMTiledLdsPhysicalPlan)
+            else 0
+        )
+        return _InspectionExpectation(
+            abi=abi,
+            resources=state.resources,
+            flat_workgroup_size=state.num_threads,
+            wavefront_size=state.contract.wavefront_size,
+            expected_wmmas=forward_static_wmma_count(state),
+            expected_barriers=barriers,
+        )
+
+    if family is KernelFamily.OrdinaryBackward:
+        if not (
+            isinstance(problem, ProblemSize) and isinstance(spec, BackwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, ProblemSize) and isinstance(spec, BackwardKernelSpec)"
+            )
+        state = DerivedBackwardState.from_problem_spec(problem, quant_type, spec)
+        physical = derive_backward_physical_plan(state)
+        barriers = _backward_static_barrier_count(state) + int(
+            quant_type in ("IQ2_S", "IQ2_XXS") and physical.lds.codebook_in_lds
+        )
+        return _InspectionExpectation(
+            abi=abi,
+            resources=physical.resources,
+            flat_workgroup_size=spec.geometry.num_threads,
+            wavefront_size=spec.geometry.wavefront_size,
+            expected_wmmas=_backward_static_wmma_count(state),
+            expected_barriers=barriers,
+            allow_getpc=quant_type in ("IQ2_S", "IQ2_XXS"),
+        )
+
+    if family is KernelFamily.GroupedForward:
+        if not (
+            isinstance(problem, GroupedForwardProblem)
+            and isinstance(spec, GroupedForwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, GroupedForwardProblem) and isinstance( spec, GroupedForwardKernelSpec )"
+            )
+        state = DerivedGroupedForwardState.from_problem_spec(problem, spec)
+        iq2_s_full = (
+            spec.weight_staging is GroupedWeightStaging.GroupedIQ2SFullWeightLds
+        )
+        if iq2_s_full:
+            wmmas = 64
+        else:
+            row_tiles = sum(spec.row_dispatch.body_row_tiles)
+            wmmas = (20 if quant_type == "Q2_K" else 4) * row_tiles
+        return _InspectionExpectation(
+            abi=abi,
+            resources=state.physical_plan.resources,
+            flat_workgroup_size=math.prod(spec.geometry.work_group),
+            wavefront_size=state.contract.wavefront_size,
+            expected_wmmas=wmmas,
+            expected_barriers=4,
+            allow_getpc=iq2_s_full,
+        )
+
+    if family is KernelFamily.GroupedBackward:
+        if not (
+            isinstance(problem, GroupedBackwardProblem)
+            and isinstance(spec, GroupedBackwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, GroupedBackwardProblem) and isinstance( spec, GroupedBackwardKernelSpec )"
+            )
+        state = DerivedGroupedBackwardState.from_problem_spec(problem, spec)
+        physical = derive_grouped_backward_physical_plan(state)
+        wmmas = _backward_static_wmma_count(state.primary)
+        barriers = _backward_static_barrier_count(state.primary) + int(
+            quant_type in ("IQ2_S", "IQ2_XXS") and physical.primary.lds.codebook_in_lds
+        )
+        if state.secondary is not None:
+            wmmas += _backward_static_wmma_count(state.secondary)
+            barriers += _backward_static_barrier_count(state.secondary)
+        return _InspectionExpectation(
+            abi=abi,
+            resources=physical.resources,
+            flat_workgroup_size=spec.compute.geometry.num_threads,
+            wavefront_size=spec.compute.geometry.wavefront_size,
+            expected_wmmas=wmmas,
+            expected_barriers=barriers,
+            allow_getpc=quant_type in ("IQ2_S", "IQ2_XXS"),
+        )
+
+    if family is KernelFamily.GroupedForwardPair:
+        if not (
+            isinstance(problem, GroupedForwardPairProblem)
+            and isinstance(spec, GroupedForwardPairKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, GroupedForwardPairProblem) and isinstance( spec, GroupedForwardPairKernelSpec )"
+            )
+        state = DerivedGroupedForwardPairState.from_problem_spec(problem, spec)
+        return _InspectionExpectation(
+            abi=abi,
+            resources=state.physical_plan.resources,
+            flat_workgroup_size=math.prod(spec.geometry.work_group),
+            wavefront_size=state.contract.wavefront_size,
+            expected_wmmas=2 * spec.geometry.macro_tile[0],
+            expected_barriers=8,
+            allow_getpc=quant_type in ("IQ2_S", "IQ2_XXS"),
+        )
+
+    if family is KernelFamily.GroupedBackwardPair:
+        if not (
+            isinstance(problem, GroupedBackwardPairProblem)
+            and isinstance(spec, GroupedBackwardPairKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, GroupedBackwardPairProblem) and isinstance( spec, GroupedBackwardPairKernelSpec )"
+            )
+        state = DerivedGroupedBackwardPairState.from_problem_spec(problem, spec)
+        physical = derive_grouped_backward_pair_physical_plan(state)
+        geometry = spec.compute.geometry
+        policy = spec.projection_policy
+        wmmas = (
+            2
+            * geometry.matrix_instruction[5]
+            * geometry.matrix_instruction[6]
+            * geometry.depth_u
+            // 16
+        )
+        if policy.split_full_tiles:
+            wmmas *= 2
+        barriers = (
+            2
+            + 2 * (not policy.dual_lds)
+            + 2 * policy.split_full_tiles
+            + 2 * policy.pipeline_k
+            + int(
+                quant_type in ("IQ2_S", "IQ2_XXS")
+                and physical.ordinary.lds.codebook_in_lds
+            )
+        )
+        return _InspectionExpectation(
+            abi=abi,
+            resources=physical.ordinary.resources,
+            flat_workgroup_size=geometry.num_threads,
+            wavefront_size=geometry.wavefront_size,
+            expected_wmmas=wmmas,
+            expected_barriers=barriers,
+            allow_getpc=quant_type in ("IQ2_S", "IQ2_XXS"),
+        )
+
+    if family is KernelFamily.BatchedForward:
+        if not (
+            isinstance(problem, BatchedForwardProblem)
+            and isinstance(spec, BatchedForwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, BatchedForwardProblem) and isinstance( spec, BatchedForwardKernelSpec )"
+            )
+        state = DerivedBatchedForwardState.from_problem_spec(problem, spec)
+        return _InspectionExpectation(
+            abi=abi,
+            resources=state.physical.resources,
+            flat_workgroup_size=state.ordinary.num_threads,
+            wavefront_size=state.contract.wavefront_size,
+            expected_wmmas=spec.macro_tile_tokens // 2,
+            expected_barriers=2,
+        )
+
+    if family is KernelFamily.BatchedBackward:
+        if not (
+            isinstance(problem, BatchedBackwardProblem)
+            and isinstance(spec, BatchedBackwardKernelSpec)
+        ):
+            raise InspectionError(
+                "failed requirement: isinstance(problem, BatchedBackwardProblem) and isinstance( spec, BatchedBackwardKernelSpec )"
+            )
+        state = DerivedBatchedBackwardState.from_problem_spec(problem, spec)
+        return _InspectionExpectation(
+            abi=abi,
+            resources=state.physical.resources,
+            flat_workgroup_size=spec.compute.geometry.num_threads,
+            wavefront_size=spec.compute.geometry.wavefront_size,
+            expected_wmmas=_backward_static_wmma_count(state.ordinary),
+            expected_barriers=_backward_static_barrier_count(state.ordinary),
+        )
+
+    raise TypeError(f"unsupported kernel family {family!r}")
 
 
 def inspect_artifact(
@@ -161,8 +397,10 @@ def inspect_artifact(
     expected_wmma_count: int | None = None,
     expected_barrier_count: int | None = None,
 ) -> ArtifactInspection:
+    validate_instance(instance)
     if not code_object.is_file():
         raise InspectionError(f"code object does not exist: {code_object}")
+    expectation = _expectation_for_instance(instance)
     readelf = toolchain.readelf_output(code_object)
     disassembly = toolchain.disassembly_output(code_object)
     elf_metadata = metadata(readelf)
@@ -170,56 +408,50 @@ def inspect_artifact(
     kernel = kernel_metadata(elf_metadata, kernel_name)
     disassembled = instructions(disassembly)
 
-    assert elf_value(readelf, "ABI Version") == "3"
-    assert elf_value(readelf, "Flags").endswith("gfx1151")
-    functions = global_function_symbols(readelf)
-    assert functions == {kernel_name}
-    family = instance.family
-    problem = instance.problem
-    spec = instance.kernel_spec
-    quant_type = instance.problem_type.quant_data_type
-    forward_state = None
-    grouped_state = None
-    backward_state = None
-    batched_backward_state = None
-    batched_forward_state = None
-    if family is KernelFamily.OrdinaryForward:
-        assert isinstance(problem, ProblemSize) and isinstance(spec, ForwardKernelSpec)
-        forward_state = DerivedForwardState.from_problem_spec(problem, quant_type, spec)
-    elif family is KernelFamily.GroupedBackward:
-        assert isinstance(problem, ProblemSize) and isinstance(
-            spec, GroupedBackwardKernelSpec
+    require(
+        elf_value(readelf, "ABI Version") == "3",
+        'failed requirement: elf_value(readelf, "ABI Version") == "3"',
+        error_type=InspectionError,
+    )
+    require(
+        elf_value(readelf, "Flags").endswith("gfx1151"),
+        'failed requirement: elf_value(readelf, "Flags").endswith("gfx1151")',
+        error_type=InspectionError,
+    )
+    require(
+        global_function_symbols(readelf) == {kernel_name},
+        "failed requirement: global_function_symbols(readelf) == {kernel_name}",
+        error_type=InspectionError,
+    )
+
+    resources = expectation.resources
+    expected_metadata = {
+        ".kernarg_segment_size": expectation.abi.segment_size,
+        ".kernarg_segment_align": expectation.abi.segment_alignment,
+        ".group_segment_fixed_size": resources.lds_bytes,
+        ".private_segment_fixed_size": resources.private_bytes,
+        ".max_flat_workgroup_size": expectation.flat_workgroup_size,
+        ".wavefront_size": expectation.wavefront_size,
+        ".vgpr_count": resources.vgprs,
+        ".sgpr_count": resources.sgprs,
+        ".vgpr_spill_count": resources.vgpr_spills,
+        ".sgpr_spill_count": resources.sgpr_spills,
+    }
+    for field, value in expected_metadata.items():
+        require(
+            kernel.get(field) == value,
+            "failed requirement: kernel.get(field) == value",
+            error_type=InspectionError,
         )
-        grouped_state = DerivedGroupedBackwardState.from_problem_spec(
-            problem, quant_type, spec
-        )
-    elif family is KernelFamily.OrdinaryBackward:
-        assert isinstance(problem, ProblemSize) and isinstance(spec, BackwardKernelSpec)
-        backward_state = DerivedBackwardState.from_problem_spec(
-            problem, quant_type, spec
-        )
-    elif family is KernelFamily.BatchedBackward:
-        assert isinstance(problem, BatchedBackwardProblem) and isinstance(
-            spec, BatchedBackwardKernelSpec
-        )
-        batched_backward_state = DerivedBatchedBackwardState.from_problem_spec(
-            problem, spec
-        )
-    elif family is KernelFamily.BatchedForward:
-        assert isinstance(problem, BatchedForwardProblem) and isinstance(
-            spec, BatchedForwardKernelSpec
-        )
-        batched_forward_state = DerivedBatchedForwardState.from_problem_spec(
-            problem, spec
-        )
-    _validate_metadata(
-        kernel,
-        family,
-        forward_state=forward_state,
-        backward_state=backward_state,
-        grouped_backward_state=grouped_state,
-        batched_backward_state=batched_backward_state,
-        batched_forward_state=batched_forward_state,
+    require(
+        kernel.get(".uses_dynamic_stack", False) is False,
+        'failed requirement: kernel.get(".uses_dynamic_stack", False) is False',
+        error_type=InspectionError,
+    )
+    require(
+        metadata_arguments(kernel) == expectation.abi.metadata_arguments,
+        "failed requirement: metadata_arguments(kernel) == expectation.abi.metadata_arguments",
+        error_type=InspectionError,
     )
 
     mnemonics = tuple(instruction.split(None, 1)[0] for instruction in disassembled)
@@ -233,7 +465,6 @@ def inspect_artifact(
         mnemonic.startswith("v_") and not mnemonic.startswith("v_wmma_")
         for mnemonic in mnemonics
     )
-    valu_operation_count = valu_issue_count + vopd_count
     vmem_count = sum(
         mnemonic.startswith(("global_", "flat_", "buffer_", "scratch_"))
         and mnemonic != "buffer_gl0_inv"
@@ -244,84 +475,61 @@ def inspect_artifact(
     clause_count = mnemonics.count("s_clause")
     delay_alu_count = mnemonics.count("s_delay_alu")
     buffer_gl0_inv_count = mnemonics.count("buffer_gl0_inv")
-    expected_wmmas = expected_wmma_count
-    if expected_wmmas is None:
-        if batched_backward_state is not None:
-            expected_wmmas = _backward_static_wmma_count(
-                batched_backward_state.ordinary
-            )
-        elif batched_forward_state is not None:
-            expected_wmmas = batched_forward_state.spec.macro_tile_tokens // 2
-        elif forward_state is not None:
-            expected_wmmas = forward_static_wmma_count(forward_state)
-        elif backward_state is not None or grouped_state is not None:
-            primary_state = (
-                grouped_state.primary if grouped_state is not None else backward_state
-            )
-            if primary_state is None:
-                raise TypeError("backward inspection requires derived state")
-            expected_wmmas = _backward_static_wmma_count(primary_state)
-            if grouped_state is not None and grouped_state.secondary is not None:
-                expected_wmmas += _backward_static_wmma_count(grouped_state.secondary)
-    assert wmma_count == expected_wmmas
-    expected_barriers = expected_barrier_count
-    if expected_barriers is None:
-        if batched_backward_state is not None:
-            expected_barriers = _backward_static_barrier_count(
-                batched_backward_state.ordinary
-            )
-        elif batched_forward_state is not None:
-            expected_barriers = 2
-        elif forward_state is not None:
-            physical = forward_state.physical_plan
-            expected_barriers = (
-                4
-                if isinstance(
-                    physical,
-                    (
-                        Q6StructuredPhysicalPlan,
-                        DecodedWeightLdsPhysicalPlan,
-                        Packed3BitTiledLdsPhysicalPlan,
-                        Q3FullWeightTiledLdsPhysicalPlan,
-                    ),
-                )
-                else 2 * forward_state.kernel_spec.geometry.depth_u // 32
-                if isinstance(physical, SignedInt8WaveNTiledLdsPhysicalPlan)
-                else 2
-                if isinstance(physical, SignedInt8SmallMTiledLdsPhysicalPlan)
-                else 0
-            )
-        elif backward_state is not None or grouped_state is not None:
-            primary_state = (
-                grouped_state.primary if grouped_state is not None else backward_state
-            )
-            if primary_state is None:
-                raise TypeError("backward inspection requires derived state")
-            expected_barriers = _backward_static_barrier_count(primary_state)
-            if grouped_state is not None and grouped_state.secondary is not None:
-                expected_barriers += _backward_static_barrier_count(
-                    grouped_state.secondary
-                )
-            if quant_type == "IQ2_S":
-                expected_barriers += 1
-    assert barrier_count == expected_barriers
-    assert not any(mnemonic.startswith("scratch_") for mnemonic in mnemonics)
+
+    expected_wmmas = (
+        expectation.expected_wmmas
+        if expected_wmma_count is None
+        else expected_wmma_count
+    )
+    expected_barriers = (
+        expectation.expected_barriers
+        if expected_barrier_count is None
+        else expected_barrier_count
+    )
+    require(
+        wmma_count == expected_wmmas,
+        "failed requirement: wmma_count == expected_wmmas",
+        error_type=InspectionError,
+    )
+    require(
+        barrier_count == expected_barriers,
+        "failed requirement: barrier_count == expected_barriers",
+        error_type=InspectionError,
+    )
+    require(
+        not any(mnemonic.startswith("scratch_") for mnemonic in mnemonics),
+        'failed requirement: not any(mnemonic.startswith("scratch_") for mnemonic in mnemonics)',
+        error_type=InspectionError,
+    )
+
     call_mnemonics = {
         mnemonic
         for mnemonic in mnemonics
         if "call" in mnemonic
         or mnemonic in {"s_getpc_b64", "s_setpc_b64", "s_swappc_b64"}
     }
-    if quant_type == "IQ2_S" and "s_getpc_b64" in call_mnemonics:
-        call_mnemonics.remove("s_getpc_b64")
-    assert not call_mnemonics
+    if expectation.allow_getpc:
+        call_mnemonics.discard("s_getpc_b64")
+    require(
+        not call_mnemonics,
+        "failed requirement: not call_mnemonics",
+        error_type=InspectionError,
+    )
 
     max_vgpr = max_register_index(disassembly, "v")
     max_sgpr = max_register_index(disassembly, "s")
     vgpr_count = integer(kernel, ".vgpr_count")
     sgpr_count = integer(kernel, ".sgpr_count")
-    assert max_vgpr < vgpr_count
-    assert max_sgpr < sgpr_count
+    require(
+        max_vgpr < vgpr_count,
+        "failed requirement: max_vgpr < vgpr_count",
+        error_type=InspectionError,
+    )
+    require(
+        max_sgpr < sgpr_count,
+        "failed requirement: max_sgpr < sgpr_count",
+        error_type=InspectionError,
+    )
 
     return ArtifactInspection(
         kernel_name=kernel_name,
@@ -341,7 +549,7 @@ def inspect_artifact(
         wmma_count=wmma_count,
         barrier_count=barrier_count,
         valu_issue_count=valu_issue_count,
-        valu_operation_count=valu_operation_count,
+        valu_operation_count=valu_issue_count + vopd_count,
         vopd_count=vopd_count,
         vmem_count=vmem_count,
         lds_count=lds_count,
@@ -370,156 +578,6 @@ def kernel_metadata(metadata: Mapping[str, Any], kernel_name: str) -> Mapping[st
     if not isinstance(kernel, Mapping) or kernel.get(".name") != kernel_name:
         raise InspectionError("metadata kernel name does not match KernelSpecKey")
     return kernel
-
-
-def _validate_metadata(
-    kernel: Mapping[str, Any],
-    family: KernelFamily,
-    *,
-    forward_state: DerivedForwardState | None,
-    backward_state: DerivedBackwardState | None,
-    grouped_backward_state: DerivedGroupedBackwardState | None,
-    batched_backward_state: DerivedBatchedBackwardState | None,
-    batched_forward_state: DerivedBatchedForwardState | None,
-) -> None:
-    if family is KernelFamily.BatchedBackward:
-        if batched_backward_state is None:
-            raise TypeError("batched backward metadata requires derived state")
-        _validate_batched_backward_metadata(kernel, batched_backward_state)
-        return
-    if family is KernelFamily.BatchedForward:
-        if batched_forward_state is None:
-            raise TypeError("batched forward metadata requires derived state")
-        _validate_batched_forward_metadata(kernel, batched_forward_state)
-        return
-    if forward_state is not None:
-        _validate_forward_metadata(kernel, forward_state)
-        return
-    if grouped_backward_state is not None:
-        _validate_grouped_backward_metadata(kernel, grouped_backward_state)
-        return
-    if backward_state is None:
-        raise TypeError("backward metadata requires derived state")
-    physical = derive_backward_physical_plan(backward_state)
-    expected = {
-        ".kernarg_segment_size": DENSE_BWD_ABI.segment_size,
-        ".kernarg_segment_align": DENSE_BWD_ABI.segment_alignment,
-        ".group_segment_fixed_size": physical.resources.lds_bytes,
-        ".private_segment_fixed_size": physical.resources.private_bytes,
-        ".max_flat_workgroup_size": backward_state.spec.geometry.num_threads,
-        ".wavefront_size": backward_state.spec.geometry.wavefront_size,
-        ".vgpr_count": physical.resources.vgprs,
-        ".sgpr_count": physical.resources.sgprs,
-        ".vgpr_spill_count": physical.resources.vgpr_spills,
-        ".sgpr_spill_count": physical.resources.sgpr_spills,
-    }
-    for field, value in expected.items():
-        actual = kernel.get(field)
-        assert actual == value
-    assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == DENSE_BWD_ABI.metadata_arguments
-
-
-def _validate_batched_backward_metadata(
-    kernel: Mapping[str, Any],
-    state: DerivedBatchedBackwardState,
-) -> None:
-    resources = state.physical.resources
-    geometry = state.spec.compute.geometry
-    expected = {
-        ".kernarg_segment_size": BATCHED_BWD_ABI.segment_size,
-        ".kernarg_segment_align": BATCHED_BWD_ABI.segment_alignment,
-        ".group_segment_fixed_size": resources.lds_bytes,
-        ".private_segment_fixed_size": resources.private_bytes,
-        ".max_flat_workgroup_size": geometry.num_threads,
-        ".wavefront_size": geometry.wavefront_size,
-        ".vgpr_count": resources.vgprs,
-        ".sgpr_count": resources.sgprs,
-        ".vgpr_spill_count": resources.vgpr_spills,
-        ".sgpr_spill_count": resources.sgpr_spills,
-    }
-    for field, value in expected.items():
-        actual = kernel.get(field)
-        assert actual == value
-    assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == BATCHED_BWD_ABI.metadata_arguments
-
-
-def _validate_grouped_backward_metadata(
-    kernel: Mapping[str, Any],
-    state: DerivedGroupedBackwardState,
-) -> None:
-    physical = derive_grouped_backward_physical_plan(state)
-    expected = {
-        ".kernarg_segment_size": GROUPED_BWD_ABI.segment_size,
-        ".kernarg_segment_align": GROUPED_BWD_ABI.segment_alignment,
-        ".group_segment_fixed_size": physical.primary.resources.lds_bytes,
-        ".private_segment_fixed_size": physical.primary.resources.private_bytes,
-        ".max_flat_workgroup_size": state.spec.compute.geometry.num_threads,
-        ".wavefront_size": state.spec.compute.geometry.wavefront_size,
-        ".vgpr_count": physical.primary.resources.vgprs,
-        ".sgpr_count": physical.primary.resources.sgprs,
-        ".vgpr_spill_count": physical.primary.resources.vgpr_spills,
-        ".sgpr_spill_count": physical.primary.resources.sgpr_spills,
-    }
-    for field, value in expected.items():
-        actual = kernel.get(field)
-        assert actual == value
-    assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == GROUPED_BWD_ABI.metadata_arguments
-
-
-def _validate_forward_metadata(
-    kernel: Mapping[str, Any],
-    state: DerivedForwardState,
-) -> None:
-    kernel_spec = state.kernel_spec
-    resources = state.resources
-    expected = {
-        ".kernarg_segment_size": DENSE_FWD_ABI.segment_size,
-        ".kernarg_segment_align": DENSE_FWD_ABI.segment_alignment,
-        ".group_segment_fixed_size": resources.lds_bytes,
-        ".private_segment_fixed_size": resources.private_bytes,
-        ".max_flat_workgroup_size": (
-            kernel_spec.geometry.work_group[0]
-            * kernel_spec.geometry.work_group[1]
-            * kernel_spec.geometry.work_group[2]
-        ),
-        ".wavefront_size": state.contract.wavefront_size,
-        ".vgpr_count": resources.vgprs,
-        ".sgpr_count": resources.sgprs,
-        ".vgpr_spill_count": resources.vgpr_spills,
-        ".sgpr_spill_count": resources.sgpr_spills,
-    }
-    for field, value in expected.items():
-        actual = kernel.get(field)
-        assert actual == value
-    assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == DENSE_FWD_ABI.metadata_arguments
-
-
-def _validate_batched_forward_metadata(
-    kernel: Mapping[str, Any],
-    state: DerivedBatchedForwardState,
-) -> None:
-    resources = state.physical.resources
-    expected = {
-        ".kernarg_segment_size": BATCHED_FWD_ABI.segment_size,
-        ".kernarg_segment_align": BATCHED_FWD_ABI.segment_alignment,
-        ".group_segment_fixed_size": resources.lds_bytes,
-        ".private_segment_fixed_size": resources.private_bytes,
-        ".max_flat_workgroup_size": state.ordinary.num_threads,
-        ".wavefront_size": state.contract.wavefront_size,
-        ".vgpr_count": resources.vgprs,
-        ".sgpr_count": resources.sgprs,
-        ".vgpr_spill_count": resources.vgpr_spills,
-        ".sgpr_spill_count": resources.sgpr_spills,
-    }
-    for field, value in expected.items():
-        actual = kernel.get(field)
-        assert actual == value
-    assert kernel.get(".uses_dynamic_stack", False) is False
-    assert metadata_arguments(kernel) == BATCHED_FWD_ABI.metadata_arguments
 
 
 def metadata_arguments(

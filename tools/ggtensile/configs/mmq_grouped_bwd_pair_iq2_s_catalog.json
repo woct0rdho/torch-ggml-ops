@@ -46,7 +46,6 @@
           "LdsBuffering": "Single",
           "PrefetchActivation": true,
           "InterleaveWmmaWaits": true,
-          "PrefetchPackedWeight": true,
           "PrefetchNextPackedWeight": true,
           "PackedLoadGrouping": "PerLane"
         },
@@ -60,7 +59,6 @@
         "SplitFullTiles": true,
         "PointerMode": "Direct",
         "ReadConcurrency": "Concurrent",
-        "ActivationPrefetch": true,
         "PipelineK": true
       },
       "Ownership": {

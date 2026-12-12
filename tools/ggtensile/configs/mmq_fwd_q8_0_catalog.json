@@ -54,20 +54,13 @@
         "AddressHoist": "HipTile",
         "LdsLayout": "Canonical",
         "LdsPadA": 0,
-        "LdsPadB": 0,
-        "LdsBlockSizePerPad": 64
+        "LdsPadB": 0
       },
       "Decode": {
         "MetadataConversion": "Float16DToFloat32"
       },
       "Staging": {
-        "PrefetchGlobalRead": "SingleStage",
-        "PrefetchLocalRead": "SingleStage",
-        "LdsBuffering": "Single",
-        "ClusterLocalRead": "Disabled",
-        "ScheduleGlobalRead": "Default",
-        "ScheduleLocalWrite": "Default",
-        "ScheduleIterAlg": "DependencyOrdered"
+        "PrefetchGlobalRead": "SingleStage"
       },
       "DataMovement": {
         "PayloadGlobalReadVectorWidth": 16,
@@ -109,20 +102,13 @@
         "AddressHoist": "CompactDepth32WeightRows",
         "LdsLayout": "Canonical",
         "LdsPadA": 0,
-        "LdsPadB": 0,
-        "LdsBlockSizePerPad": 64
+        "LdsPadB": 0
       },
       "Decode": {
         "MetadataConversion": "Float16DToFloat32"
       },
       "Staging": {
-        "PrefetchGlobalRead": "SingleStage",
-        "PrefetchLocalRead": "SingleStage",
-        "LdsBuffering": "Single",
-        "ClusterLocalRead": "Disabled",
-        "ScheduleGlobalRead": "Default",
-        "ScheduleLocalWrite": "Default",
-        "ScheduleIterAlg": "DependencyOrdered"
+        "PrefetchGlobalRead": "SingleStage"
       },
       "DataMovement": {
         "PayloadGlobalReadVectorWidth": 16,
@@ -164,20 +150,13 @@
         "AddressHoist": "SmallMTile",
         "LdsLayout": "Canonical",
         "LdsPadA": 0,
-        "LdsPadB": 0,
-        "LdsBlockSizePerPad": 64
+        "LdsPadB": 0
       },
       "Decode": {
         "MetadataConversion": "Float16DToFloat32"
       },
       "Staging": {
-        "PrefetchGlobalRead": "SingleStage",
-        "PrefetchLocalRead": "SingleStage",
-        "LdsBuffering": "Single",
-        "ClusterLocalRead": "Disabled",
-        "ScheduleGlobalRead": "Default",
-        "ScheduleLocalWrite": "Default",
-        "ScheduleIterAlg": "DependencyOrdered"
+        "PrefetchGlobalRead": "SingleStage"
       },
       "DataMovement": {
         "PayloadGlobalReadVectorWidth": 16,
@@ -219,20 +198,13 @@
         "AddressHoist": "SmallMTile",
         "LdsLayout": "Canonical",
         "LdsPadA": 0,
-        "LdsPadB": 0,
-        "LdsBlockSizePerPad": 64
+        "LdsPadB": 0
       },
       "Decode": {
         "MetadataConversion": "Float16DToFloat32"
       },
       "Staging": {
-        "PrefetchGlobalRead": "SingleStage",
-        "PrefetchLocalRead": "SingleStage",
-        "LdsBuffering": "Single",
-        "ClusterLocalRead": "Disabled",
-        "ScheduleGlobalRead": "Default",
-        "ScheduleLocalWrite": "Default",
-        "ScheduleIterAlg": "DependencyOrdered"
+        "PrefetchGlobalRead": "SingleStage"
       },
       "DataMovement": {
         "PayloadGlobalReadVectorWidth": 16,

@@ -5,10 +5,7 @@ import json
 from dataclasses import dataclass
 from enum import Enum
 
-from tools.quant_formats import (
-    GGTENSILE_FORWARD_FORMATS,
-    GGTENSILE_GROUPED_FORMATS,
-)
+from tools.quant_formats import ALL_QUANT_FORMATS
 
 from .schema import SchemaError, integer_tuple, strict_mapping, string
 
@@ -80,13 +77,17 @@ class KernelTarget:
 GFX1151_TARGET = KernelTarget((11, 5, 1), 32, MatrixInstructionSet.WmmaV1, 5)
 
 
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def canonical_text(value: object) -> str:
     """Return the canonical JSON text shared by identity and candidate keys."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
 def _canonical_digest(value: object) -> str:
-    return hashlib.sha256(canonical_text(value).encode("utf-8")).hexdigest()
+    return sha256_hex(canonical_text(value).encode("utf-8"))
 
 
 def exact_key_hash(value: object, *, prefix: str = "ggsol") -> str:
@@ -110,20 +111,7 @@ def problem_type_mapping(
 ) -> dict[str, object]:
     if quant_data_type not in _FAMILY_QUANT_TYPES[family]:
         raise ValueError(f"{family.value} does not implement {quant_data_type!r}")
-    formats = (
-        GGTENSILE_GROUPED_FORMATS
-        if family
-        in {
-            KernelFamily.GroupedForward,
-            KernelFamily.GroupedForwardPair,
-        }
-        else (
-            GGTENSILE_FORWARD_FORMATS
-            if family.is_forward
-            else GGTENSILE_GROUPED_FORMATS
-        )
-    )
-    quant = formats[quant_data_type]
+    quant = ALL_QUANT_FORMATS[quant_data_type]
     mapping: dict[str, object] = {
         "QuantDataType": quant_data_type,
         "DataTypeA": "Q8_1" if family.is_forward else "BFloat16",

@@ -1,6 +1,6 @@
 """Typed contract and derived state for batched Q8_0 backward."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from tools.quant_formats import GGTENSILE_GROUPED_FORMATS
 from tools.work_group_mapping import (
@@ -8,42 +8,85 @@ from tools.work_group_mapping import (
     mapped_m_tile_count,
 )
 
-from .batched_mmq_bwd_model import BatchedBackwardProblem
-from .batched_mmq_bwd_physical import (
-    BatchedBackwardPhysicalPlan,
-    derive_batched_backward_physical_plan,
-)
-from .mmq_bwd_physical import derive_backward_physical_plan
+from .mmq_bwd_physical import BackwardPhysicalPlan, derive_backward_physical_plan
 from .mmq_bwd_spec import (
     BackwardKernelSpec,
     BackwardProblemContract,
     DerivedBackwardState,
     backward_mechanism_contract,
 )
-from .model import ProblemSize
-from .schema import strict_mapping, string
+from .model import BatchedBackwardProblem, ProblemSize
+from .physical_resources import GFX1151_RESOURCE_CAPACITY, PhysicalResourceUsage
+from .schema import require, strict_mapping, string
+
+
+@dataclass(frozen=True)
+class BatchedBackwardScalarPlan:
+    group_byte_offset: int
+
+
+@dataclass(frozen=True)
+class BatchedBackwardPhysicalPlan:
+    ordinary: BackwardPhysicalPlan
+    resources: PhysicalResourceUsage
+    scalar: BatchedBackwardScalarPlan
+
+
+def derive_batched_backward_physical_plan(
+    ordinary: BackwardPhysicalPlan,
+) -> BatchedBackwardPhysicalPlan:
+    group_byte_offset = (ordinary.registers.total_sgprs + 1) // 2 * 2
+    total_sgprs = group_byte_offset + 2
+    require(
+        total_sgprs <= GFX1151_RESOURCE_CAPACITY.max_sgprs,
+        "failed requirement: total_sgprs <= GFX1151_RESOURCE_CAPACITY.max_sgprs",
+    )
+    registers = replace(ordinary.registers, total_sgprs=total_sgprs)
+    resources = replace(ordinary.resources, sgprs=total_sgprs)
+    batched_ordinary = replace(ordinary, registers=registers, resources=resources)
+    return BatchedBackwardPhysicalPlan(
+        ordinary=batched_ordinary,
+        resources=resources,
+        scalar=BatchedBackwardScalarPlan(group_byte_offset),
+    )
+
 
 _U32_MAX = 0xFFFFFFFF
 
 
 def validate_batched_backward_problem(problem: BatchedBackwardProblem) -> None:
-    assert problem.quant_data_type == "Q8_0"
+    require(
+        problem.quant_data_type == "Q8_0",
+        'failed requirement: problem.quant_data_type == "Q8_0"',
+    )
     for value in (
         problem.tokens,
         problem.out_features,
         problem.in_features,
     ):
-        assert 0 < value <= _U32_MAX
-    assert problem.groups == 8
+        require(0 < value <= _U32_MAX, "failed requirement: 0 < value <= _U32_MAX")
+    require(
+        1 <= problem.groups <= 65535,
+        "failed requirement: 1 <= problem.groups <= 65535",
+    )
     quant = GGTENSILE_GROUPED_FORMATS["Q8_0"]
-    assert problem.in_features % quant.block_values == 0
-    assert problem.out_features % 16 == 0
+    require(
+        problem.in_features % quant.block_values == 0,
+        "failed requirement: problem.in_features % quant.block_values == 0",
+    )
+    require(
+        problem.out_features % 16 == 0,
+        "failed requirement: problem.out_features % 16 == 0",
+    )
     byte_counts = (
         problem.bytes_per_group,
         problem.tokens * problem.groups * problem.out_features * 2,
         problem.tokens * problem.groups * problem.in_features * 2,
     )
-    assert all(value <= _U32_MAX for value in byte_counts)
+    require(
+        all(value <= _U32_MAX for value in byte_counts),
+        "failed requirement: all(value <= _U32_MAX for value in byte_counts)",
+    )
 
 
 @dataclass(frozen=True)
@@ -89,9 +132,6 @@ class BatchedBackwardKernelSpec:
     compute: BackwardKernelSpec
     work_group_order: str
     store_schedule: str
-    group_axis: str
-    row_layout: str
-    packed_weight_layout: str
 
     @classmethod
     def from_mapping(cls, value: object):
@@ -103,14 +143,7 @@ class BatchedBackwardKernelSpec:
         addressing = strict_mapping(
             item["Addressing"],
             "Addressing",
-            frozenset(
-                {
-                    "WorkGroupOrder",
-                    "GroupAxis",
-                    "RowLayout",
-                    "PackedWeightLayout",
-                }
-            ),
+            frozenset({"WorkGroupOrder"}),
         )
         epilogue = strict_mapping(
             item["Epilogue"], "Epilogue", frozenset({"StoreSchedule"})
@@ -119,21 +152,13 @@ class BatchedBackwardKernelSpec:
             BackwardKernelSpec.from_mapping(item["Compute"], "Q8_0"),
             string(addressing, "WorkGroupOrder"),
             string(epilogue, "StoreSchedule"),
-            string(addressing, "GroupAxis"),
-            string(addressing, "RowLayout"),
-            string(addressing, "PackedWeightLayout"),
         )
 
     def to_mapping(self) -> dict[str, object]:
         return {
             "Compute": self.compute.to_mapping("Q8_0"),
             "Epilogue": {"StoreSchedule": self.store_schedule},
-            "Addressing": {
-                "WorkGroupOrder": self.work_group_order,
-                "GroupAxis": self.group_axis,
-                "RowLayout": self.row_layout,
-                "PackedWeightLayout": self.packed_weight_layout,
-            },
+            "Addressing": {"WorkGroupOrder": self.work_group_order},
         }
 
 
@@ -151,8 +176,8 @@ class DerivedBatchedBackwardState:
         problem: BatchedBackwardProblem,
         spec: BatchedBackwardKernelSpec,
     ) -> "DerivedBatchedBackwardState":
-        # Local import: it imports this spec module at module scope.
-        from .batched_mmq_bwd_validation import validate_batched_backward_solution
+        # Local import: validation imports this spec module at module scope.
+        from .validation import validate_batched_backward_solution
 
         validate_batched_backward_solution(problem, spec)
         contract = BatchedBackwardProblemContract.for_problem(problem)

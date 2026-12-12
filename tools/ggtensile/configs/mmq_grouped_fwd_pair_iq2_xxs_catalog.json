@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -46,15 +41,7 @@
         "DepthU": 128
       },
       "Lowering": {
-        "WeightStaging": "ParityGridHalfWeightLds",
-        "RouteOwnership": "SerialRoutes",
-        "ActivationStaging": "AggregateRowsTiledLinear"
-      },
-      "Projection": {
-        "Interleave": "Interleaved"
-      },
-      "Decode": {
-        "FusedGridSelector": true
+        "RouteOwnership": "SerialRoutes"
       }
     },
     {
@@ -68,11 +55,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -82,15 +64,7 @@
         "DepthU": 128
       },
       "Lowering": {
-        "WeightStaging": "ParityGridHalfWeightLds",
-        "RouteOwnership": "SerialRoutes",
-        "ActivationStaging": "AggregateRowsTiledLinear"
-      },
-      "Projection": {
-        "Interleave": "Interleaved"
-      },
-      "Decode": {
-        "FusedGridSelector": true
+        "RouteOwnership": "SerialRoutes"
       }
     }
   ],

@@ -47,7 +47,6 @@
           "LdsBuffering": "Single",
           "PrefetchActivation": true,
           "InterleaveWmmaWaits": true,
-          "PrefetchPackedWeight": true,
           "PrefetchNextPackedWeight": true,
           "PackedLoadGrouping": "PerLane"
         },
@@ -61,7 +60,6 @@
         "SplitFullTiles": true,
         "PointerMode": "Direct",
         "ReadConcurrency": "Concurrent",
-        "ActivationPrefetch": true,
         "PipelineK": true
       },
       "Ownership": {
@@ -95,7 +93,6 @@
           "LdsBuffering": "Single",
           "PrefetchActivation": true,
           "InterleaveWmmaWaits": false,
-          "PrefetchPackedWeight": true,
           "PrefetchNextPackedWeight": false,
           "PackedLoadGrouping": "PerLane"
         },
@@ -109,7 +106,6 @@
         "SplitFullTiles": true,
         "PointerMode": "Direct",
         "ReadConcurrency": "Concurrent",
-        "ActivationPrefetch": true,
         "PipelineK": false
       },
       "Ownership": {
@@ -143,7 +139,6 @@
           "LdsBuffering": "Single",
           "PrefetchActivation": true,
           "InterleaveWmmaWaits": false,
-          "PrefetchPackedWeight": true,
           "PrefetchNextPackedWeight": false,
           "PackedLoadGrouping": "PerLane"
         },
@@ -157,7 +152,6 @@
         "SplitFullTiles": true,
         "PointerMode": "Direct",
         "ReadConcurrency": "OverlapSecond",
-        "ActivationPrefetch": true,
         "PipelineK": false
       },
       "Ownership": {

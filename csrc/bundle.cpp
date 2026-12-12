@@ -496,24 +496,13 @@ void launch_grouped_pair_forward_row_tasks(
         const std::int32_t * task_row_starts,
         const std::int32_t * task_row_ends,
         int task_capacity,
-        int num_experts,
         int rows,
-        int out_features,
-        int in_features,
         std::int64_t bytes_per_expert,
         hipStream_t stream) {
-    unsigned int num_experts_value = static_cast<unsigned int>(num_experts);
-    unsigned int nrows_weight = static_cast<unsigned int>(out_features);
-    unsigned int nrows_activation = static_cast<unsigned int>(rows);
-    unsigned int blocks_per_weight_row =
-        static_cast<unsigned int>(in_features / 256);
-    std::uint64_t bytes_value = static_cast<std::uint64_t>(bytes_per_expert);
     void * arguments[]{
         &first_packed_weight, &second_packed_weight, &activations,
         &first_output, &second_output, &task_count, &task_experts,
-        &task_row_starts, &task_row_ends, &num_experts_value,
-        &nrows_weight, &nrows_activation, &blocks_per_weight_row,
-        &bytes_value,
+        &task_row_starts, &task_row_ends, &rows, &bytes_per_expert,
     };
     launch_mmq_record(
         record, static_cast<unsigned int>(task_capacity), stream, arguments);

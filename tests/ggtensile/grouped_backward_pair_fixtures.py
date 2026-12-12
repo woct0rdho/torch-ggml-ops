@@ -55,7 +55,6 @@ def _policy(
     split_full_tiles: bool = False,
     pointer_mode: PairPointerMode = PairPointerMode.Swapped,
     read_concurrency: PairReadConcurrency = PairReadConcurrency.Serial,
-    activation_prefetch: bool = False,
     pipeline_k: bool = False,
 ) -> GroupedBackwardPairProjectionPolicy:
     return GroupedBackwardPairProjectionPolicy(
@@ -64,7 +63,6 @@ def _policy(
         split_full_tiles,
         pointer_mode,
         read_concurrency,
-        activation_prefetch,
         pipeline_k,
     )
 
@@ -77,22 +75,16 @@ _DIRECT = _policy(split_full_tiles=True, pointer_mode=PairPointerMode.Direct)
 _CONCURRENT = _policy(
     split_full_tiles=True, read_concurrency=PairReadConcurrency.Concurrent
 )
-_CONCURRENT_PREFETCH = _policy(
-    split_full_tiles=True,
-    read_concurrency=PairReadConcurrency.Concurrent,
-    activation_prefetch=True,
-)
+_CONCURRENT_PREFETCH = _CONCURRENT
 _DIRECT_PREFETCH = _policy(
     split_full_tiles=True,
     pointer_mode=PairPointerMode.Direct,
     read_concurrency=PairReadConcurrency.Concurrent,
-    activation_prefetch=True,
 )
 _K_PIPELINE = _policy(
     split_full_tiles=True,
     pointer_mode=PairPointerMode.Direct,
     read_concurrency=PairReadConcurrency.Concurrent,
-    activation_prefetch=True,
     pipeline_k=True,
 )
 

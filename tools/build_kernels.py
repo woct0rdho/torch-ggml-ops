@@ -31,7 +31,7 @@ from tools.bundle_codegen import (
     render_bundle_header,
     render_python_records,
 )
-from tools.ggtensile.family_registry import writer_for_instance
+from tools.ggtensile.family_registry import emission_plan_for_instance
 from tools.ggtensile.toolchain import Toolchain
 from tools.hip_runtime import ARCH, build_kernel_dir, package_kernel_dir
 from tools.hip_wrapper_codegen import (
@@ -209,10 +209,12 @@ def _compile_artifact(
             toolchain.link(tmp_obj, tmp_hsaco)
         image = verify_code_object(tmp_hsaco, artifact.symbol, toolchain.readelf)
         tmp_hsaco.replace(destination)
-        _meta_path(dest_dir, artifact.symbol).write_text(
+        tmp_meta = tmp_dir / f"{artifact.symbol}.meta.json"
+        tmp_meta.write_text(
             json.dumps({"symbol": artifact.symbol, "key": cache_key}) + "\n",
             encoding="utf-8",
         )
+        tmp_meta.replace(_meta_path(dest_dir, artifact.symbol))
         return image
 
 
@@ -244,9 +246,7 @@ def _prepare_tasks(
                 artifact.symbol, source_text, hipcc_version, header_digests[family]
             )
         else:
-            asm_text = writer_for_instance(
-                artifact.ggtensile_instance, toolchain
-            ).source()
+            asm_text = emission_plan_for_instance(artifact.ggtensile_instance).render()
             source_path = None
             if write_sources:
                 source_path = SOURCE_DIR / f"{artifact.symbol}.s"
@@ -341,16 +341,21 @@ def _check(
             f"extra={sorted(actual_pkg - expected_pkg)[:5]}"
         )
 
+    public_symbols = {artifact.symbol for artifact in public_artifacts}
     for artifact, _, key in tasks:
-        if target == "all":
-            if not _is_cached(CACHE_DIR, artifact.symbol, key):
-                problems.append(f"cache stale or missing for {artifact.symbol}")
-        else:
-            path = pkg_dir / artifact.filename
-            if not path.is_file():
+        if not _is_cached(CACHE_DIR, artifact.symbol, key):
+            problems.append(f"cache stale or missing for {artifact.symbol}")
+        if artifact.symbol in public_symbols:
+            pkg_path = pkg_dir / artifact.filename
+            cache_path = CACHE_DIR / artifact.filename
+            if not pkg_path.is_file():
                 problems.append(f"missing public artifact {artifact.filename}")
             else:
-                verify_code_object(path, artifact.symbol, readelf)
+                pkg_bytes = verify_code_object(pkg_path, artifact.symbol, readelf)
+                if cache_path.is_file() and pkg_bytes != cache_path.read_bytes():
+                    problems.append(
+                        f"public artifact {artifact.filename} differs from cache"
+                    )
 
     if problems:
         raise SystemExit("kernel bundle check failed:\n  " + "\n  ".join(problems))

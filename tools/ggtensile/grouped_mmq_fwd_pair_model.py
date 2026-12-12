@@ -1,41 +1,7 @@
 """Strict identities for paired grouped forward paths."""
 
-from __future__ import annotations
-
 from dataclasses import dataclass
 from enum import Enum
-
-
-class GroupedPairWeightStaging(str, Enum):
-    GridHalfWeightLds = "GridHalfWeightLds"
-    ParityGridHalfWeightLds = "ParityGridHalfWeightLds"
-    SignedThreeBitHalfWeightLds = "SignedThreeBitHalfWeightLds"
-
-
-class GroupedPairProjectionInterleave(str, Enum):
-    Interleaved = "Interleaved"
-
-
-@dataclass(frozen=True)
-class GroupedPairFixedDecodePolicy:
-    pass
-
-
-@dataclass(frozen=True)
-class GroupedPairIQ2XXSDecodePolicy:
-    fused_grid_selector: bool
-
-
-@dataclass(frozen=True)
-class GroupedPairQ3DecodePolicy:
-    variable_bitfield_extraction: bool
-
-
-GroupedPairDecodePolicy = (
-    GroupedPairFixedDecodePolicy
-    | GroupedPairIQ2XXSDecodePolicy
-    | GroupedPairQ3DecodePolicy
-)
 
 
 class GroupedPairRouteOwnership(str, Enum):

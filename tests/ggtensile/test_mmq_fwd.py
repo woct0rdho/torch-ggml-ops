@@ -5,12 +5,10 @@ import pytest
 
 from tests.ggtensile.ordinary_forward_fixtures import (
     q3_full_weight_tiled_lds_kernel_spec,
-    q3_hip_tiled_lds_kernel_spec,
     q4_decoded_weight_lds_kernel_spec,
     q5_decoded_weight_lds_kernel_spec,
     q6_structured_kernel_spec,
-    q8_direct_global_kernel_spec,
-    q8_register_tiled_kernel_spec,
+    q8_hip_tiled_lds_kernel_spec,
     q8_small_m_tiled_lds_kernel_spec,
 )
 from tests.ggtensile.support import (
@@ -21,11 +19,11 @@ from tests.ggtensile.support import (
 )
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     instance_hash,
     instance_name,
     mapping_for_instance,
     parse_instance,
-    writer_for_instance,
 )
 from tools.ggtensile.mmq_fwd_spec import (
     DerivedForwardState,
@@ -34,9 +32,8 @@ from tools.ggtensile.mmq_fwd_spec import (
     ForwardProblemContract,
     derive_forward_resource_usage,
 )
-from tools.ggtensile.model import ProblemSize, SchemaError
+from tools.ggtensile.model import ProblemSize
 from tools.ggtensile.physical_resources import HardwareResourceCapacity
-from tools.ggtensile.toolchain import Toolchain
 from tools.ggtensile.validation import validate_instance
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
@@ -53,11 +50,10 @@ def _instance(
 
 def _representatives() -> tuple[tuple[str, ProblemSize, ForwardKernelSpec], ...]:
     return (
-        ("Q3_K", ProblemSize(2048, 2048, 2048), q3_hip_tiled_lds_kernel_spec()),
         (
             "Q3_K",
             ProblemSize(32768, 4096, 2048),
-            q3_full_weight_tiled_lds_kernel_spec(decode_ready_frontier=True),
+            q3_full_weight_tiled_lds_kernel_spec(),
         ),
         (
             "Q4_K",
@@ -66,7 +62,6 @@ def _representatives() -> tuple[tuple[str, ProblemSize, ForwardKernelSpec], ...]
                 epilogue_tiles_ahead=1,
                 epilogue_dependency_width=4,
                 epilogue_priority=0,
-                defer_metadata_reads=True,
             ),
         ),
         (
@@ -84,8 +79,7 @@ def _representatives() -> tuple[tuple[str, ProblemSize, ForwardKernelSpec], ...]
             ProblemSize(128, 248320, 2048),
             q6_structured_kernel_spec(128),
         ),
-        ("Q8_0", ProblemSize(2048, 1024, 4096), q8_direct_global_kernel_spec()),
-        ("Q8_0", ProblemSize(2048, 1024, 4096), q8_register_tiled_kernel_spec()),
+        ("Q8_0", ProblemSize(2048, 1024, 4096), q8_hip_tiled_lds_kernel_spec()),
         ("Q8_0", ProblemSize(64, 129280, 4096), q8_small_m_tiled_lds_kernel_spec(64)),
     )
 
@@ -150,16 +144,15 @@ def test_forward_validation_rejects_incompatible_geometry() -> None:
     geometry = kernel_spec_mapping["Geometry"]
     assert isinstance(geometry, dict)
     geometry["DepthU"] = 15
-    with pytest.raises((SchemaError, AssertionError)):
+    with pytest.raises(ValueError):
         parse_instance(mapping)
 
 
 def test_forward_writer_source_is_available_for_every_catalog_entry() -> None:
-    toolchain = Toolchain.discover()
     for path in sorted(_CONFIG.glob("mmq_fwd_*_catalog.json")):
         catalog = load_catalog(path)
         for entry in catalog.entries:
-            source = writer_for_instance(entry.instance, toolchain).source()
+            source = emission_plan_for_instance(entry.instance).render()
             assert instance_name(entry.instance) in source
             assert ".amdhsa_kernel" in source
 

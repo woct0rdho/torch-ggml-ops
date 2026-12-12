@@ -1,28 +1,214 @@
-"""K128-interleaved paired IQ2_S lowering."""
+"""K128-interleaved IQ2_S half-decode and paired lowering."""
 
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
+from .codebooks import iq2_s_grid_rodata
 from .grouped_mmq_fwd_pair_lowering_common import (
     GroupedForwardPairLoweringContext,
-    GroupedPairK128Mechanics,
+    GroupedK128Mechanics,
+    emit_paired_k128_body,
 )
-from .grouped_mmq_fwd_pair_model import GroupedPairRouteOwnership
 from .grouped_mmq_fwd_pair_physical import (
-    GroupedIQ2SPairHalfLdsLayout,
-    GroupedIQ2SPairPhysicalPlan,
+    GroupedPairCodebookVectorRegisterPlan,
+    GroupedPairHalfLdsLayout,
+    GroupedPairPhysicalPlan,
 )
-from .grouped_mmq_fwd_pair_route import (
-    GroupedPairRouteEmitter,
-    GroupedPairRowTaskEmitter,
-)
-from .iq2_s_grid import iq2_s_grid_rodata
-from .kernel_writer_assembly import (
-    Assembly,
-    LoweringResult,
-    emit_bf16_rne,
-    emit_kernel_trailer,
-)
+from .kernel_writer_assembly import Assembly, LoweringResult, RegisterAssignment
+from .quant_semantics import QuantForwardSemantics
+
+
+class K128IQ2SProducerRegisters(Protocol):
+    @property
+    def producer_d(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_qh(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_scales(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_indices(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_signs(self) -> RegisterAssignment: ...
+
+    @property
+    def codebook_payload(self) -> RegisterAssignment: ...
+
+    @property
+    def decoded_payload(self) -> RegisterAssignment: ...
+
+    @property
+    def decode_auxiliary(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_address(self) -> RegisterAssignment: ...
+
+    @property
+    def producer_lds_address(self) -> RegisterAssignment: ...
+
+    @property
+    def weight_address(self) -> RegisterAssignment: ...
+
+    @property
+    def weight_lds_address(self) -> RegisterAssignment: ...
+
+    @property
+    def lane(self) -> RegisterAssignment: ...
+
+
+def emit_iq2_s_weight_half_decode(
+    asm: Assembly,
+    *,
+    layout: GroupedPairHalfLdsLayout,
+    registers: K128IQ2SProducerRegisters,
+    mechanics: GroupedK128Mechanics,
+    semantics: QuantForwardSemantics,
+    weight_scalar: int,
+    grid_base: int,
+    half: int,
+) -> None:
+    """Decode one K128 half of IQ2_S weights in two lane groups into half-LDS."""
+    d_offset = semantics.payload_plane("d").byte_offset
+    index_offset = semantics.payload_plane("grid_indices").byte_offset
+    sign_offset = semantics.payload_plane("signs").byte_offset
+    qh_offset = semantics.payload_plane("qh").byte_offset
+    scale_offset = semantics.payload_plane("scales").byte_offset
+
+    d = registers.producer_d.first_register
+    qh = registers.producer_qh.first_register
+    scales = registers.producer_scales.first_register
+    idx_base = registers.producer_indices.first_register
+    sgn_base = registers.producer_signs.first_register
+    codebook = registers.codebook_payload.first_register
+    decoded = registers.decoded_payload.first_register
+    aux = registers.decode_auxiliary.first_register
+    address = registers.producer_address.first_register
+    lds_address = registers.producer_lds_address.first_register
+
+    asm.comment(f"Decode IQ2_S selected K128 half {half} in two lane groups.")
+    asm.inst(f"v_bfe_u32 v{aux}, v{registers.lane.first_register}, 4, 1")
+    asm.inst(f"v_lshlrev_b32 v{address}, 3, v{aux}")
+    asm.inst(
+        f"v_add_nc_u32 v{address}, v{registers.weight_address.first_register}, v{address}"
+    )
+    asm.inst("s_clause 4")
+    asm.inst(
+        f"global_load_ushort v{d}, v{registers.weight_address.first_register}, "
+        f"s[{weight_scalar}:{weight_scalar + 1}] offset:{d_offset}"
+    )
+    asm.inst(
+        f"global_load_b32 v{qh}, v{registers.weight_address.first_register}, "
+        f"s[{weight_scalar}:{weight_scalar + 1}] offset:{qh_offset + 4 * half}"
+    )
+    asm.inst(
+        f"global_load_b32 v{scales}, v{registers.weight_address.first_register}, "
+        f"s[{weight_scalar}:{weight_scalar + 1}] offset:{scale_offset + 4 * half}"
+    )
+    asm.inst(
+        f"global_load_b64 v[{idx_base}:{idx_base + 1}], v{address}, "
+        f"s[{weight_scalar}:{weight_scalar + 1}] offset:{index_offset + 16 * half}"
+    )
+    asm.inst(
+        f"global_load_b64 v[{sgn_base}:{sgn_base + 1}], v{address}, "
+        f"s[{weight_scalar}:{weight_scalar + 1}] offset:{sign_offset + 16 * half}"
+    )
+    asm.inst("s_waitcnt vmcnt(0)")
+
+    asm.inst(f"v_cvt_f32_f16 v{d}, v{d}.l")
+    asm.inst(f"v_mul_f32 v{d}, 0.25, v{d}")
+    # Shift qh and scales once by 16*part so all four local groups use static bit offsets,
+    # and hoist payload/scale LDS lane bases once before the decode loops.
+    shift_tmp = aux + 1
+    asm.inst(f"v_lshlrev_b32 v{shift_tmp}, 4, v{aux}")
+    asm.inst(f"v_lshrrev_b32 v{qh}, v{shift_tmp}, v{qh}")
+    asm.inst(f"v_lshrrev_b32 v{scales}, v{shift_tmp}, v{scales}")
+    asm.inst(f"v_lshlrev_b32 v{shift_tmp}, 6, v{aux}")
+    asm.inst(
+        f"v_add_nc_u32 v{lds_address}, v{registers.weight_lds_address.first_register}, "
+        f"v{shift_tmp}"
+    )
+    asm.inst(f"v_lshlrev_b32 v{shift_tmp}, 4, v{aux}")
+    asm.inst(f"v_add_nc_u32 v{address}, {layout.weight_scale_offset}, v{shift_tmp}")
+    asm.inst(
+        f"v_add_nc_u32 v{address}, v{registers.weight_lds_address.first_register}, "
+        f"v{address}"
+    )
+
+    addr_regs = (
+        decoded,
+        decoded + 1,
+        decoded + 2,
+        decoded + 3,
+        aux,
+        aux + 1,
+        aux + 2,
+        aux + 3,
+    )
+    high = aux + 4
+    for local in range(4):
+        idx_reg = idx_base + local // 2
+        byte0_shift = 16 * (local % 2)
+        dst0 = addr_regs[2 * local]
+        if local == 0:
+            asm.inst(f"v_and_b32 v{high}, 3, v{qh}")
+        else:
+            asm.inst(f"v_bfe_u32 v{high}, v{qh}, {4 * local}, 2")
+        if byte0_shift == 0:
+            asm.inst(f"v_and_b32 v{dst0}, 0xff, v{idx_reg}")
+        else:
+            asm.inst(f"v_bfe_u32 v{dst0}, v{idx_reg}, {byte0_shift}, 8")
+        asm.inst(f"v_lshl_or_b32 v{dst0}, v{high}, 8, v{dst0}")
+        asm.inst(f"v_lshlrev_b32 v{dst0}, 3, v{dst0}")
+
+        dst1 = addr_regs[2 * local + 1]
+        asm.inst(f"v_bfe_u32 v{high}, v{qh}, {4 * local + 2}, 2")
+        asm.inst(f"v_bfe_u32 v{dst1}, v{idx_reg}, {byte0_shift + 8}, 8")
+        asm.inst(f"v_lshl_or_b32 v{dst1}, v{high}, 8, v{dst1}")
+        asm.inst(f"v_lshlrev_b32 v{dst1}, 3, v{dst1}")
+
+    asm.inst("s_clause 7")
+    for entry, addr_reg in enumerate(addr_regs):
+        grid = codebook + 2 * entry
+        asm.inst(
+            f"global_load_b64 v[{grid}:{grid + 1}], v{addr_reg}, "
+            f"s[{grid_base}:{grid_base + 1}]"
+        )
+    asm.inst("s_waitcnt vmcnt(0)")
+
+    for local in range(4):
+        signs = sgn_base + local // 2
+        byte0_shift = 16 * (local % 2)
+        grid = codebook + 4 * local
+        sign_byte = aux
+        for group in range(2):
+            shift = byte0_shift + 8 * group
+            if shift == 0:
+                asm.inst(f"v_and_b32 v{sign_byte}, 0xff, v{signs}")
+            else:
+                asm.inst(f"v_bfe_u32 v{sign_byte}, v{signs}, {shift}, 8")
+            mechanics.emit_signed_grid_dword(
+                asm, grid + 2 * group, sign_byte, 0, decoded + 2 * group
+            )
+            mechanics.emit_signed_grid_dword(
+                asm, grid + 2 * group + 1, sign_byte, 4, decoded + 2 * group + 1
+            )
+        payload_offset = f" offset:{16 * local}" if local else ""
+        asm.inst(
+            f"ds_write_b128 v{lds_address}, v[{decoded}:{decoded + 3}]{payload_offset}"
+        )
+        scale = aux + 1
+        if local == 0:
+            asm.inst(f"v_and_b32 v{scale}, 0xf, v{scales}")
+        else:
+            asm.inst(f"v_bfe_u32 v{scale}, v{scales}, {4 * local}, 4")
+        asm.inst(f"v_cvt_f32_u32 v{scale}, v{scale}")
+        asm.inst(f"v_add_f32 v{scale}, 0.5, v{scale}")
+        asm.inst(f"v_mul_f32 v{scale}, v{d}, v{scale}")
+        scale_offset_text = f" offset:{4 * local}" if local else ""
+        asm.inst(f"ds_write_b32 v{address}, v{scale}{scale_offset_text}")
 
 
 @dataclass(frozen=True)
@@ -32,24 +218,24 @@ class GroupedIQ2SPairedK128Lowering:
     context: GroupedForwardPairLoweringContext
 
     GRID_SYMBOL: ClassVar[str] = ".LGGTensilePairIQ2SGrid"
-    GRID_BASE: ClassVar[int] = 42
 
-    def _physical_plan(self) -> GroupedIQ2SPairPhysicalPlan:
-        physical = self.context.state.physical_plan
-        assert isinstance(physical, GroupedIQ2SPairPhysicalPlan)
-        return physical
+    def _physical_plan(self) -> GroupedPairPhysicalPlan:
+        return self.context.state.physical_plan
 
-    def _uses_payload_prefetch(self) -> bool:
-        return True
+    def _registers(self) -> GroupedPairCodebookVectorRegisterPlan:
+        registers = self._physical_plan().registers
+        if not isinstance(registers, GroupedPairCodebookVectorRegisterPlan):
+            raise TypeError("expected GroupedPairCodebookVectorRegisterPlan")
+        return registers
 
-    def _activation_label_token(self) -> str:
-        return "IQ2S"
-
-    def _mechanics(self) -> GroupedPairK128Mechanics:
-        return GroupedPairK128Mechanics(
-            self.context,
-            self._physical_plan(),
-            self._activation_label_token(),
+    def _mechanics(self) -> GroupedK128Mechanics:
+        physical = self._physical_plan()
+        return GroupedK128Mechanics(
+            layout=physical.layout,
+            registers=physical.registers,
+            scalar=physical.scalar_registers,
+            packed_weight_row_bytes=self.context.state.packed_weight_row_bytes,
+            activation_label_token="IQ2S",
         )
 
     def emission(self) -> LoweringResult:
@@ -61,342 +247,33 @@ class GroupedIQ2SPairedK128Lowering:
     def body(self) -> str:
         physical = self._physical_plan()
         mechanics = self._mechanics()
-        layout = physical.layout
-        registers = physical.registers
-        scalar = physical.scalar_registers
-        state = self.context.state
-        asm = Assembly()
-        name = self.context.kernel_name
-
-        if (
-            state.kernel_spec.route_ownership
-            is GroupedPairRouteOwnership.DeviceRowTasks
-        ):
-            GroupedPairRowTaskEmitter(scalar, state.route).emit(asm)
-        else:
-            GroupedPairRouteEmitter(scalar, state.route).emit(asm)
-        asm.comment("Materialize the paired local IQ2_S codebook address.")
-        asm.inst(f"s_getpc_b64 s[{self.GRID_BASE}:{self.GRID_BASE + 1}]")
-        asm.inst(
-            f"s_add_u32 s{self.GRID_BASE}, s{self.GRID_BASE}, "
-            f"{self.GRID_SYMBOL}@rel32@lo+4"
+        return emit_paired_k128_body(
+            self.context,
+            physical,
+            mechanics,
+            quant_type="IQ2_S",
+            label_token="IQ2S",
+            block_bytes=82,
+            emit_weight_half_decode=self._emit_weight_half_decode,
+            emit_compute_projection=mechanics.emit_compute_projection,
+            codebook_symbol=self.GRID_SYMBOL,
+            init_group_offset=True,
         )
-        asm.inst(
-            f"s_addc_u32 s{self.GRID_BASE + 1}, s{self.GRID_BASE + 1}, "
-            f"{self.GRID_SYMBOL}@rel32@hi+12"
-        )
-        asm.inst(
-            f"s_mul_i32 s{scalar.activation_plane_stride.first_register}, "
-            f"s{scalar.nrows_activation.first_register}, "
-            f"{state.contract.activation_block_bytes}"
-        )
-        asm.inst(
-            f"s_mov_b32 s{scalar.row_start.first_register}, "
-            f"s{scalar.row_begin.first_register}"
-        )
-        asm.inst(f"s_mov_b32 s{scalar.group_offset.first_register}, 0x03020100")
-        mechanics.emit_invariant_addresses(asm, layout)
-
-        asm.label(".LGroupedPairIQ2SRowLoop")
-        asm.inst(
-            f"s_sub_u32 s{scalar.row_tile_rows.first_register}, "
-            f"s{scalar.row_end.first_register}, s{scalar.row_start.first_register}"
-        )
-        asm.inst(f"s_cmp_le_u32 s{scalar.row_tile_rows.first_register}, 64")
-        asm.inst("s_cbranch_scc1 .LGroupedPairIQ2SRowsReady")
-        asm.inst(f"s_mov_b32 s{scalar.row_tile_rows.first_register}, 64")
-        asm.label(".LGroupedPairIQ2SRowsReady")
-        asm.inst(
-            f"s_add_u32 s{scalar.row_tile_end.first_register}, "
-            f"s{scalar.row_start.first_register}, s{scalar.row_tile_rows.first_register}"
-        )
-        asm.inst(
-            f"s_mul_i32 s{scalar.packed_block_offset.first_register}, "
-            f"s{scalar.row_start.first_register}, "
-            f"{state.contract.activation_block_bytes}"
-        )
-        for register in (
-            *registers.sums_first.registers,
-            *registers.sums_second.registers,
-        ):
-            asm.inst(f"v_mov_b32 v{register}, 0")
-        asm.inst(f"s_mov_b32 s{scalar.loop_counter.first_register}, 0")
-
-        asm.label(".LGroupedPairIQ2SBlockLoop")
-        for half in (0, 1):
-            if half:
-                asm.inst(
-                    f"s_add_u32 s{scalar.packed_block_offset.first_register}, "
-                    f"s{scalar.packed_block_offset.first_register}, "
-                    f"s{scalar.activation_plane_stride.first_register}"
-                )
-            self._emit_weight_half_decode(
-                asm, layout, scalar.weights_first.first_register, half
-            )
-            if not half:
-                mechanics.emit_activation_stage(asm, layout, stage_index=0)
-            else:
-                mechanics.emit_activation_stage(asm, layout, stage_index=1)
-            asm.inst("s_waitcnt lgkmcnt(0)")
-            asm.inst("s_barrier")
-            for register in registers.zero_accumulator.registers:
-                asm.inst(f"v_mov_b32 v{register}, 0")
-            mechanics.emit_compute_projection(asm, registers.sums_first.first_register)
-            asm.inst("s_barrier")
-
-            self._emit_weight_half_decode(
-                asm, layout, scalar.weights_second.first_register, half
-            )
-            asm.inst("s_waitcnt lgkmcnt(0)")
-            asm.inst("s_barrier")
-            for register in registers.zero_accumulator.registers:
-                asm.inst(f"v_mov_b32 v{register}, 0")
-            mechanics.emit_compute_projection(asm, registers.sums_second.first_register)
-            asm.inst("s_barrier")
-
-        asm.inst(
-            f"s_add_u32 s{scalar.packed_block_offset.first_register}, "
-            f"s{scalar.packed_block_offset.first_register}, "
-            f"s{scalar.activation_plane_stride.first_register}"
-        )
-        asm.inst(
-            f"v_add_nc_u32 v{registers.weight_address.first_register}, 82, "
-            f"v{registers.weight_address.first_register}"
-        )
-        asm.inst(
-            f"s_add_u32 s{scalar.loop_counter.first_register}, "
-            f"s{scalar.loop_counter.first_register}, 1"
-        )
-        asm.inst(
-            f"s_cmp_lt_u32 s{scalar.loop_counter.first_register}, "
-            f"{state.blocks_per_weight_row}"
-        )
-        asm.inst("s_cbranch_scc1 .LGroupedPairIQ2SBlockLoop")
-        asm.inst(
-            f"v_sub_nc_u32 v{registers.weight_address.first_register}, "
-            f"v{registers.weight_address.first_register}, {state.packed_weight_row_bytes}"
-        )
-
-        self._emit_store_projection(
-            asm,
-            registers.sums_first.first_register,
-            scalar.output_first.first_register,
-            0,
-        )
-        self._emit_store_projection(
-            asm,
-            registers.sums_second.first_register,
-            scalar.output_second.first_register,
-            1,
-        )
-        asm.inst(
-            f"s_add_u32 s{scalar.row_start.first_register}, "
-            f"s{scalar.row_start.first_register}, 64"
-        )
-        asm.inst(
-            f"s_cmp_lt_u32 s{scalar.row_start.first_register}, "
-            f"s{scalar.row_end.first_register}"
-        )
-        asm.inst("s_cbranch_scc1 .LGroupedPairIQ2SRowLoop")
-        asm.label(".LGroupedPairIQ2SExit")
-        emit_kernel_trailer(asm, name)
-        return asm.text()
 
     def _emit_weight_half_decode(
         self,
         asm: Assembly,
-        layout: GroupedIQ2SPairHalfLdsLayout,
+        layout: GroupedPairHalfLdsLayout,
         weight_scalar: int,
         half: int,
     ) -> None:
-        registers = self._physical_plan().registers
-        mechanics = self._mechanics()
-        semantics = self.context.state.semantics
-        d_offset = semantics.payload_plane("d").byte_offset
-        index_offset = semantics.payload_plane("grid_indices").byte_offset
-        sign_offset = semantics.payload_plane("signs").byte_offset
-        qh_offset = semantics.payload_plane("qh").byte_offset
-        scale_offset = semantics.payload_plane("scales").byte_offset
-        part = registers.decode_auxiliary.first_register
-        address = registers.producer_address.first_register
-        asm.comment(
-            f"Decode paired IQ2_S selected K128 half {half} in two lane groups."
+        emit_iq2_s_weight_half_decode(
+            asm,
+            layout=layout,
+            registers=self._registers(),
+            mechanics=self._mechanics(),
+            semantics=self.context.state.semantics,
+            weight_scalar=weight_scalar,
+            grid_base=self._physical_plan().scalar_registers.grid_base.first_register,
+            half=half,
         )
-        asm.inst(
-            f"v_mov_b32 v{registers.producer_lds_address.first_register}, "
-            f"v{registers.weight_lds_address.first_register}"
-        )
-        asm.inst(f"v_bfe_u32 v{part}, v{registers.lane.first_register}, 4, 1")
-        # The invariant address already names this workitem's output row.
-        asm.inst(f"v_lshlrev_b32 v{address}, 3, v{part}")
-        asm.inst(
-            f"v_add_nc_u32 v{address}, v{registers.weight_address.first_register}, v{address}"
-        )
-        asm.inst(
-            f"global_load_ushort v{registers.producer_d.first_register}, "
-            f"v{registers.weight_address.first_register}, "
-            f"s[{weight_scalar}:{weight_scalar + 1}] offset:{d_offset}"
-        )
-        asm.inst(
-            f"global_load_b32 v{registers.producer_qh.first_register}, v{registers.weight_address.first_register}, "
-            f"s[{weight_scalar}:{weight_scalar + 1}] offset:{qh_offset + 4 * half}"
-        )
-        asm.inst(
-            f"global_load_b32 v{registers.producer_scales.first_register}, v{registers.weight_address.first_register}, "
-            f"s[{weight_scalar}:{weight_scalar + 1}] offset:{scale_offset + 4 * half}"
-        )
-        for local in range(4):
-            asm.inst(
-                f"global_load_ushort v{registers.producer_indices.first_register + local}, "
-                f"v{address}, s[{weight_scalar}:{weight_scalar + 1}] "
-                f"offset:{index_offset + 16 * half + 2 * local}"
-            )
-            asm.inst(
-                f"global_load_ushort v{registers.producer_signs.first_register + local}, "
-                f"v{address}, s[{weight_scalar}:{weight_scalar + 1}] "
-                f"offset:{sign_offset + 16 * half + 2 * local}"
-            )
-        asm.inst("s_waitcnt vmcnt(0)")
-        asm.inst(
-            f"v_cvt_f32_f16 v{registers.producer_d.first_register}, "
-            f"v{registers.producer_d.first_register}.l"
-        )
-        asm.inst(
-            f"v_mul_f32 v{registers.producer_d.first_register}, 0.25, "
-            f"v{registers.producer_d.first_register}"
-        )
-        index = registers.decode_auxiliary.first_register + 1
-        high = registers.decode_auxiliary.first_register + 2
-        for local in range(4):
-            # The lane's bit-four selects the lower or upper four groups.
-            asm.inst(f"v_lshlrev_b32 v{index}, 2, v{part}")
-            if local:
-                asm.inst(f"v_add_nc_u32 v{index}, {local}, v{index}")
-            asm.inst(f"v_lshlrev_b32 v{address}, 2, v{index}")
-            asm.inst(
-                f"v_bfe_u32 v{high}, v{registers.producer_qh.first_register}, "
-                f"v{address}, 2"
-            )
-            asm.inst(
-                f"v_and_b32 v{address}, 0xff, "
-                f"v{registers.producer_indices.first_register + local}"
-            )
-            asm.inst(f"v_lshl_or_b32 v{address}, v{high}, 8, v{address}")
-            asm.inst(f"v_lshlrev_b32 v{address}, 3, v{address}")
-            asm.inst(
-                f"global_load_b64 v[{registers.codebook_payload.first_register + 4 * local}:"
-                f"{registers.codebook_payload.first_register + 4 * local + 1}], "
-                f"v{address}, s[{self.GRID_BASE}:{self.GRID_BASE + 1}]"
-            )
-            asm.inst(
-                f"v_lshrrev_b32 v{address}, 8, "
-                f"v{registers.producer_indices.first_register + local}"
-            )
-            asm.inst(f"v_lshlrev_b32 v{index}, 2, v{part}")
-            if local:
-                asm.inst(f"v_add_nc_u32 v{index}, {local}, v{index}")
-            asm.inst(f"v_lshlrev_b32 v{high}, 2, v{index}")
-            asm.inst(f"v_add_nc_u32 v{high}, 2, v{high}")
-            asm.inst(
-                f"v_bfe_u32 v{index}, v{registers.producer_qh.first_register}, "
-                f"v{high}, 2"
-            )
-            asm.inst(f"v_lshl_or_b32 v{address}, v{index}, 8, v{address}")
-            asm.inst(f"v_lshlrev_b32 v{address}, 3, v{address}")
-            asm.inst(
-                f"global_load_b64 v[{registers.codebook_payload.first_register + 4 * local + 2}:"
-                f"{registers.codebook_payload.first_register + 4 * local + 3}], "
-                f"v{address}, s[{self.GRID_BASE}:{self.GRID_BASE + 1}]"
-            )
-        asm.inst("s_waitcnt vmcnt(0)")
-        for local in range(4):
-            signs = registers.producer_signs.first_register + local
-            grid = registers.codebook_payload.first_register + 4 * local
-            decoded = registers.decoded_payload.first_register
-            sign_byte = registers.decode_auxiliary.first_register
-            for group in range(2):
-                if group:
-                    asm.inst(f"v_lshrrev_b32 v{sign_byte}, 8, v{signs}")
-                else:
-                    asm.inst(f"v_and_b32 v{sign_byte}, 0xff, v{signs}")
-                mechanics.emit_signed_grid_dword(
-                    asm, grid + 2 * group, sign_byte, 0, decoded + 2 * group
-                )
-                mechanics.emit_signed_grid_dword(
-                    asm, grid + 2 * group + 1, sign_byte, 4, decoded + 2 * group + 1
-                )
-            global_pair = registers.decode_auxiliary.first_register
-            asm.inst(
-                f"v_bfe_u32 v{global_pair}, v{registers.lane.first_register}, 4, 1"
-            )
-            asm.inst(f"v_lshlrev_b32 v{global_pair}, 2, v{global_pair}")
-            if local:
-                asm.inst(f"v_add_nc_u32 v{global_pair}, {local}, v{global_pair}")
-            asm.inst(f"v_lshlrev_b32 v{address}, 4, v{global_pair}")
-            asm.inst(
-                f"v_add_nc_u32 v{address}, v{registers.producer_lds_address.first_register}, v{address}"
-            )
-            asm.inst(f"ds_write_b128 v{address}, v[{decoded}:{decoded + 3}]")
-            scale = registers.decode_auxiliary.first_register + 1
-            asm.inst(f"v_lshlrev_b32 v{address}, 2, v{global_pair}")
-            asm.inst(
-                f"v_add_nc_u32 v{address}, {layout.weight_scale_offset}, v{address}"
-            )
-            asm.inst(
-                f"v_add_nc_u32 v{address}, v{registers.producer_lds_address.first_register}, v{address}"
-            )
-            asm.inst(f"v_lshlrev_b32 v{scale}, 2, v{global_pair}")
-            asm.inst(
-                f"v_bfe_u32 v{scale}, v{registers.producer_scales.first_register}, "
-                f"v{scale}, 4"
-            )
-            asm.inst(f"v_cvt_f32_u32 v{scale}, v{scale}")
-            asm.inst(f"v_add_f32 v{scale}, 0.5, v{scale}")
-            asm.inst(
-                f"v_mul_f32 v{scale}, v{registers.producer_d.first_register}, v{scale}"
-            )
-            asm.inst(f"ds_write_b32 v{address}, v{scale}")
-
-    def _emit_store_projection(
-        self, asm: Assembly, sums: int, output: int, projection: int
-    ) -> None:
-        registers = self._physical_plan().registers
-        scalar = self._physical_plan().scalar_registers
-        temporary = registers.temporary.first_register
-        column = registers.decode_auxiliary.first_register
-        asm.comment(f"Store paired IQ2_S projection {projection} J64 BF16 fragments.")
-        asm.inst(f"v_bfe_u32 v{column}, v{registers.lane.first_register}, 4, 1")
-        asm.inst(f"v_lshlrev_b32 v{temporary}, 4, v{registers.wave.first_register}")
-        asm.inst(f"v_add_nc_u32 v{column}, v{temporary}, v{column}")
-        asm.inst(
-            f"v_lshlrev_b32 v{temporary}, 6, s{scalar.workgroup_tile.first_register}"
-        )
-        asm.inst(f"v_add_nc_u32 v{column}, v{temporary}, v{column}")
-        asm.inst(f"v_lshlrev_b32 v{column}, 1, v{column}")
-        for m_index in range(4):
-            fragment = sums + 8 * m_index
-            for element in range(8):
-                emit_bf16_rne(asm, fragment + element, temporary + 1)
-            asm.inst(f"v_and_b32 v{temporary}, 15, v{registers.lane.first_register}")
-            if m_index:
-                asm.inst(f"v_add_nc_u32 v{temporary}, {16 * m_index}, v{temporary}")
-            asm.inst(
-                f"v_cmp_lt_u32 vcc_lo, v{temporary}, s{scalar.row_tile_rows.first_register}"
-            )
-            asm.inst(f"s_and_saveexec_b32 s{scalar.exec_mask.first_register}, vcc_lo")
-            asm.inst(
-                f"v_add_nc_u32 v{temporary}, s{scalar.row_start.first_register}, v{temporary}"
-            )
-            asm.inst(
-                f"v_lshlrev_b32 v{registers.output_address.first_register}, 10, v{temporary}"
-            )
-            asm.inst(
-                f"v_add_nc_u32 v{registers.output_address.first_register}, v{column}, v{registers.output_address.first_register}"
-            )
-            asm.inst("s_clause 7")
-            for element in range(8):
-                asm.inst(
-                    f"global_store_d16_hi_b16 v{registers.output_address.first_register}, "
-                    f"v{fragment + element}, s[{output}:{output + 1}] offset:{4 * element}"
-                )
-            asm.inst(f"s_mov_b32 exec_lo, s{scalar.exec_mask.first_register}")

@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -51,9 +46,7 @@
         "ActivationStaging": "AggregateRowsTiledLinear"
       },
       "Decode": {
-        "Kind": "GridCodebook",
-        "MetadataConversion": "Float16DUnsignedNibbleScaleToFloat32",
-        "PayloadPrefetch": true
+        "MetadataConversion": "Float16DUnsignedNibbleScaleToFloat32"
       },
       "Epilogue": {
         "TilesAhead": 4,

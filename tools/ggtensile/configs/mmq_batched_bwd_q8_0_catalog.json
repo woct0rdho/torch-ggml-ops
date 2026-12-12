@@ -32,22 +32,21 @@
             2,
             8
           ],
-          "DepthU": 64,
+          "DepthU": 32,
           "WorkGroupMapping": 1
         },
         "Memory": {
           "LdsLayout": {
-            "Kind": "Padded",
-            "LdsPadB": 8
+            "Kind": "Swizzled",
+            "LdsSwizzleChunkB": 8
           }
         },
         "Pipeline": {
           "PrefetchGlobalRead": 2,
           "PrefetchLocalRead": 1,
-          "LdsBuffering": "Single",
+          "LdsBuffering": "Double",
           "PrefetchActivation": true,
           "InterleaveWmmaWaits": false,
-          "PrefetchPackedWeight": true,
           "PrefetchNextPackedWeight": false,
           "PackedLoadGrouping": "PerLane"
         },
@@ -55,17 +54,14 @@
           "Priority": "Raised"
         },
         "Decode": {
-          "PayloadExtraction": "Packed"
+          "PayloadExtraction": "PackedVopd"
         }
       },
       "Epilogue": {
-        "StoreSchedule": "ElementSerial"
+        "StoreSchedule": "ClausePairs"
       },
       "Addressing": {
-        "WorkGroupOrder": "NMajor",
-        "GroupAxis": "WorkGroupZ",
-        "RowLayout": "TokenMajorGroupInterleaved",
-        "PackedWeightLayout": "GroupMajorRows"
+        "WorkGroupOrder": "NMajor"
       }
     }
   ],

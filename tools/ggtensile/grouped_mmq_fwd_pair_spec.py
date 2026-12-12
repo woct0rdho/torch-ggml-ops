@@ -1,37 +1,28 @@
 """Derived authorities for paired grouped kernels."""
 
 from dataclasses import dataclass
+from typing import cast
 
 from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, Q8_1_D4_BLOCK_VALUES
+from torch_ggml_ops._contract import row_task_capacity as _row_task_capacity
 
-from .grouped_mmq_fwd_model import GroupedActivationStaging
 from .grouped_mmq_fwd_pair_model import (
     GroupedForwardPairProblem,
-    GroupedPairDecodePolicy,
-    GroupedPairFixedDecodePolicy,
-    GroupedPairIQ2XXSDecodePolicy,
-    GroupedPairProjectionInterleave,
-    GroupedPairQ3DecodePolicy,
     GroupedPairRouteOwnership,
-    GroupedPairWeightStaging,
 )
 from .grouped_mmq_fwd_pair_physical import (
-    GroupedIQ2SPairPhysicalPlan,
-    GroupedIQ2XXSPairPhysicalPlan,
-    GroupedQ3KPairPhysicalPlan,
-    grouped_iq2_s_pair_physical_plan,
-    grouped_iq2_xxs_pair_physical_plan,
-    grouped_q3_k_pair_physical_plan,
+    GroupedPairPhysicalPlan,
+    grouped_pair_physical_plan,
 )
-from .mmq_fwd_spec import QuantForwardSemantics
 from .model import ProblemSize
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
+from .quant_semantics import QuantForwardSemantics
 from .schema import (
     SchemaError,
-    boolean,
     enum_value,
     integer,
     integer_tuple,
+    require,
     strict_mapping,
     strict_mapping_optional,
 )
@@ -41,20 +32,42 @@ _U32_MAX = 0xFFFFFFFF
 
 def validate_grouped_forward_pair_problem(problem: GroupedForwardPairProblem) -> None:
     quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
-    assert quant_format is not None
-    assert _paired_mechanism(problem.quant_data_type) is not None
+    if quant_format is None:
+        raise ValueError("failed requirement: quant_format is not None")
+    if _paired_mechanism(problem.quant_data_type) is None:
+        raise ValueError(
+            "failed requirement: _paired_mechanism(problem.quant_data_type) is not None"
+        )
     for value in (
         problem.aggregate_rows,
         problem.out_features,
         problem.in_features,
     ):
-        assert 0 < value <= _U32_MAX
-    assert problem.physical_experts == 256
-    assert problem.max_route_entries == 256
-    assert problem.projection_count == 2
-    assert problem.out_features % 64 == 0
-    assert problem.in_features % quant_format.block_values == 0
-    assert problem.in_features % Q8_1_D4_BLOCK_VALUES == 0
+        require(0 < value <= _U32_MAX, "failed requirement: 0 < value <= _U32_MAX")
+    if not (1 <= problem.physical_experts <= 4096):
+        raise ValueError(
+            f"grouped pair forward physical_experts must be in 1..4096, got {problem.physical_experts}"
+        )
+    if not (1 <= problem.max_route_entries <= 65535):
+        raise ValueError(
+            f"grouped pair forward max_route_entries must be in 1..65535, got {problem.max_route_entries}"
+        )
+    require(
+        problem.projection_count == 2,
+        "failed requirement: problem.projection_count == 2",
+    )
+    require(
+        problem.out_features % 64 == 0,
+        "failed requirement: problem.out_features % 64 == 0",
+    )
+    require(
+        problem.in_features % quant_format.block_values == 0,
+        "failed requirement: problem.in_features % quant_format.block_values == 0",
+    )
+    require(
+        problem.in_features % Q8_1_D4_BLOCK_VALUES == 0,
+        "failed requirement: problem.in_features % Q8_1_D4_BLOCK_VALUES == 0",
+    )
 
     blocks_per_weight_row = problem.in_features // quant_format.block_values
     packed_weight_row_bytes = blocks_per_weight_row * quant_format.block_bytes
@@ -64,15 +77,17 @@ def validate_grouped_forward_pair_problem(problem: GroupedForwardPairProblem) ->
         activation_blocks * problem.aggregate_rows * quant_format.activation_block_bytes
     )
     output_bytes = problem.aggregate_rows * problem.out_features * 2
-    assert bytes_per_expert <= _U32_MAX
-    assert activation_bytes <= _U32_MAX
-    assert output_bytes <= _U32_MAX
+    require(
+        bytes_per_expert <= _U32_MAX, "failed requirement: bytes_per_expert <= _U32_MAX"
+    )
+    require(
+        activation_bytes <= _U32_MAX, "failed requirement: activation_bytes <= _U32_MAX"
+    )
+    require(output_bytes <= _U32_MAX, "failed requirement: output_bytes <= _U32_MAX")
 
 
 @dataclass(frozen=True)
 class GroupedPairMechanism:
-    weight_staging: GroupedPairWeightStaging
-    decode_type: type[object]
     weight_decode: str
     metadata_conversion: str
 
@@ -80,20 +95,14 @@ class GroupedPairMechanism:
 def _paired_mechanism(quant_type: str) -> GroupedPairMechanism | None:
     return {
         "IQ2_S": GroupedPairMechanism(
-            GroupedPairWeightStaging.GridHalfWeightLds,
-            GroupedPairFixedDecodePolicy,
             "TwoLaneSelectedHalfIQ2SGridSigned",
             "Float16DUnsignedNibbleScaleToFloat32",
         ),
         "IQ2_XXS": GroupedPairMechanism(
-            GroupedPairWeightStaging.ParityGridHalfWeightLds,
-            GroupedPairIQ2XXSDecodePolicy,
             "TwoLaneSelectedHalfParityGridGridParitySigned",
             "Float16DParitySignsOddScaleToFloat32",
         ),
         "Q3_K": GroupedPairMechanism(
-            GroupedPairWeightStaging.SignedThreeBitHalfWeightLds,
-            GroupedPairQ3DecodePolicy,
             "TwoLaneSelectedHalfSignedThreeBitSigned",
             "Float16DSignedSixBitScaleToFloat32",
         ),
@@ -123,7 +132,7 @@ class GroupedForwardPairContract:
     signed_activation: bool
     wmma_clamp: bool
     destination_type: str = "BFloat16"
-    bf16_rounding: str = "RNEPreserveNaN"
+    bf16_rounding: str = "RNE"
     abi_family: str = "GroupedPairV1"
 
     @classmethod
@@ -132,8 +141,10 @@ class GroupedForwardPairContract:
     ) -> "GroupedForwardPairContract":
         quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
         mechanism = _paired_mechanism(problem.quant_data_type)
-        assert quant_format is not None
-        assert mechanism is not None
+        if quant_format is None:
+            raise ValueError("failed requirement: quant_format is not None")
+        if mechanism is None:
+            raise ValueError("failed requirement: mechanism is not None")
         validate_grouped_forward_pair_problem(problem)
         return cls(
             quant_type=problem.quant_data_type,
@@ -173,7 +184,7 @@ class GroupedForwardPairContract:
 @dataclass(frozen=True)
 class GroupedForwardPairGeometry:
     work_group: tuple[int, int, int]
-    matrix_instruction: tuple[int, ...]
+    matrix_instruction: tuple[int, int, int, int]
     macro_tile: tuple[int, int]
     depth_u: int
 
@@ -181,12 +192,8 @@ class GroupedForwardPairGeometry:
 @dataclass(frozen=True)
 class GroupedForwardPairKernelSpec:
     geometry: GroupedForwardPairGeometry
-    weight_staging: GroupedPairWeightStaging
-    projection_interleave: GroupedPairProjectionInterleave
     route_ownership: GroupedPairRouteOwnership
     row_task_rows: int | None
-    activation_staging: GroupedActivationStaging
-    decode_policy: GroupedPairDecodePolicy
 
     @classmethod
     def from_mapping(
@@ -194,13 +201,11 @@ class GroupedForwardPairKernelSpec:
         value: object,
         contract: GroupedForwardPairContract,
     ) -> "GroupedForwardPairKernelSpec":
-        keys = {"Geometry", "Lowering", "Projection"}
-        if contract.quant_type != "IQ2_S":
-            keys.add("Decode")
+        del contract
         item = strict_mapping(
             value,
             "GroupedForwardPairKernelSpec",
-            frozenset(keys),
+            frozenset({"Geometry", "Lowering"}),
         )
         geometry_item = strict_mapping(
             item["Geometry"],
@@ -210,36 +215,19 @@ class GroupedForwardPairKernelSpec:
         macro_tile = integer_tuple(geometry_item, "MacroTile", 2)
         geometry = GroupedForwardPairGeometry(
             integer_tuple(geometry_item, "WorkGroup", 3),
-            integer_tuple(geometry_item, "MatrixInstruction", 9),
+            cast(
+                tuple[int, int, int, int],
+                integer_tuple(geometry_item, "MatrixInstruction", 4),
+            ),
             (macro_tile[0], macro_tile[1]),
             integer(geometry_item, "DepthU"),
         )
         lowering = strict_mapping_optional(
             item["Lowering"],
             name="GroupedForwardPairKernelSpec.Lowering",
-            required=frozenset(
-                {"WeightStaging", "RouteOwnership", "ActivationStaging"}
-            ),
+            required=frozenset({"RouteOwnership"}),
             optional=frozenset({"RowTaskRows"}),
         )
-        projection = strict_mapping(
-            item["Projection"],
-            "GroupedForwardPairKernelSpec.Projection",
-            frozenset({"Interleave"}),
-        )
-        if contract.quant_type == "IQ2_S":
-            decode_policy: GroupedPairDecodePolicy = GroupedPairFixedDecodePolicy()
-        else:
-            decode_key, decode_type = {
-                "IQ2_XXS": ("FusedGridSelector", GroupedPairIQ2XXSDecodePolicy),
-                "Q3_K": ("VariableBitfieldExtraction", GroupedPairQ3DecodePolicy),
-            }[contract.quant_type]
-            decode = strict_mapping(
-                item["Decode"],
-                "GroupedForwardPairKernelSpec.Decode",
-                frozenset({decode_key}),
-            )
-            decode_policy = decode_type(boolean(decode, decode_key))
         route_ownership = enum_value(
             lowering,
             "RouteOwnership",
@@ -255,36 +243,11 @@ class GroupedForwardPairKernelSpec:
             raise SchemaError("paired device row tasks require row_task_rows")
         return cls(
             geometry=geometry,
-            weight_staging=enum_value(
-                lowering, "WeightStaging", GroupedPairWeightStaging
-            ),
-            projection_interleave=enum_value(
-                projection,
-                "Interleave",
-                GroupedPairProjectionInterleave,
-            ),
             route_ownership=route_ownership,
             row_task_rows=row_task_rows,
-            activation_staging=enum_value(
-                lowering,
-                "ActivationStaging",
-                GroupedActivationStaging,
-            ),
-            decode_policy=decode_policy,
         )
 
     def to_mapping(self) -> dict[str, object]:
-        decode = (
-            {"FusedGridSelector": self.decode_policy.fused_grid_selector}
-            if isinstance(self.decode_policy, GroupedPairIQ2XXSDecodePolicy)
-            else {
-                "VariableBitfieldExtraction": (
-                    self.decode_policy.variable_bitfield_extraction
-                )
-            }
-            if isinstance(self.decode_policy, GroupedPairQ3DecodePolicy)
-            else None
-        )
         return {
             "Geometry": {
                 "WorkGroup": list(self.geometry.work_group),
@@ -293,17 +256,13 @@ class GroupedForwardPairKernelSpec:
                 "DepthU": self.geometry.depth_u,
             },
             "Lowering": {
-                "WeightStaging": self.weight_staging.value,
                 "RouteOwnership": self.route_ownership.value,
-                "ActivationStaging": self.activation_staging.value,
                 **(
                     {"RowTaskRows": self.row_task_rows}
                     if self.row_task_rows is not None
                     else {}
                 ),
             },
-            "Projection": {"Interleave": self.projection_interleave.value},
-            **({"Decode": decode} if decode is not None else {}),
         }
 
 
@@ -313,64 +272,73 @@ def validate_grouped_forward_pair_capability(
 ) -> None:
     contract = GroupedForwardPairContract.for_problem(problem)
     mechanism = _paired_mechanism(problem.quant_data_type)
-    assert mechanism is not None
+    if mechanism is None:
+        raise ValueError("failed requirement: mechanism is not None")
     geometry = kernel_spec.geometry
-    assert contract.projection_count == 2
-    assert geometry.work_group == (128, 1, 1)
-    assert geometry.matrix_instruction == (16, 16, 16, 1, 1, 1, 4, 4, 1)
-    assert geometry.macro_tile[0] in (64, 80)
-    assert geometry.macro_tile[1] == 64
-    assert geometry.depth_u == 128
-    assert (
-        kernel_spec.projection_interleave is GroupedPairProjectionInterleave.Interleaved
+    require(
+        contract.projection_count == 2,
+        "failed requirement: contract.projection_count == 2",
     )
-    assert (
-        kernel_spec.activation_staging
-        is GroupedActivationStaging.AggregateRowsTiledLinear
+    require(
+        geometry.work_group == (128, 1, 1),
+        "failed requirement: geometry.work_group == (128, 1, 1)",
     )
-    assert kernel_spec.weight_staging is mechanism.weight_staging
-    assert isinstance(kernel_spec.decode_policy, mechanism.decode_type)
+    require(
+        geometry.matrix_instruction == (16, 16, 16, 1),
+        "failed requirement: geometry.matrix_instruction == (16, 16, 16, 1)",
+    )
+    require(
+        geometry.macro_tile[0] in (64, 80),
+        "failed requirement: geometry.macro_tile[0] in (64, 80)",
+    )
+    require(
+        geometry.macro_tile[1] == 64, "failed requirement: geometry.macro_tile[1] == 64"
+    )
+    require(geometry.depth_u == 128, "failed requirement: geometry.depth_u == 128")
     supported_ownership = {
         "IQ2_S": {
             GroupedPairRouteOwnership.SerialRoutes,
             GroupedPairRouteOwnership.DeviceRowTasks,
         },
-        "IQ2_XXS": {GroupedPairRouteOwnership.SerialRoutes},
+        "IQ2_XXS": {
+            GroupedPairRouteOwnership.SerialRoutes,
+            GroupedPairRouteOwnership.DeviceRowTasks,
+        },
         "Q3_K": {
             GroupedPairRouteOwnership.SerialRoutes,
             GroupedPairRouteOwnership.DeviceRowTasks,
         },
     }.get(problem.quant_data_type, set())
-    assert kernel_spec.route_ownership in supported_ownership
-    decode = kernel_spec.decode_policy
+    require(
+        kernel_spec.route_ownership in supported_ownership,
+        "failed requirement: kernel_spec.route_ownership in supported_ownership",
+    )
     if geometry.macro_tile[0] == 80:
-        assert isinstance(decode, GroupedPairIQ2XXSDecodePolicy)
-        assert decode.fused_grid_selector
-        assert kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes
-    if (
-        isinstance(decode, GroupedPairQ3DecodePolicy)
-        and decode.variable_bitfield_extraction
-    ):
-        assert kernel_spec.route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
-    if isinstance(decode, GroupedPairIQ2XXSDecodePolicy) and decode.fused_grid_selector:
-        assert kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes
-    if kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes:
-        assert kernel_spec.row_task_rows is None
-    else:
-        assert kernel_spec.row_task_rows is not None
-        assert kernel_spec.row_task_rows > 0
-        assert kernel_spec.row_task_rows <= kernel_spec.geometry.macro_tile[0]
-
-    physical = (
-        grouped_iq2_s_pair_physical_plan(kernel_spec.route_ownership)
-        if problem.quant_data_type == "IQ2_S"
-        else (
-            grouped_iq2_xxs_pair_physical_plan(
-                kernel_spec.route_ownership, kernel_spec.geometry.macro_tile[0]
-            )
-            if problem.quant_data_type == "IQ2_XXS"
-            else grouped_q3_k_pair_physical_plan(kernel_spec.route_ownership)
+        require(
+            problem.quant_data_type == "IQ2_XXS",
+            'failed requirement: problem.quant_data_type == "IQ2_XXS"',
         )
+    if kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes:
+        if kernel_spec.row_task_rows is not None:
+            raise ValueError("failed requirement: kernel_spec.row_task_rows is None")
+    else:
+        if kernel_spec.row_task_rows is None:
+            raise ValueError(
+                "failed requirement: kernel_spec.row_task_rows is not None"
+            )
+        require(
+            kernel_spec.row_task_rows > 0,
+            "failed requirement: kernel_spec.row_task_rows > 0",
+        )
+        require(
+            kernel_spec.row_task_rows <= kernel_spec.geometry.macro_tile[0],
+            "failed requirement: kernel_spec.row_task_rows <= kernel_spec.geometry.macro_tile[0]",
+        )
+
+    physical = grouped_pair_physical_plan(
+        problem.quant_data_type,
+        kernel_spec.route_ownership,
+        kernel_spec.geometry.macro_tile[0],
     )
     physical.resources.admit(GFX1151_RESOURCE_CAPACITY)
 
@@ -390,11 +358,7 @@ class GroupedForwardPairRouteState:
 class DerivedGroupedForwardPairState:
     problem: GroupedForwardPairProblem
     semantics: QuantForwardSemantics
-    physical_plan: (
-        GroupedIQ2SPairPhysicalPlan
-        | GroupedIQ2XXSPairPhysicalPlan
-        | GroupedQ3KPairPhysicalPlan
-    )
+    physical_plan: GroupedPairPhysicalPlan
     contract: GroupedForwardPairContract
     kernel_spec: GroupedForwardPairKernelSpec
     route: GroupedForwardPairRouteState
@@ -413,17 +377,14 @@ class DerivedGroupedForwardPairState:
         kernel_spec: GroupedForwardPairKernelSpec,
     ) -> "DerivedGroupedForwardPairState":
         contract = GroupedForwardPairContract.for_problem(problem)
-        assert problem.quant_data_type in {"IQ2_S", "IQ2_XXS", "Q3_K"}
-        physical = (
-            grouped_iq2_s_pair_physical_plan(kernel_spec.route_ownership)
-            if problem.quant_data_type == "IQ2_S"
-            else (
-                grouped_iq2_xxs_pair_physical_plan(
-                    kernel_spec.route_ownership, kernel_spec.geometry.macro_tile[0]
-                )
-                if problem.quant_data_type == "IQ2_XXS"
-                else grouped_q3_k_pair_physical_plan(kernel_spec.route_ownership)
-            )
+        require(
+            problem.quant_data_type in {"IQ2_S", "IQ2_XXS", "Q3_K"},
+            'failed requirement: problem.quant_data_type in {"IQ2_S", "IQ2_XXS", "Q3_K"}',
+        )
+        physical = grouped_pair_physical_plan(
+            problem.quant_data_type,
+            kernel_spec.route_ownership,
+            kernel_spec.geometry.macro_tile[0],
         )
         semantics = QuantForwardSemantics.for_quant_type(problem.quant_data_type)
         blocks_per_weight_row = problem.in_features // contract.block_values
@@ -481,24 +442,37 @@ class DerivedGroupedForwardPairState:
         return (self.problem.aggregate_rows, self.problem.out_features)
 
     def grid(self, route_entries: int) -> tuple[int, int, int]:
-        assert (
-            self.kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes
+        require(
+            self.kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes,
+            "failed requirement: self.kernel_spec.route_ownership is GroupedPairRouteOwnership.SerialRoutes",
         )
-        assert not (
-            route_entries <= 0 or route_entries > self.problem.max_route_entries
+        require(
+            not (route_entries <= 0 or route_entries > self.problem.max_route_entries),
+            "failed requirement: not ( route_entries <= 0 or route_entries > self.problem.max_route_entries )",
         )
         return (self.output_column_tiles, route_entries, 1)
 
     def row_task_capacity(self, route_entries: int) -> int:
-        assert not (
-            route_entries <= 0 or route_entries > self.problem.max_route_entries
-        )
+        if route_entries <= 0 or route_entries > self.problem.max_route_entries:
+            raise ValueError(
+                f"route_entries ({route_entries}) must be in 1..{self.problem.max_route_entries}"
+            )
         row_tile = self.kernel_spec.row_task_rows
-        assert row_tile is not None
-        return (self.problem.aggregate_rows + row_tile - 1) // row_tile + route_entries
+        if row_tile is None:
+            raise ValueError("row_task_rows is required for DeviceRowTasks")
+        capacity = _row_task_capacity(
+            self.problem.aggregate_rows, route_entries, row_tile
+        )
+        if capacity > 65535:
+            raise ValueError(
+                f"row_task_capacity ({capacity}) exceeds HIP grid Y limit 65535"
+            )
+        return capacity
 
     def row_task_grid(self, route_entries: int) -> tuple[int, int, int]:
-        assert (
-            self.kernel_spec.route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
+        require(
+            self.kernel_spec.route_ownership
+            is GroupedPairRouteOwnership.DeviceRowTasks,
+            "failed requirement: self.kernel_spec.route_ownership is GroupedPairRouteOwnership.DeviceRowTasks",
         )
         return (self.output_column_tiles, self.row_task_capacity(route_entries), 1)

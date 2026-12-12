@@ -1,14 +1,13 @@
-"""Structural debt inventory for the assembly-writer refactor."""
+"""Architectural boundary invariants for the GGTensile codegen backend."""
 
 import ast
 from pathlib import Path
 
 from tests.ggtensile.support import (
     BWD_IMPLEMENTATION_SOURCE_PATHS,
-    BWD_WRITER_SOURCE_PATH,
+    EMISSION_SOURCE_PATH,
     FWD_LOWERING_SOURCE_PATHS,
     FWD_PHYSICAL_SOURCE_PATH,
-    FWD_WRITER_SOURCE_PATH,
     WRITER_SOURCE_PATHS,
 )
 
@@ -22,34 +21,13 @@ _SHARED_RUNTIME_MODULES = (
     _SHARED / "direct_launcher.py",
     _SHARED / "hip_runtime.py",
 )
+_ALL_GGTENSILE_MODULES = tuple(sorted(_TOOLS.glob("*.py")))
 _ALL_LOWERING_MODULES = tuple(sorted(_TOOLS.glob("*lowering*.py")))
 _ALL_PHYSICAL_MODULES = tuple(sorted(_TOOLS.glob("*physical*.py")))
-_FORWARD_AUTHORITY_CONSUMERS = (
-    FWD_WRITER_SOURCE_PATH,
-    FWD_PHYSICAL_SOURCE_PATH,
-    _INSPECTION,
-)
-_GROUPED_ROUTE = _TOOLS / "grouped_mmq_fwd_route.py"
-_GROUPED_WRITER = _TOOLS / "kernel_writer_assembly_grouped_mmq_fwd.py"
-_GROUPED_PAIR_WRITER = _TOOLS / "kernel_writer_assembly_grouped_mmq_fwd_pair.py"
-_GROUPED_IQ2S_LOWERING = _TOOLS / "grouped_mmq_fwd_lowering_iq2_s.py"
-_GROUPED_Q2_LOWERING = _TOOLS / "grouped_mmq_fwd_lowering_q2_k.py"
-_BACKWARD_WRITER = _TOOLS / "kernel_writer_assembly_mmq_bwd.py"
-_ASSEMBLY = _TOOLS / "kernel_writer_assembly.py"
-_MMQ_FWD_PHYSICAL = _TOOLS / "mmq_fwd_physical.py"
-_GROUPED_LOWERINGS = tuple(sorted(_TOOLS.glob("grouped_mmq_fwd_lowering*.py")))
 
 
 def _source(path: Path) -> str:
     return path.read_text(encoding="utf-8")
-
-
-def _class_names(path: Path) -> set[str]:
-    return {
-        node.name
-        for node in ast.parse(_source(path), filename=str(path)).body
-        if isinstance(node, ast.ClassDef)
-    }
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -62,23 +40,21 @@ def _imported_modules(path: Path) -> set[str]:
     return modules
 
 
+def test_ggtensile_has_no_rocisa_dependency() -> None:
+    for path in _ALL_GGTENSILE_MODULES:
+        assert not {
+            module for module in _imported_modules(path) if "rocisa" in module
+        }, path
+
+
 def test_writer_source_discovery_tracks_directional_modules() -> None:
     expected = {
-        FWD_WRITER_SOURCE_PATH,
+        EMISSION_SOURCE_PATH,
         FWD_PHYSICAL_SOURCE_PATH,
         *FWD_LOWERING_SOURCE_PATHS,
-        BWD_WRITER_SOURCE_PATH,
         *BWD_IMPLEMENTATION_SOURCE_PATHS,
     }
     assert expected <= set(WRITER_SOURCE_PATHS)
-
-
-def test_known_exact_shape_validation_debt_does_not_grow() -> None:
-    source = _source(_VALIDATION)
-    known_markers = {
-        marker for marker in ("problem_size.n.production",) if marker in source
-    }
-    assert known_markers == set()
 
 
 def test_backward_capability_has_no_exact_shape_instruction_gate() -> None:
@@ -132,22 +108,6 @@ def test_known_writer_text_rewrite_debt_does_not_grow() -> None:
     assert offenders == set()
 
 
-def test_backward_emission_inherits_ordinary_instruction_formatting() -> None:
-    emission = next(
-        path
-        for path in BWD_IMPLEMENTATION_SOURCE_PATHS
-        if path.name == "mmq_bwd_emission.py"
-    )
-    tree = ast.parse(_source(emission), filename=str(emission))
-    assembly = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "Assembly"
-    )
-    methods = {node.name for node in assembly.body if isinstance(node, ast.FunctionDef)}
-    assert "inst" not in methods
-
-
 def test_planners_and_lowerers_preserve_import_boundaries() -> None:
     forbidden_lowerer_modules = (
         "benchmark",
@@ -197,12 +157,7 @@ def test_kernel_abi_definitions_and_runtime_packing_have_one_owner() -> None:
         source = _source(path)
         assert "ctypes.byref(argument)" not in source, path
         assert "ctypes.c_void_p * len(arguments)" not in source, path
-    for path in (
-        _INSPECTION,
-        _TOOLS / "grouped_mmq_fwd_inspection.py",
-        _TOOLS / "grouped_mmq_fwd_pair_inspection.py",
-    ):
-        assert "_EXPECTED_" not in _source(path), path
+    assert "_EXPECTED_" not in _source(_INSPECTION)
 
 
 def test_lowerers_do_not_use_untyped_cross_lowerer_borrowing() -> None:
@@ -210,57 +165,6 @@ def test_lowerers_do_not_use_untyped_cross_lowerer_borrowing() -> None:
         source = _source(path)
         assert "cast(Any" not in source, path
         assert "getattr(" not in source, path
-
-    batched_tree = ast.parse(_source(_TOOLS / "batched_mmq_fwd_lowering.py"))
-    batched_lowering = next(
-        node
-        for node in batched_tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "BatchedQ8ForwardLowering"
-    )
-    assert batched_lowering.bases == []
-
-
-def test_phase_six_removes_confirmed_one_hop_aliases_only() -> None:
-    backward_writer = _source(_BACKWARD_WRITER)
-    q2_lowering = _source(_GROUPED_Q2_LOWERING)
-    iq2_lowering = _source(_GROUPED_IQ2S_LOWERING)
-    assert "self.solution =" not in backward_writer
-    assert "self.registers = self.physical.registers" in backward_writer
-    assert "def _q2_physical" not in q2_lowering
-    assert "_q2_physical(" not in q2_lowering
-    assert "def _registers" not in iq2_lowering
-    assert "self._registers" not in iq2_lowering
-    assert "DeterministicRegisterPool" in _source(_ASSEMBLY)
-    assert "DeterministicRegisterPool" in _source(_MMQ_FWD_PHYSICAL)
-
-
-def test_forward_lowering_has_no_copy_projection_or_unused_protocol() -> None:
-    lowering_classes = set().union(
-        *(_class_names(path) for path in FWD_LOWERING_SOURCE_PATHS)
-    )
-    assert "ForwardBodyLowering" not in lowering_classes
-
-    tree = ast.parse(_source(FWD_PHYSICAL_SOURCE_PATH))
-    protocols = {
-        node.name
-        for node in tree.body
-        if isinstance(node, ast.ClassDef)
-        and any(
-            isinstance(base, ast.Name) and base.id == "Protocol" for base in node.bases
-        )
-    }
-    assert {
-        "SignedInt8TiledLdsRegisters",
-        "SignedInt8TiledLdsScaleLayout",
-    } <= protocols
-    projection_methods = {
-        member.name
-        for node in tree.body
-        if isinstance(node, ast.ClassDef) and node.name in protocols
-        for member in node.body
-        if isinstance(member, ast.FunctionDef)
-    }
-    assert not projection_methods & {"from_plan", "from_layout"}
 
 
 def test_inspection_consumes_backward_physical_resources_without_replay() -> None:
@@ -272,53 +176,15 @@ def test_inspection_consumes_backward_physical_resources_without_replay() -> Non
 def test_forward_authority_consumers_do_not_repeat_weight_staging_sets() -> None:
     weight_staging_values = {
         "Q6StructuredDecoded",
-        "Q3HipTiledLds",
         "Q3FullWeightTiledLds",
-        "Q8DirectGlobal",
-        "Q8RegisterTiled",
         "Q8HipTiledLds",
         "Q8SmallMTiledLds",
         "DecodedWeightLdsBatch8",
     }
-    for path in _FORWARD_AUTHORITY_CONSUMERS:
+    for path in (EMISSION_SOURCE_PATH, FWD_PHYSICAL_SOURCE_PATH, _INSPECTION):
         values = {
             node.value
             for node in ast.walk(ast.parse(_source(path), filename=str(path)))
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
         }
         assert not weight_staging_values & values, path
-
-
-def test_grouped_route_emitter_owns_the_complete_route_prologue() -> None:
-    private_route_methods = (
-        "_emit_kernarg_loads",
-        "_emit_exact_shape_guard",
-        "_emit_route_load_and_guard",
-        "_emit_expert_pointer_rebase",
-    )
-    route_source = _source(_GROUPED_ROUTE)
-    assert all(f"def {method}" in route_source for method in private_route_methods)
-    for path in _GROUPED_LOWERINGS:
-        source = _source(path)
-        assert not {
-            method for method in private_route_methods if f".{method}(" in source
-        }, path
-
-
-def test_iq2_s_lowering_owns_codebook_rodata_emission() -> None:
-    facade = _source(_GROUPED_WRITER)
-    lowering = _source(_GROUPED_IQ2S_LOWERING)
-    assert "iq2_s_grid" not in facade
-    assert "LoweringResult" in lowering
-    assert "iq2_s_grid_rodata" in lowering
-
-
-def test_grouped_forward_facades_do_not_dispatch_on_quant_names() -> None:
-    quant_names = {"Q2_K", "Q3_K", "Q4_K", "Q5_K", "IQ2_S", "IQ2_XXS"}
-    for path in (_GROUPED_WRITER, _GROUPED_PAIR_WRITER):
-        literal_strings = {
-            node.value
-            for node in ast.walk(ast.parse(_source(path), filename=str(path)))
-            if isinstance(node, ast.Constant) and isinstance(node.value, str)
-        }
-        assert not quant_names & literal_strings, path

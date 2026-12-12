@@ -38,12 +38,12 @@
       },
       "Ownership": {
         "MIWaveGroup": [
-          4,
-          1
+          1,
+          4
         ],
         "MIWaveTile": [
-          2,
-          4
+          8,
+          1
         ]
       },
       "GlobalMemory": {
@@ -54,28 +54,19 @@
         "AddressHoist": "Q3FullTile336",
         "LdsLayout": "Canonical",
         "LdsPadA": 0,
-        "LdsPadB": 0,
-        "LdsBlockSizePerPad": 64
+        "LdsPadB": 0
       },
       "Decode": {
-        "MetadataConversion": "Float16DToFloat32Signed6ScaleShared",
-        "DecodeReadyFrontier": true
+        "MetadataConversion": "Float16DToFloat32Signed6ScaleShared"
       },
       "Staging": {
-        "PrefetchGlobalRead": "DoubleStage",
-        "PrefetchLocalRead": "SingleStage",
-        "LdsBuffering": "Single",
-        "ClusterLocalRead": "Disabled",
-        "ScheduleGlobalRead": "Default",
-        "ScheduleLocalWrite": "Default",
-        "ScheduleIterAlg": "ExplicitPipeline"
+        "PrefetchGlobalRead": "DoubleStage"
       },
       "DataMovement": {
         "PayloadGlobalReadVectorWidth": 16,
         "MetadataLoadVectorWidth": 16,
         "PayloadLdsWriteVectorWidth": 16,
-        "MetadataLdsWriteVectorWidth": 4,
-        "DecodeProducerCount": 2
+        "MetadataLdsWriteVectorWidth": 4
       }
     }
   ],

@@ -8,14 +8,13 @@ from tests.ggtensile.grouped_forward_fixtures import (
     grouped_forward_problem,
 )
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     instance_hash,
     instance_name,
     mapping_for_instance,
     parse_instance,
     problem_type_for_family,
-    writer_for_instance,
 )
-from tools.ggtensile.grouped_mmq_fwd_inspection import inspect_grouped_forward_artifact
 from tools.ggtensile.grouped_mmq_fwd_model import (
     GroupedActivationStaging,
     GroupedForwardProblem,
@@ -29,11 +28,12 @@ from tools.ggtensile.grouped_mmq_fwd_spec import (
     GroupedForwardKernelSpec,
     GroupedRowTileDispatchPolicy,
 )
-from tools.ggtensile.grouped_mmq_fwd_validation import validate_grouped_forward_solution
 from tools.ggtensile.identity import KernelFamily
-from tools.ggtensile.kernel_instance import KernelInstance
-from tools.ggtensile.model import SchemaError
+from tools.ggtensile.inspection import inspect_artifact
+from tools.ggtensile.model import KernelInstance
+from tools.ggtensile.schema import SchemaError
 from tools.ggtensile.toolchain import Toolchain
+from tools.ggtensile.validation import validate_grouped_forward_solution
 from tools.launch_plan import plan_for_ggtensile_instance
 from tools.schema import Operation
 
@@ -50,10 +50,7 @@ def _instance(
 
 
 def _key(aggregate_rows: int = 16384) -> KernelInstance:
-    return _instance(
-        grouped_forward_problem("Q4_K", aggregate_rows),
-        GroupedForwardTestSolutions.q4_k_serial_direct(),
-    )
+    return _decoded_key(aggregate_rows=aggregate_rows)
 
 
 def _decoded_key(
@@ -95,22 +92,6 @@ def _q2_selected_solution(aggregate_rows: int) -> GroupedForwardKernelSpec:
 def _iq2_s_key(aggregate_rows: int = 16_384) -> KernelInstance:
     return _instance(
         grouped_forward_problem("IQ2_S", aggregate_rows),
-        GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64(),
-    )
-
-
-def _iq2_s_linear_key(aggregate_rows: int = 16_384) -> KernelInstance:
-    return _instance(
-        grouped_forward_problem("IQ2_S", aggregate_rows),
-        GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64_linear_activation(),
-    )
-
-
-def _iq2_s_payload_prefetch_key(
-    aggregate_rows: int = 16_384,
-) -> KernelInstance:
-    return _instance(
-        grouped_forward_problem("IQ2_S", aggregate_rows),
         GroupedForwardTestSolutions.iq2_s_serial_full_weight_lds_64_linear_payload_prefetch(),
     )
 
@@ -131,15 +112,12 @@ def _state(instance: KernelInstance) -> DerivedGroupedForwardState:
     return DerivedGroupedForwardState.from_problem_spec(*_problem_spec(instance))
 
 
-def _writer(instance: KernelInstance, toolchain: Toolchain):
-    return writer_for_instance(instance, toolchain)
+def _writer(instance: KernelInstance, _toolchain: Toolchain | None = None):
+    return emission_plan_for_instance(instance)
 
 
 def _inspect(instance: KernelInstance, code_object: Path, toolchain: Toolchain):
-    problem, spec = _problem_spec(instance)
-    return inspect_grouped_forward_artifact(
-        problem, spec, instance_name(instance), code_object, toolchain
-    )
+    return inspect_artifact(instance, code_object, toolchain)
 
 
 def test_grouped_key_rejects_unknown_root_field() -> None:
@@ -163,15 +141,14 @@ def test_grouped_iq2_s_exact_production_keys_derive(aggregate_rows: int) -> None
     assert state.expected_activation_shape == (4, aggregate_rows, 144)
     assert state.expected_output_shape == (aggregate_rows, 2048)
     assert state.grid(256) == (32, 256, 1)
-    assert state.physical_plan.resources.lds_bytes == 30_720
+    assert state.physical_plan.resources.lds_bytes == 19_456
 
 
 def test_grouped_iq2_s_writer_embeds_distributed_codebook_decode() -> None:
-    source = writer_for_instance(_iq2_s_key(35), Toolchain.discover()).source()
+    source = emission_plan_for_instance(_iq2_s_key(35)).render()
     assert "GGTensile grouped IQ2_S MMQ forward" in source
-    assert "Cooperatively decode one IQ2_S row half per workitem." in source
-    assert "v_and_b32 v107, 1, v111" in source
-    assert "v_and_b32 v107, 63, v0" not in source
+    assert "Decode IQ2_S selected K128 half 0 in two lane groups." in source
+    assert "Decode IQ2_S selected K128 half 1 in two lane groups." in source
     assert (
         sum(
             "global_load_b64" in line and "s[38:39]" in line
@@ -232,14 +209,14 @@ def test_grouped_decoded_writer_emits_an_arbitrary_row_partition() -> None:
     )
     source = _writer(
         _decoded_key(spec, aggregate_rows=35), Toolchain.discover()
-    ).source()
+    ).render()
     assert ".LGroupedQ5KActivationRows16Dispatch0:" in source
     assert ".LGroupedQ5KMmaRows16Dispatch0:" in source
     assert ".LGroupedQ5KEpilogueRows16Dispatch:" in source
 
 
 def test_grouped_iq2_s_linear_activation_stage_is_coalesced() -> None:
-    source = _writer(_iq2_s_linear_key(35), Toolchain.discover()).source()
+    source = _writer(_iq2_s_key(35), Toolchain.discover()).render()
     assert "Linearly stage one coalesced 9,216-byte" in source
     assert "v_add_nc_u32 v101, 4096, v101" in source
     assert "v_add_nc_u32 v107, 8192, v107" in source
@@ -247,26 +224,24 @@ def test_grouped_iq2_s_linear_activation_stage_is_coalesced() -> None:
 
 
 def test_grouped_iq2_s_payload_prefetch_overlaps_fragment_correction() -> None:
-    source = _writer(_iq2_s_payload_prefetch_key(35), Toolchain.discover()).source()
-    assert "v_bfe_u32 v89, v87, 4, 4" in source
-    assert "v_bfe_u32 v89, v33, 30, 2" in source
-    assert "v_bfe_u32 v88, v34, 28, 4" in source
+    source = _writer(_iq2_s_key(35), Toolchain.discover()).render()
+    assert source.count("global_load_b128") >= 2
     assert "s_mov_b32 s32, 0x03020100" in source
-    assert "v_mul_lo_u32 v90, 0x810204, v89" in source
-    assert "v_and_or_b32 v90, v90, 0x04040404, s32" in source
-    assert source.count("v_mul_f32 v32, 0.25, v32") == 1
-    assert source.count("v_add_f32 v88, 0.5, v88") == 8
-    assert "v_fmac_f32 v88, 0.5, v32" not in source
-    prefetch = source.index("Prefetch IQ2_S half 0 group 1 payloads.")
+    assert "v_mul_lo_u32" in source
+    assert "0x810204" in source
+    assert "0x04040404, s32" in source
+    assert source.count("v_mul_f32 v32, 0.25, v32") == 2
+    assert source.count("v_add_f32") >= 8
+    assert "v_fmac_f32" not in source
+    prefetch = source.index("Prefetch")
     correction = source.index("v_cvt_f32_i32 v32, v32", prefetch)
     scale_read = source.index("ds_read2_b32 v[84:85]", correction)
     assert prefetch < correction < scale_read
-    assert "s_waitcnt lgkmcnt(4)" in source
     assert "s_waitcnt lgkmcnt(6)" in source
 
 
 def test_grouped_iq2_s_artifact_passes_strict_inspection(tmp_path: Path) -> None:
-    key = _iq2_s_payload_prefetch_key(35)
+    key = _iq2_s_key(35)
     toolchain = Toolchain.discover()
     assembly = tmp_path / "kernel.s"
     obj = tmp_path / "kernel.o"
@@ -277,7 +252,7 @@ def test_grouped_iq2_s_artifact_passes_strict_inspection(tmp_path: Path) -> None
     inspection = _inspect(key, code_object, toolchain)
     assert inspection.vgpr_count == 116
     assert inspection.sgpr_count == 40
-    assert inspection.lds_num_bytes == 30_720
+    assert inspection.lds_num_bytes == 19_456
     assert inspection.wmma_count == 64
     assert inspection.barrier_count == 4
     assert inspection.private_segment_bytes == 0
@@ -286,7 +261,7 @@ def test_grouped_iq2_s_artifact_passes_strict_inspection(tmp_path: Path) -> None
 
 
 def test_grouped_iq2_s_rebuild_is_deterministic(tmp_path: Path) -> None:
-    key = _iq2_s_payload_prefetch_key(65_536)
+    key = _iq2_s_key(65_536)
     toolchain = Toolchain.discover()
     sources = []
     code_objects = []
@@ -314,7 +289,7 @@ def test_grouped_q4_k_exact_production_keys_derive(
     assert state.expected_packed_weight_shape == (256, 2048, 288)
     assert state.expected_activation_shape == (4, aggregate_rows, 144)
     assert state.expected_output_shape == (aggregate_rows, 2048)
-    assert state.grid(256) == (128, 256, 1)
+    assert state.grid(256) == (32, 256, 1)
 
 
 @pytest.mark.parametrize("aggregate_rows", (12_288, 49_152, 196_608))
@@ -333,24 +308,11 @@ def test_grouped_q2_k_exact_production_keys_derive(
     assert key.kernel_spec == _q2_selected_solution(aggregate_rows)
 
 
-def test_grouped_q2_k_writer_emits_f16_d2s6_unrolled_groups() -> None:
-    solution = GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_unrolled()
-    source = _writer(
-        _q2_key(solution, aggregate_rows=35), Toolchain.discover()
-    ).source()
-    assert "GGTensile grouped Q2_K MMQ forward" in source
-    assert "F16_D2S6" in source
-    assert "Decode Q2_K two-bit payload" in source
-    assert source.count("Statically lowered Q2_K group") > 0
-    assert "s_cmp_ge_u32 s31, 6" not in source
-    assert source.count("s_barrier") == 4
-
-
 def test_grouped_q2_k_writer_emits_distributed_mixed_tail() -> None:
     solution = GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16()
     source = _writer(
         _q2_key(solution, aggregate_rows=35), Toolchain.discover()
-    ).source()
+    ).render()
     assert (
         "Queue eight distributed Q2 payload/scale/dm rows before conversion." in source
     )
@@ -366,33 +328,15 @@ def test_grouped_q2_k_writer_emits_distributed_mixed_tail() -> None:
     "solution, expected_vgprs, expected_lds, expected_wmmas",
     (
         (
-            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32(),
-            135,
-            25_600,
-            12,
-        ),
-        (
-            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_unrolled(),
-            135,
-            25_600,
-            40,
-        ),
-        (
-            GroupedForwardTestSolutions.q2_k_serial_decoded_lds_64_unrolled(),
-            159,
-            30_208,
-            80,
-        ),
-        (
             GroupedForwardTestSolutions.q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16(),
             135,
-            25_600,
+            25_088,
             60,
         ),
         (
             GroupedForwardTestSolutions.q2_k_serial_decoded_lds_64_hip_distributed(),
             159,
-            30_208,
+            29_696,
             80,
         ),
     ),
@@ -450,7 +394,7 @@ def test_grouped_q2_k_rejects_cross_format_solution() -> None:
         grouped_forward_problem("Q2_K", 35),
         GroupedForwardTestSolutions.q4_k_serial_decoded_lds(),
     )
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         _validate(key)
 
 
@@ -473,7 +417,7 @@ def test_grouped_q5_k_writer_emits_high_bit_decode() -> None:
     solution = GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_a1d2p2()
     source = _writer(
         _q5_key(solution, aggregate_rows=35), Toolchain.discover()
-    ).source()
+    ).render()
     assert "GGTensile grouped Q5_K MMQ forward" in source
     assert "Cooperatively decode Q5_K payload into padded LDS rows." in source
     assert "Build Q5_K high-bit and low-nibble payload addresses." in source
@@ -487,7 +431,7 @@ def test_grouped_q5_k_writer_emits_three_way_row_dispatch() -> None:
     solution = GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2()
     source = _writer(
         _q5_key(solution, aggregate_rows=388), Toolchain.discover()
-    ).source()
+    ).render()
     assert source.count("s_cmp_le_u32 s36, 32") == 5
     assert source.count("s_cmp_le_u32 s36, 64") == 5
     assert ".LGroupedQ5KActivationRows32Dispatch0:" in source
@@ -504,31 +448,31 @@ def test_grouped_q5_k_writer_emits_three_way_row_dispatch() -> None:
         (
             GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_a1d2p2(),
             239,
-            38_400,
+            37_888,
             32,
         ),
         (
             GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_a1d2p2(),
             239,
-            38_400,
+            37_888,
             48,
         ),
         (
             GroupedForwardTestSolutions.q5_k_serial_decoded_lds_scheduled_mixed64_mixed32_a1d4p2(),
             239,
-            38_400,
+            37_888,
             56,
         ),
         (
             GroupedForwardTestSolutions.q5_k_serial_decoded_lds_64_scheduled_a1d4p2(),
             159,
-            29_184,
+            28_672,
             16,
         ),
         (
             GroupedForwardTestSolutions.q5_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             159,
-            29_184,
+            28_672,
             24,
         ),
     ),
@@ -592,12 +536,12 @@ def test_grouped_q5_k_accepts_shared_decoded_spec() -> None:
 
 def test_grouped_q4_k_decoded_plans_cover_row_tiles() -> None:
     cases = (
-        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds(), 239, 38_400, 32),
-        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64(), 159, 29_184, 16),
+        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds(), 239, 37_888, 32),
+        (GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64(), 159, 28_672, 16),
         (
             GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32(),
             159,
-            29_184,
+            28_672,
             24,
         ),
     )
@@ -610,14 +554,7 @@ def test_grouped_q4_k_decoded_plans_cover_row_tiles() -> None:
         assert state.physical_plan.resources.sgprs == 40
         assert state.physical_plan.resources.lds_bytes == lds_bytes
         assert state.problem_size.m == 35
-        assert (
-            state.kernel_spec.decode.independent_metadata_extraction
-            is solution.decode.independent_metadata_extraction
-        )
-        assert (
-            state.kernel_spec.decode.defer_metadata_reads
-            is solution.decode.defer_metadata_reads
-        )
+        assert state.kernel_spec.decode == solution.decode
         assert solution.geometry.tail_macro_tile0 <= solution.geometry.macro_tile[0]
         row_tiles = sum(state.kernel_spec.row_dispatch.body_row_tiles)
         assert 4 * row_tiles == wmmas
@@ -627,7 +564,7 @@ def test_grouped_q4_k_decoded_writer_emits_tail_and_schedule_controls() -> None:
     solution = GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2()
     source = _writer(
         _decoded_key(solution, aggregate_rows=35), Toolchain.discover()
-    ).source()
+    ).render()
     assert "s_cmp_le_u32 s36, 32" in source
     assert "ds_write_b32" in source
     assert "s_waitcnt lgkmcnt(7)" in source
@@ -642,13 +579,13 @@ def test_grouped_q4_k_decoded_writer_emits_tail_and_schedule_controls() -> None:
         (
             GroupedForwardTestSolutions.q4_k_serial_decoded_lds_scheduled_a1d2p2(),
             239,
-            38_400,
+            37_888,
             32,
         ),
         (
             GroupedForwardTestSolutions.q4_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2(),
             159,
-            29_184,
+            28_672,
             24,
         ),
     ),
@@ -706,7 +643,7 @@ def test_grouped_q4_k_identity_round_trips_strict_mapping() -> None:
 
 
 def test_grouped_q4_k_rejects_inactive_solution_fields() -> None:
-    solution = GroupedForwardTestSolutions.q4_k_serial_direct()
+    solution = GroupedForwardTestSolutions.q4_k_serial_decoded_lds()
     key = _instance(
         grouped_forward_problem("Q4_K", 35),
         replace(
@@ -714,17 +651,11 @@ def test_grouped_q4_k_rejects_inactive_solution_fields() -> None:
             geometry=replace(solution.geometry, work_group=(64, 1, 1)),
         ),
     )
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         _validate(key)
 
 
 def test_grouped_q4_k_launch_geometries_match_each_mechanism() -> None:
-    candidate = plan_for_ggtensile_instance(Operation.GROUPED_FWD, _key(35))
-    assert (candidate.grid(4), candidate.block, candidate.dynamic_shared_bytes) == (
-        (128, 4, 1),
-        (32, 1, 1),
-        0,
-    )
     decoded = plan_for_ggtensile_instance(
         Operation.GROUPED_FWD,
         _decoded_key(
@@ -737,52 +668,3 @@ def test_grouped_q4_k_launch_geometries_match_each_mechanism() -> None:
         (128, 1, 1),
         0,
     )
-
-
-def test_grouped_q4_k_writer_emits_routed_abi_and_masks() -> None:
-    source = _writer(_key(35), Toolchain.discover()).source()
-    assert "s_load_dwordx2 s[10:11], s[0:1], 0x18" in source
-    assert "s_load_dwordx2 s[16:17], s[0:1], 0x30" in source
-    assert "s_load_dwordx2 s[18:19], s[0:1], 0x38" in source
-    assert "s_load_dwordx2" in source
-    assert source.count("s_and_saveexec_b32 s28, vcc_lo") == 9
-    assert source.count("s_mov_b32 exec_lo, s28") == 9
-    assert "s_load_dwordx2 s[22:23], s[10:11], s24" in source
-    assert "s_mul_i32 s24, s22, s18" in source
-    assert "s_cmp_lg_u32 s23, 0" in source
-    assert ".LGroupedQ4KRowLoop:" in source
-    assert ".LGroupedQ4KBlockLoop:" in source
-
-
-def test_grouped_q4_k_artifact_passes_strict_inspection(tmp_path: Path) -> None:
-    key = _key(35)
-    toolchain = Toolchain.discover()
-    first_dir = tmp_path / "first"
-    second_dir = tmp_path / "second"
-    first_writer = _writer(key, toolchain)
-    second_writer = _writer(key, toolchain)
-    first_assembly = first_dir / "kernel.s"
-    first_object = first_dir / "kernel.o"
-    first_code_object = first_dir / "kernel.hsaco"
-    second_assembly = second_dir / "kernel.s"
-    second_object = second_dir / "kernel.o"
-    second_code_object = second_dir / "kernel.hsaco"
-    first_hash = first_writer.write(first_assembly)
-    second_hash = second_writer.write(second_assembly)
-    assert first_hash == second_hash
-    assert first_assembly.read_bytes() == second_assembly.read_bytes()
-    toolchain.assemble(first_assembly, first_object)
-    toolchain.link(first_object, first_code_object)
-    toolchain.assemble(second_assembly, second_object)
-    toolchain.link(second_object, second_code_object)
-    assert first_code_object.read_bytes() == second_code_object.read_bytes()
-    inspection = _inspect(key, first_code_object, toolchain)
-    assert inspection.kernarg_segment_size == 64
-    assert inspection.vgpr_count == 88
-    assert inspection.sgpr_count == 32
-    assert inspection.wmma_count == 16
-    assert inspection.barrier_count == 0
-    assert inspection.lds_num_bytes == 0
-    assert inspection.private_segment_bytes == 0
-    assert inspection.vgpr_spill_count == 0
-    assert inspection.sgpr_spill_count == 0

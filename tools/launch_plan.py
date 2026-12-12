@@ -123,18 +123,25 @@ def plan_for_hip_config(
                 f"not ({out_features}, {in_features})"
             )
         written = out_features if config.forward else in_features
+        if written % config.column_tile:
+            raise ValueError(
+                f"MMB kernel {symbol!r} requires written extent ({written}) "
+                f"divisible by column_tile ({config.column_tile})"
+            )
         banks = 2 if operation is Operation.GROUPED_PAIR_FWD else 1
-        return LaunchPlan(
-            operation=operation,
-            category=MMB_HIP,
-            symbol=symbol,
-            grid_x=banks * written // config.column_tile,
-            grid_y=0,
-            grid_y_source=GridY.TASK_CAPACITY,
-            grid_z=1,
-            block=config.block,
-            dynamic_shared_bytes=0,
-            row_task_rows=config.row_tile,
+        return _validate_launch_plan(
+            LaunchPlan(
+                operation=operation,
+                category=MMB_HIP,
+                symbol=symbol,
+                grid_x=banks * written // config.column_tile,
+                grid_y=0,
+                grid_y_source=GridY.TASK_CAPACITY,
+                grid_z=1,
+                block=config.block,
+                dynamic_shared_bytes=0,
+                row_task_rows=config.row_tile,
+            )
         )
 
     if isinstance(config, ForwardConfig):
@@ -246,20 +253,22 @@ def plan_for_hip_config(
                 raise ValueError(
                     f"{symbol}: exact_out_features must be divisible by {step}"
                 )
-            return LaunchPlan(
-                operation=operation,
-                category=MMQ_HIP,
-                symbol=symbol,
-                grid_x=m_blocks,
-                grid_y=n_blocks,
-                grid_y_source=GridY.STATIC,
-                grid_z=config.split_k,
-                block=(128, 1, 1),
-                dynamic_shared_bytes=0,
-                split_slices=config.split_k,
-                split_chunk=split_k_chunk(
-                    config.exact_out_features, config.split_k, config.k_iteration
-                ),
+            return _validate_launch_plan(
+                LaunchPlan(
+                    operation=operation,
+                    category=MMQ_HIP,
+                    symbol=symbol,
+                    grid_x=m_blocks,
+                    grid_y=n_blocks,
+                    grid_y_source=GridY.STATIC,
+                    grid_z=config.split_k,
+                    block=(128, 1, 1),
+                    dynamic_shared_bytes=0,
+                    split_slices=config.split_k,
+                    split_chunk=split_k_chunk(
+                        config.exact_out_features, config.split_k, config.k_iteration
+                    ),
+                )
             )
         if config.group_m:
             if config.full_tiles and m_blocks % config.group_m:
@@ -364,17 +373,19 @@ def plan_for_ggtensile_instance(operation: Operation, instance) -> LaunchPlan:
         grid_y_scale = (
             launch.route_split_factor if operation is Operation.GROUPED_PAIR_BWD else 1
         )
-    return LaunchPlan(
-        operation=operation,
-        category=MMQ_GGTENSILE,
-        symbol=symbol,
-        grid_x=launch.grid[0],
-        grid_y=grid_y,
-        grid_y_source=grid_y_source,
-        grid_z=launch.grid[2],
-        block=launch.work_group,
-        dynamic_shared_bytes=0,
-        grid_y_scale=grid_y_scale,
-        row_task_rows=launch.row_task_rows or 0,
-        row_task_capacity=launch.row_task_capacity or 0,
+    return _validate_launch_plan(
+        LaunchPlan(
+            operation=operation,
+            category=MMQ_GGTENSILE,
+            symbol=symbol,
+            grid_x=launch.grid[0],
+            grid_y=grid_y,
+            grid_y_source=grid_y_source,
+            grid_z=launch.grid[2],
+            block=launch.work_group,
+            dynamic_shared_bytes=0,
+            grid_y_scale=grid_y_scale,
+            row_task_rows=launch.row_task_rows or 0,
+            row_task_capacity=0,
+        )
     )

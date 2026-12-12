@@ -8,20 +8,19 @@ from tests.ggtensile.grouped_backward_pair_fixtures import (
     grouped_backward_pair_problem,
 )
 from tools.abi import GROUPED_PAIR_BWD_ABI
+from tools.ggtensile.codebooks import iq2_s_grid_values
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     instance_name,
     launch_for_instance,
     mapping_for_instance,
     parse_instance,
     problem_type_for_family,
-    writer_for_instance,
-)
-from tools.ggtensile.grouped_mmq_bwd_pair_inspection import (
-    inspect_grouped_backward_pair_artifact,
 )
 from tools.ggtensile.grouped_mmq_bwd_pair_model import (
     GroupedBackwardPairProblem,
     GroupedBackwardPairProjectionPolicy,
+    GroupedBackwardPairRouteOwnership,
     PairCodebookStorage,
     PairPointerMode,
     PairReadConcurrency,
@@ -33,13 +32,11 @@ from tools.ggtensile.grouped_mmq_bwd_pair_spec import (
     DerivedGroupedBackwardPairState,
     GroupedBackwardPairKernelSpec,
 )
-from tools.ggtensile.grouped_mmq_bwd_pair_validation import (
-    validate_grouped_backward_pair_solution,
-)
 from tools.ggtensile.identity import KernelFamily
-from tools.ggtensile.iq2_s_grid import iq2_s_grid_values
-from tools.ggtensile.kernel_instance import KernelInstance
+from tools.ggtensile.inspection import inspect_artifact
+from tools.ggtensile.model import KernelInstance
 from tools.ggtensile.toolchain import Toolchain
+from tools.ggtensile.validation import validate_grouped_backward_pair_solution
 
 
 def _projection_policy(
@@ -49,7 +46,6 @@ def _projection_policy(
     split_full_tiles: bool = False,
     pointer_mode: PairPointerMode = PairPointerMode.Swapped,
     read_concurrency: PairReadConcurrency = PairReadConcurrency.Serial,
-    activation_prefetch: bool = False,
     pipeline_k: bool = False,
 ) -> GroupedBackwardPairProjectionPolicy:
     return GroupedBackwardPairProjectionPolicy(
@@ -58,7 +54,6 @@ def _projection_policy(
         split_full_tiles,
         pointer_mode,
         read_concurrency,
-        activation_prefetch,
         pipeline_k,
     )
 
@@ -93,17 +88,12 @@ def _state(instance: KernelInstance) -> DerivedGroupedBackwardPairState:
     return DerivedGroupedBackwardPairState.from_problem_spec(*_problem_spec(instance))
 
 
-def _writer(instance: KernelInstance, toolchain: Toolchain):
-    return writer_for_instance(instance, toolchain)
+def _writer(instance: KernelInstance, _toolchain: Toolchain | None = None):
+    return emission_plan_for_instance(instance)
 
 
 def _inspect(instance: KernelInstance, code_object: Path, toolchain: Toolchain):
-    return inspect_grouped_backward_pair_artifact(
-        *_problem_spec(instance),
-        instance_name(instance),
-        code_object,
-        toolchain,
-    )
+    return inspect_artifact(instance, code_object, toolchain)
 
 
 def _key(rows: int = 16_384, tile: int = 64) -> KernelInstance:
@@ -167,11 +157,11 @@ def test_q3_k_backward_pair_identity_roundtrip(rows: int, tile: int) -> None:
         ("iq2_xxs_m128_n64_dual_lds_full_tile_split", 127),
         (
             "iq2_xxs_m128_n64_dual_lds_full_tile_split_concurrent_reads",
-            137,
+            135,
         ),
         (
             "iq2_xxs_m128_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a",
-            153,
+            151,
         ),
     ),
 )
@@ -185,7 +175,7 @@ def test_iq2_xxs_staged_schedule_identity_and_physical_plan(
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
     assert physical.ordinary.resources.vgprs == expected_vgprs
-    assert physical.ordinary.resources.lds_bytes == 10_240
+    assert physical.ordinary.resources.lds_bytes == 12_288
     assert physical.ordinary.lds.codebook_offset == 8_192
     assert physical.ordinary.lds.codebook_in_lds
     assert physical.second_projection is not None
@@ -207,16 +197,15 @@ def test_iq2_xxs_staged_schedule_identity_and_physical_plan(
                 read_concurrency=PairReadConcurrency.Concurrent,
             ),
             False,
-            97,
+            95,
         ),
         (
             _projection_policy(
                 split_full_tiles=True,
                 read_concurrency=PairReadConcurrency.Concurrent,
-                activation_prefetch=True,
             ),
             True,
-            105,
+            103,
         ),
     ),
 )
@@ -248,7 +237,7 @@ def test_iq2_xxs_m64_staged_schedule_identity_and_physical_plan(
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
     assert physical.ordinary.resources.vgprs == expected_vgprs
-    assert physical.ordinary.resources.lds_bytes == 10_240
+    assert physical.ordinary.resources.lds_bytes == 12_288
     assert physical.second_projection is not None
 
 
@@ -264,13 +253,13 @@ def test_iq2_xxs_m64_prefetch_a_swizzle8_selected_physical_plan() -> None:
     _validate(key)
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
-    assert physical.ordinary.resources.vgprs == 101
-    assert physical.ordinary.resources.lds_bytes == 10_240
+    assert physical.ordinary.resources.vgprs == 99
+    assert physical.ordinary.resources.lds_bytes == 12_288
     assert physical.second_projection is not None
 
-    source = _writer(key, Toolchain.discover()).source()
-    assert source.count("ds_load_b128") == 64
-    assert source.count("ds_load_b64") == 8
+    source = _writer(key, Toolchain.discover()).render()
+    assert source.count("ds_load_b128") == 72
+    assert "v_bfi_b32" in source
 
 
 def test_iq2_xxs_m64_direct_pointers_reuse_addresses_without_swaps() -> None:
@@ -280,7 +269,7 @@ def test_iq2_xxs_m64_direct_pointers_reuse_addresses_without_swaps() -> None:
     _validate(key)
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
-    assert physical.ordinary.resources.vgprs == 101
+    assert physical.ordinary.resources.vgprs == 99
     assert physical.second_projection is not None
     assert (
         physical.second_projection.registers.kernarg
@@ -291,7 +280,7 @@ def test_iq2_xxs_m64_direct_pointers_reuse_addresses_without_swaps() -> None:
         == physical.second_projection.registers.kernarg + 2
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Swap only the active packed-bank pointer pair" not in source
     assert "Swap only the active gradient pointer pair" not in source
     second_packed = (
@@ -322,18 +311,18 @@ def test_iq2_xxs_m128_direct_pointers_swizzle8_identity_and_source() -> None:
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
     resources = physical.ordinary.resources
-    assert (resources.vgprs, resources.sgprs) == (149, 41)
-    assert resources.lds_bytes == 10_240
+    assert (resources.vgprs, resources.sgprs) == (147, 40)
+    assert resources.lds_bytes == 12_288
     assert physical.second_projection is not None
     assert (
         physical.second_projection.registers.kernarg
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Swap only the active packed-bank pointer pair" not in source
     assert "Swap only the active gradient pointer pair" not in source
-    assert source.count("ds_load_b128") == 64
+    assert source.count("ds_load_b128") == 72
     assert source.count("v_wmma_f32_16x16x16_bf16") == 64
 
 
@@ -357,15 +346,15 @@ def test_iq2_xxs_m192_lower_state_identity_physical_plan_and_source() -> None:
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
     resources = physical.ordinary.resources
-    assert (resources.vgprs, resources.sgprs) == (188, 41)
-    assert resources.lds_bytes == 10_240
+    assert (resources.vgprs, resources.sgprs) == (188, 40)
+    assert resources.lds_bytes == 12_288
     assert physical.second_projection is not None
     assert (
         physical.second_projection.registers.kernarg
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert (
         "Issue the second packed projection reads alongside first A prefetch" in source
     )
@@ -388,7 +377,6 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
     assert compute.pipeline.global_read_prefetch == 2
     assert compute.pipeline.iteration.prefetch_activation
     assert compute.pipeline.iteration.interleave_wmma_waits
-    assert compute.pipeline.prefetch_packed_weight
     assert compute.pipeline.prefetch_next_packed_weight
     assert compute.decode.decoder_width == 16
     assert compute.memory.lds_swizzle_chunk_b == 8
@@ -396,7 +384,6 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
         split_full_tiles=True,
         pointer_mode=PairPointerMode.Direct,
         read_concurrency=PairReadConcurrency.Concurrent,
-        activation_prefetch=True,
         pipeline_k=True,
     )
 
@@ -406,8 +393,8 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
 
     physical = derive_grouped_backward_pair_physical_plan(_state(key))
     resources = physical.ordinary.resources
-    assert (resources.vgprs, resources.sgprs) == (101, 41)
-    assert resources.lds_bytes == 10_240
+    assert (resources.vgprs, resources.sgprs) == (99, 40)
+    assert resources.lds_bytes == 12_288
     assert resources.private_bytes == 0
     assert physical.ordinary.lds.base_offset == 0
     assert physical.ordinary.lds.num_bytes == 4_096
@@ -425,18 +412,17 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
         == physical.second_projection.registers.kernarg + 2
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Swap only the active packed-bank pointer pair" not in source
     assert "Swap only the active gradient pointer pair" not in source
+    loop_ctr = physical.ordinary.registers.loop_counter
     assert source.count("v_wmma_f32_16x16x16_bf16") == 32
     assert source.count("s_barrier") == 7
-    assert source.count("s_add_u32 s5, s5, 32") == 2
+    assert source.count(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32") == 2
     assert source.count("s_waitcnt vmcnt(2) lgkmcnt(2)") == 4
-    assert source.count("s_waitcnt vmcnt(0) lgkmcnt(2)") == 4
-    assert "s_waitcnt vmcnt(4) lgkmcnt(2)" not in source
+    assert source.count("s_waitcnt vmcnt(6) lgkmcnt(2)") == 4
 
-    first_payload = physical.ordinary.registers.global_read_b
-    second_payload = physical.second_projection.registers.global_read_b
+    sel_base = physical.ordinary.registers.valu_b
     for body in ("Full", "Tail"):
         compute_label = f".LPairKPipelineCompute{body}:"
         next_packed_label = f".LPairKPipelineNextPacked{body}:"
@@ -455,33 +441,27 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
             f"s_branch .LPairKPipelineCompute{body}", overlap_start
         )
         overlap = source[overlap_start:overlap_end]
-        first_read = overlap.index(
-            f"ds_load_b64 v[{first_payload}:{first_payload + 1}]"
+        first_read = overlap.index(f"ds_load_b128 v[{sel_base}:{sel_base + 3}]")
+        second_read = overlap.index(f"ds_load_b128 v[{sel_base + 8}:{sel_base + 11}]")
+        first_sign = overlap.index("v_bcnt_u32_b32", second_read)
+        first_wait = overlap.index("s_waitcnt lgkmcnt(2)", first_sign)
+        first_decode = overlap.index("v_bfi_b32", first_wait)
+        second_sign = overlap.index("v_bcnt_u32_b32", first_decode)
+        second_wait = overlap.index("s_waitcnt lgkmcnt(16)", second_sign)
+        second_decode = overlap.index("v_bfi_b32", second_wait)
+        assert (
+            first_read
+            < second_read
+            < first_sign
+            < first_wait
+            < first_decode
+            < second_sign
+            < second_wait
+            < second_decode
         )
-        second_read = overlap.index(
-            f"ds_load_b64 v[{second_payload}:{second_payload + 1}]"
-        )
-        first_sign = overlap.index(
-            "// Sign the two IQ2_XXS grids and reconstruct their scale."
-        )
-        first_decode = overlap.index(
-            "// Decode IQ2_XXS signed codebook values into LDS."
-        )
-        second_sign = overlap.index(
-            "// Sign the two IQ2_XXS grids and reconstruct their scale.",
-            first_decode,
-        )
-        second_decode = overlap.index(
-            "// Decode IQ2_XXS signed codebook values into LDS.",
-            second_sign,
-        )
-        assert first_read < second_read < first_sign < first_decode
-        assert first_decode < second_sign < second_decode
-        assert first_sign < overlap.index("s_waitcnt lgkmcnt(2)") < first_decode
-        assert second_sign < overlap.index("s_waitcnt lgkmcnt(16)") < second_decode
 
     tail = source[source.index(".LPairKPipelineComputeTail:") :]
-    assert tail.index("s_add_u32 s5, s5, 32") < tail.index(
+    assert tail.index(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32") < tail.index(
         "s_cbranch_scc1 .LGroupedBackwardInactiveWave0TailSecondLds"
     )
 
@@ -493,14 +473,14 @@ def test_iq2_xxs_prefetch_a_wait_frontier_tracks_m_tiles() -> None:
         64: _writer(
             _instance(grouped_backward_pair_problem("IQ2_XXS", 35), m64),
             toolchain,
-        ).source(),
+        ).render(),
         128: _writer(
             _instance(
                 grouped_backward_pair_problem("IQ2_XXS", 35),
                 GroupedBackwardPairTestSolutions.iq2_xxs_m128_n64_dual_lds_full_tile_split_concurrent_reads_prefetch_a(),
             ),
             toolchain,
-        ).source(),
+        ).render(),
     }
     assert sources[64].count("s_waitcnt vmcnt(2) lgkmcnt(0)") == 6
     assert "s_waitcnt vmcnt(4) lgkmcnt(0)" not in sources[64]
@@ -533,25 +513,25 @@ def test_backward_pair_abi_matches_specialized_launcher() -> None:
     )
 
 
-@pytest.mark.parametrize(("tile", "vgprs", "wmmas"), ((64, 81, 16), (128, 121, 32)))
+@pytest.mark.parametrize(("tile", "vgprs", "wmmas"), ((64, 83, 16), (128, 123, 32)))
 def test_backward_pair_physical_and_source(tile: int, vgprs: int, wmmas: int) -> None:
     key = _key(tile=tile)
     state = _state(key)
     physical = derive_grouped_backward_pair_physical_plan(state)
     assert physical.ordinary.resources.vgprs == vgprs
-    assert physical.ordinary.resources.sgprs == 41
+    assert physical.ordinary.resources.sgprs == 40
     assert physical.ordinary.resources.lds_bytes == 12_288
     assert state.expected_packed_weight_shape == (256, 512, 656)
     assert state.bytes_per_expert == 335_872
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Load the routed 72-byte backward-pair ABI" in source
     assert "Decode and accumulate the first pair projection" in source
     assert "Decode and accumulate the second pair projection" in source
     assert source.count("Swap the active gradient and packed-bank pointer pairs") == 2
     assert source.count("v_wmma_f32_16x16x16_bf16") == wmmas
     assert source.count("s_barrier") == 5
-    assert source.count("global_store_d16_hi_b16") == wmmas * 2
+    assert source.count("buffer_store_b64") == wmmas // 2
 
 
 @pytest.mark.parametrize(("tile", "vgprs", "wmmas"), ((64, 87, 16), (128, 127, 32)))
@@ -562,17 +542,18 @@ def test_iq2_xxs_backward_pair_physical_and_source(
     state = _state(key)
     physical = derive_grouped_backward_pair_physical_plan(state)
     assert physical.ordinary.resources.vgprs == vgprs
-    assert physical.ordinary.resources.sgprs == 41
-    assert physical.ordinary.resources.lds_bytes == 6_144
+    assert physical.ordinary.resources.sgprs == 40
+    assert physical.ordinary.resources.lds_bytes == 8_192
     assert state.expected_packed_weight_shape == (256, 2048, 1056)
     assert state.bytes_per_expert == 2_162_688
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Stage the IQ2_XXS codebook once in disjoint LDS" in source
     assert "Map each lane to one IQ2_XXS aligned 16-value group" in source
-    assert "Load and sign the two IQ2_XXS grids owned by each lane" in source
+    assert "Load IQ2_XXS perm-grid selectors from disjoint LDS" in source
+    assert "v_bfi_b32" in source
     registers = physical.ordinary.registers
-    assert f"v_and_b32 v{registers.temporary}, 1, v{registers.serial}" in source
+    assert f"v_and_b32 v{registers.global_read_b}, 1, v{registers.serial}" in source
     assert source.count("v_wmma_f32_16x16x16_bf16") == wmmas
     assert source.count("s_barrier") == 5
 
@@ -585,12 +566,12 @@ def test_q3_k_backward_pair_physical_and_source(
     state = _state(key)
     physical = derive_grouped_backward_pair_physical_plan(state)
     assert physical.ordinary.resources.vgprs == vgprs
-    assert physical.ordinary.resources.sgprs == 41
+    assert physical.ordinary.resources.sgprs == 38
     assert physical.ordinary.resources.lds_bytes == 5_120
     assert state.expected_packed_weight_shape == (256, 512, 880)
     assert state.bytes_per_expert == 450_560
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Build Q3_K block addresses for decoder-owned output rows" in source
     assert "Decode Q3_K 2-bit payload and high mask into LDS" in source
     assert source.count("v_wmma_f32_16x16x16_bf16") == wmmas
@@ -612,7 +593,7 @@ def test_q3_k_backward_pair_dual_lds_physical_and_source() -> None:
     assert physical.second_projection is not None
     assert physical.second_projection.lds.base_offset == 5_120
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert source.count("Decode the first pair projection into disjoint LDS") == 1
     assert source.count("Decode the second pair projection into disjoint LDS") == 1
     assert source.count("v_wmma_f32_16x16x16_bf16") == 32
@@ -631,7 +612,7 @@ def test_q3_k_backward_pair_dual_lds_full_tile_split() -> None:
     assert physical.second_projection is not None
     assert physical.second_projection.lds.base_offset == 5_120
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Decode the first pair projection into disjoint LDS" in source
     assert source.count("v_wmma_f32_16x16x16_bf16") == 64
     assert source.count("s_barrier") == 4
@@ -651,7 +632,7 @@ def test_q3_k_backward_pair_full_tile_direct_pointers() -> None:
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Swap the active gradient and packed-bank pointer pairs" not in source
     assert source.count("v_wmma_f32_16x16x16_bf16") == 64
     assert source.count("s_barrier") == 4
@@ -671,7 +652,7 @@ def test_q3_k_backward_pair_serial_reads_prefetch_a() -> None:
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Prefetch A fragments" in source
     assert "Issue both packed projection reads" not in source
     assert "Swap the active gradient and packed-bank pointer pairs" not in source
@@ -694,7 +675,7 @@ def test_q3_k_backward_pair_m64_serial_reads_prefetch_a() -> None:
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Prefetch A fragments" in source
     assert "Issue both packed projection reads" not in source
     assert "Swap the active gradient and packed-bank pointer pairs" not in source
@@ -716,7 +697,7 @@ def test_q3_k_backward_pair_overlap_second_read_prefetch_a() -> None:
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     overlap = source.index("Issue the second packed projection reads")
     first_a = source.index("Prefetch A fragments", overlap)
     wait = source.index("s_waitcnt vmcnt(0)", first_a)
@@ -739,7 +720,7 @@ def test_backward_pair_k_pipeline_identity_and_synchronized_tail() -> None:
     state = _state(key)
     physical = derive_grouped_backward_pair_physical_plan(state)
     assert physical.ordinary.resources.vgprs == 149
-    assert physical.ordinary.resources.sgprs == 41
+    assert physical.ordinary.resources.sgprs == 40
     assert physical.ordinary.resources.lds_bytes == 16_384
     assert physical.second_projection is not None
     assert (
@@ -747,16 +728,17 @@ def test_backward_pair_k_pipeline_identity_and_synchronized_tail() -> None:
         == physical.scalar.second_grad_output
     )
 
-    source = _writer(key, Toolchain.discover()).source()
+    loop_ctr = physical.ordinary.registers.loop_counter
+    source = _writer(key, Toolchain.discover()).render()
     assert source.count("v_wmma_f32_16x16x16_bf16") == 64
     assert source.count("s_barrier") == 7
-    assert source.count("s_add_u32 s5, s5, 32") == 2
-    assert source.count("s_waitcnt vmcnt(4) lgkmcnt(0)") == 8
-    assert "s_waitcnt vmcnt(14) lgkmcnt(0)" not in source
+    assert source.count(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32") == 2
+    assert source.count("s_waitcnt vmcnt(4) lgkmcnt(0)") == 4
+    assert source.count("s_waitcnt vmcnt(14) lgkmcnt(0)") == 4
     assert "s_waitcnt vmcnt(5)" in source
 
     tail = source[source.index(".LPairKPipelineComputeTail:") :]
-    advance = tail.index("s_add_u32 s5, s5, 32")
+    advance = tail.index(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32")
     inactive_second = tail.index(
         "s_cbranch_scc1 .LGroupedBackwardInactiveWave0TailSecondLds"
     )
@@ -775,13 +757,15 @@ def test_backward_pair_sia5_global_codebook_packed_split_routes_8() -> None:
     assert physical.ordinary.resources.lds_bytes == 8_192
     assert not physical.ordinary.lds.codebook_in_lds
 
-    source = _writer(key, Toolchain.discover()).source()
+    source = _writer(key, Toolchain.discover()).render()
     assert "Stage the IQ2_S codebook once in disjoint LDS" not in source
-    assert "global_load_b64" in source
+    assert "global_load_b128" in source
+    assert "v_bfi_b32" in source
     assert source.count("s_barrier") == 6
-    assert "s_and_b32 s17, s3, 7" in source
+    input_half = physical.ordinary.registers.input_half
+    assert f"s_and_b32 s{input_half}, s3, 7" in source
     assert "s_lshr_b32 s3, s3, 3" in source
-    assert "s_mov_b32 s2, s17" in source
+    assert f"s_mov_b32 s2, s{input_half}" in source
 
 
 def test_backward_pair_global_codebook_source() -> None:
@@ -794,8 +778,16 @@ def test_backward_pair_global_codebook_source() -> None:
     assert physical.ordinary.resources.lds_bytes == 8_192
     assert not physical.ordinary.lds.codebook_in_lds
 
-    source = _writer(key, Toolchain.discover()).source()
-    assert source.count("global_load_b64") == 4
+    cb = physical.ordinary.registers.codebook_base
+    source = _writer(key, Toolchain.discover()).render()
+    assert (
+        sum(
+            "global_load_b128" in line and f"s[{cb}:{cb + 1}]" in line
+            for line in source.splitlines()
+        )
+        == 4
+    )
+    assert "v_bfi_b32" in source
     assert source.count("s_barrier") == 2
 
 
@@ -816,11 +808,12 @@ def test_backward_pair_work_group_mapping_changes_grid_and_source() -> None:
     _validate(mapped)
     assert launch_for_instance(base).grid == (32, 256, 1)
     assert launch_for_instance(mapped).grid == (64, 256, 1)
-    base_source = _writer(base, Toolchain.discover()).source()
-    mapped_source = _writer(mapped, Toolchain.discover()).source()
+    mapped_physical = derive_grouped_backward_pair_physical_plan(_state(mapped))
+    base_source = _writer(base, Toolchain.discover()).render()
+    mapped_source = _writer(mapped, Toolchain.discover()).render()
     assert mapped_source != base_source
     assert "Decode WGM-packed grid X into N and an M-task lane." in mapped_source
-    assert "s_and_b32 s40, s2, 1" in mapped_source
+    assert f"s_and_b32 s{mapped_physical.scalar.tile_end}, s2, 1" in mapped_source
     assert "s_lshr_b32 s2, s2, 1" in mapped_source
     assert "s_add_u32 s2, s2, 2" in mapped_source
 
@@ -829,7 +822,7 @@ def test_backward_pair_build_and_inspection(tmp_path) -> None:
     key = _key(rows=35)
     toolchain = Toolchain.discover()
     writer = _writer(key, toolchain)
-    assert writer.source() == _writer(key, toolchain).source()
+    assert writer.render() == _writer(key, toolchain).render()
     assembly = tmp_path / "pair.s"
     object_path = tmp_path / "pair.o"
     code_object = tmp_path / "pair.hsaco"
@@ -838,8 +831,8 @@ def test_backward_pair_build_and_inspection(tmp_path) -> None:
     toolchain.link(object_path, code_object)
     result = _inspect(key, code_object, toolchain)
     assert result.kernarg_segment_size == 72
-    assert result.vgpr_count == 81
-    assert result.sgpr_count == 41
+    assert result.vgpr_count == 83
+    assert result.sgpr_count == 40
     assert result.lds_num_bytes == 12_288
     assert result.private_segment_bytes == 0
     assert result.vgpr_spill_count == 0
@@ -874,9 +867,9 @@ def test_iq2_xxs_m64_sia5_pipeline_build_is_deterministic_and_inspectable(
     result = _inspect(key, tmp_path / "second" / "kernel.hsaco", toolchain)
     assert result.kernarg_segment_size == 72
     assert result.max_flat_workgroup_size == 128
-    assert result.vgpr_count == 101
-    assert result.sgpr_count == 41
-    assert result.lds_num_bytes == 10_240
+    assert result.vgpr_count == 99
+    assert result.sgpr_count == 40
+    assert result.lds_num_bytes == 12_288
     assert result.private_segment_bytes == 0
     assert result.vgpr_spill_count == 0
     assert result.sgpr_spill_count == 0
@@ -888,7 +881,7 @@ def test_iq2_xxs_backward_pair_build_and_inspection(tmp_path) -> None:
     key = _iq2_xxs_key(rows=35)
     toolchain = Toolchain.discover()
     writer = _writer(key, toolchain)
-    assert writer.source() == _writer(key, toolchain).source()
+    assert writer.render() == _writer(key, toolchain).render()
     assembly = tmp_path / "iq2_xxs_pair.s"
     object_path = tmp_path / "iq2_xxs_pair.o"
     code_object = tmp_path / "iq2_xxs_pair.hsaco"
@@ -898,8 +891,8 @@ def test_iq2_xxs_backward_pair_build_and_inspection(tmp_path) -> None:
     result = _inspect(key, code_object, toolchain)
     assert result.kernarg_segment_size == 72
     assert result.vgpr_count == 87
-    assert result.sgpr_count == 41
-    assert result.lds_num_bytes == 6_144
+    assert result.sgpr_count == 40
+    assert result.lds_num_bytes == 8_192
     assert result.private_segment_bytes == 0
     assert result.vgpr_spill_count == 0
     assert result.sgpr_spill_count == 0
@@ -920,10 +913,43 @@ def test_q3_k_backward_pair_build_and_inspection(tmp_path) -> None:
     result = _inspect(key, code_object, toolchain)
     assert result.kernarg_segment_size == 72
     assert result.vgpr_count == 87
-    assert result.sgpr_count == 41
+    assert result.sgpr_count == 38
     assert result.lds_num_bytes == 5_120
     assert result.private_segment_bytes == 0
     assert result.vgpr_spill_count == 0
     assert result.sgpr_spill_count == 0
     assert result.wmma_count == 16
     assert result.barrier_count == 4
+
+
+def test_backward_pair_device_row_tasks_round_trip_and_inspect(tmp_path) -> None:
+    base = _instance(
+        grouped_backward_pair_problem("IQ2_XXS", 12_288),
+        GroupedBackwardPairTestSolutions.iq2_xxs_m64_n64_sia5_dual_lds_full_tile_split_k_pipeline(),
+    )
+    _, spec = _problem_spec(base)
+    row_task = replace(
+        base,
+        kernel_spec=replace(
+            spec,
+            route_ownership=GroupedBackwardPairRouteOwnership.device_row_tasks(
+                spec.compute.geometry.macro_tile0
+            ),
+        ),
+    )
+    assert parse_instance(mapping_for_instance(row_task)) == row_task
+    _validate(row_task)
+    launch = launch_for_instance(row_task)
+    assert launch.ownership == "DeviceRowTasks"
+    assert launch.row_task_rows == spec.compute.geometry.macro_tile0
+    toolchain = Toolchain.discover()
+    assembly = tmp_path / "pair_rt.s"
+    object_path = tmp_path / "pair_rt.o"
+    code_object = tmp_path / "pair_rt.hsaco"
+    _writer(row_task, toolchain).write(assembly)
+    toolchain.assemble(assembly, object_path)
+    toolchain.link(object_path, code_object)
+    result = _inspect(row_task, code_object, toolchain)
+    assert result.kernarg_segment_size == 88
+    assert result.vgpr_spill_count == 0
+    assert result.sgpr_spill_count == 0

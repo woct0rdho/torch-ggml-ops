@@ -5,29 +5,24 @@ import pytest
 
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     instance_name,
     mapping_for_instance,
     parse_instance,
-    writer_for_instance,
-)
-from tools.ggtensile.grouped_mmq_fwd_pair_inspection import (
-    inspect_grouped_forward_pair_artifact,
 )
 from tools.ggtensile.grouped_mmq_fwd_pair_model import (
     GroupedForwardPairProblem,
     GroupedPairRouteOwnership,
-    GroupedPairWeightStaging,
 )
 from tools.ggtensile.grouped_mmq_fwd_pair_spec import (
     DerivedGroupedForwardPairState,
     GroupedForwardPairKernelSpec,
 )
-from tools.ggtensile.grouped_mmq_fwd_pair_validation import (
-    validate_grouped_forward_pair_solution,
-)
-from tools.ggtensile.kernel_instance import KernelInstance
-from tools.ggtensile.model import SchemaError
+from tools.ggtensile.inspection import inspect_artifact
+from tools.ggtensile.model import KernelInstance
+from tools.ggtensile.schema import SchemaError
 from tools.ggtensile.toolchain import Toolchain
+from tools.ggtensile.validation import validate_grouped_forward_pair_solution
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
 
@@ -87,23 +82,11 @@ def test_grouped_pair_route_ownership_is_spec_data() -> None:
             assert spec.row_task_rows is not None
 
 
-def test_grouped_pair_capability_rejects_a_cross_format_weight_staging() -> None:
-    for instance in _catalog_instances():
-        problem, spec = _problem_spec(instance)
-        for source in GroupedPairWeightStaging:
-            if source is spec.weight_staging:
-                continue
-            invalid_spec = replace(spec, weight_staging=source)
-            with pytest.raises(AssertionError):
-                validate_grouped_forward_pair_solution(problem, invalid_spec)
-
-
 def test_grouped_pair_writer_sources_are_deterministic() -> None:
-    toolchain = Toolchain.discover()
     for instance in _catalog_instances():
-        writer = writer_for_instance(instance, toolchain)
-        source = writer.source()
-        assert source == writer.source()
+        writer = emission_plan_for_instance(instance)
+        source = writer.render()
+        assert source == writer.render()
         assert instance_name(instance) in source
         assert ".amdhsa_kernel" in source
         assert "s_barrier" in source
@@ -116,12 +99,10 @@ def test_grouped_pair_inspection_follows_the_physical_plan(tmp_path: Path) -> No
     assembly = tmp_path / "kernel.s"
     obj = tmp_path / "kernel.o"
     code_object = tmp_path / "kernel.hsaco"
-    writer_for_instance(instance, toolchain).write(assembly)
+    emission_plan_for_instance(instance).write(assembly)
     toolchain.assemble(assembly, obj)
     toolchain.link(obj, code_object)
-    inspection = inspect_grouped_forward_pair_artifact(
-        problem, spec, instance_name(instance), code_object, toolchain
-    )
+    inspection = inspect_artifact(instance, code_object, toolchain)
     resources = DerivedGroupedForwardPairState.from_problem_spec(
         problem, spec
     ).physical_plan.resources
@@ -155,3 +136,31 @@ def test_grouped_pair_schema_rejects_missing_row_task_dimension() -> None:
     lowering.pop("RowTaskRows")
     with pytest.raises(SchemaError):
         parse_instance(mapping)
+
+
+def test_grouped_pair_iq2_xxs_supports_device_row_tasks(tmp_path: Path) -> None:
+    base = next(
+        instance
+        for instance in _catalog_instances()
+        if instance.problem_type.quant_data_type == "IQ2_XXS"
+    )
+    _, spec = _problem_spec(base)
+    row_task = replace(
+        base,
+        kernel_spec=replace(
+            spec,
+            route_ownership=GroupedPairRouteOwnership.DeviceRowTasks,
+            row_task_rows=spec.geometry.macro_tile[0],
+        ),
+    )
+    assert parse_instance(mapping_for_instance(row_task)) == row_task
+    toolchain = Toolchain.discover()
+    assembly = tmp_path / "iq2_xxs_rt.s"
+    obj = tmp_path / "iq2_xxs_rt.o"
+    code_object = tmp_path / "iq2_xxs_rt.hsaco"
+    emission_plan_for_instance(row_task).write(assembly)
+    toolchain.assemble(assembly, obj)
+    toolchain.link(obj, code_object)
+    inspection = inspect_artifact(row_task, code_object, toolchain)
+    assert inspection.vgpr_spill_count == 0
+    assert inspection.sgpr_spill_count == 0

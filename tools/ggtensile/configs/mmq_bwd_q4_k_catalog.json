@@ -46,7 +46,6 @@
         "LdsBuffering": "Single",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },
@@ -80,7 +79,6 @@
         "LdsBuffering": "Single",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },
@@ -114,7 +112,6 @@
         "LdsBuffering": "Single",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },
@@ -151,7 +148,6 @@
         "LdsBuffering": "Double",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": false,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },
@@ -185,7 +181,6 @@
         "LdsBuffering": "Single",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },
@@ -219,7 +214,6 @@
         "LdsBuffering": "Double",
         "PrefetchActivation": true,
         "InterleaveWmmaWaits": false,
-        "PrefetchPackedWeight": true,
         "PrefetchNextPackedWeight": false,
         "PackedLoadGrouping": "PerLane"
       },

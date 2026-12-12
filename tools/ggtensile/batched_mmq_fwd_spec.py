@@ -5,16 +5,14 @@ from typing import cast
 
 from tools.quant_formats import GGTENSILE_FORWARD_FORMATS, Q8_1_D4_BLOCK_VALUES
 
-from .batched_mmq_fwd_model import BatchedForwardProblem
-from .batched_mmq_fwd_physical import (
-    BatchedQ8ForwardPhysicalPlan,
-    batched_q8_forward_physical_plan,
+from .mmq_fwd_physical import (
+    SignedInt8SmallMTiledLdsPhysicalPlan,
+    derive_forward_physical_plan,
 )
 from .mmq_fwd_spec import (
     DecodeSpec,
     DerivedForwardState,
     EpilogueSpec,
-    FixedForwardDecodePolicy,
     ForwardActivationStaging,
     ForwardDataMovementPolicy,
     ForwardKernelSpec,
@@ -26,39 +24,83 @@ from .mmq_fwd_spec import (
     InstructionPolicy,
     LdsSpec,
     OwnershipSpec,
-    SemanticSchedulePolicy,
     forward_mechanism_contract,
 )
-from .model import ProblemSize
-from .schema import enum_value, integer, integer_tuple, strict_mapping, string
+from .model import BatchedForwardProblem, ProblemSize
+from .physical_resources import PhysicalResourceUsage
+from .schema import enum_value, integer, integer_tuple, require, strict_mapping, string
 
 _U32_MAX = 0xFFFFFFFF
 
 
+@dataclass(frozen=True)
+class BatchedQ8ForwardPhysicalPlan:
+    """Batched ABI wrapper around the compatible Q8 small-M plan."""
+
+    ordinary: SignedInt8SmallMTiledLdsPhysicalPlan
+    resources: PhysicalResourceUsage
+    activation_plane_stride_sgpr: int
+
+
+def batched_q8_forward_physical_plan(
+    kernel_spec: ForwardKernelSpec,
+) -> BatchedQ8ForwardPhysicalPlan:
+    """Derive batched resources from the ordinary Q8 physical authority."""
+    ordinary = derive_forward_physical_plan(kernel_spec)
+    if not isinstance(ordinary, SignedInt8SmallMTiledLdsPhysicalPlan):
+        raise TypeError("expected SignedInt8SmallMTiledLdsPhysicalPlan")
+    require(
+        kernel_spec.lds.address_hoist == "CompactDepth32WeightRows",
+        'failed requirement: kernel_spec.lds.address_hoist == "CompactDepth32WeightRows"',
+    )
+    return BatchedQ8ForwardPhysicalPlan(ordinary, ordinary.resources, 15)
+
+
 def validate_batched_forward_problem(problem: BatchedForwardProblem) -> None:
     quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
-    assert quant is not None
-    assert problem.quant_data_type == "Q8_0"
+    if quant is None:
+        raise ValueError("failed requirement: quant is not None")
+    require(
+        problem.quant_data_type == "Q8_0",
+        'failed requirement: problem.quant_data_type == "Q8_0"',
+    )
     for value in (
         problem.tokens,
         problem.out_features,
         problem.in_features,
     ):
-        assert 0 < value <= _U32_MAX
-    assert problem.groups == 8
-    assert problem.tokens % 64 == 0
-    assert problem.out_features % 64 == 0
-    assert problem.in_features % quant.block_values == 0
-    assert problem.in_features % Q8_1_D4_BLOCK_VALUES == 0
+        require(0 < value <= _U32_MAX, "failed requirement: 0 < value <= _U32_MAX")
+    require(
+        1 <= problem.groups <= 65_535,
+        "failed requirement: 1 <= problem.groups <= 65_535",
+    )
+    require(problem.tokens % 64 == 0, "failed requirement: problem.tokens % 64 == 0")
+    require(
+        problem.out_features % 64 == 0,
+        "failed requirement: problem.out_features % 64 == 0",
+    )
+    require(
+        problem.in_features % quant.block_values == 0,
+        "failed requirement: problem.in_features % quant.block_values == 0",
+    )
+    require(
+        problem.in_features % Q8_1_D4_BLOCK_VALUES == 0,
+        "failed requirement: problem.in_features % Q8_1_D4_BLOCK_VALUES == 0",
+    )
 
     activation_blocks = problem.in_features // Q8_1_D4_BLOCK_VALUES
     activation_bytes = (
         activation_blocks * problem.total_activation_rows * quant.activation_block_bytes
     )
     output_bytes = problem.tokens * problem.groups * problem.out_features * 2
-    assert problem.bytes_per_group <= _U32_MAX
-    assert activation_bytes <= _U32_MAX
-    assert output_bytes <= _U32_MAX
+    require(
+        problem.bytes_per_group <= _U32_MAX,
+        "failed requirement: problem.bytes_per_group <= _U32_MAX",
+    )
+    require(
+        activation_bytes <= _U32_MAX, "failed requirement: activation_bytes <= _U32_MAX"
+    )
+    require(output_bytes <= _U32_MAX, "failed requirement: output_bytes <= _U32_MAX")
 
 
 @dataclass(frozen=True)
@@ -84,7 +126,7 @@ class BatchedForwardProblemContract:
     signed_activation: bool
     wmma_clamp: bool
     destination_type: str = "BFloat16"
-    bf16_rounding: str = "RNEPreserveNaN"
+    bf16_rounding: str = "RNE"
     abi: str = "BatchedQ8OutputV1"
 
     @classmethod
@@ -92,7 +134,8 @@ class BatchedForwardProblemContract:
         cls, problem: BatchedForwardProblem
     ) -> "BatchedForwardProblemContract":
         quant = GGTENSILE_FORWARD_FORMATS.get(problem.quant_data_type)
-        assert quant is not None
+        if quant is None:
+            raise ValueError("failed requirement: quant is not None")
         validate_batched_forward_problem(problem)
         return cls(
             quant_type=problem.quant_data_type,
@@ -148,13 +191,12 @@ class BatchedForwardProblemContract:
 @dataclass(frozen=True)
 class BatchedForwardKernelSpec:
     work_group: tuple[int, int, int]
-    matrix_instruction: tuple[int, ...]
+    matrix_instruction: tuple[int, int, int, int]
     macro_tile_tokens: int
     macro_tile_features: int
     depth_u: int
     weight_staging: ForwardWeightStaging
     lds_address_hoist: str
-    batched_address_hoist: str
 
     @classmethod
     def from_mapping(cls, value: object) -> "BatchedForwardKernelSpec":
@@ -179,11 +221,14 @@ class BatchedForwardKernelSpec:
         lowering = strict_mapping(
             item["Lowering"],
             "BatchedForwardKernelSpec.Lowering",
-            frozenset({"WeightStaging", "LdsAddressHoist", "BatchedAddressHoist"}),
+            frozenset({"WeightStaging", "LdsAddressHoist"}),
         )
         return cls(
             work_group=integer_tuple(geometry, "WorkGroup", 3),
-            matrix_instruction=integer_tuple(geometry, "MatrixInstruction", 9),
+            matrix_instruction=cast(
+                tuple[int, int, int, int],
+                integer_tuple(geometry, "MatrixInstruction", 4),
+            ),
             macro_tile_tokens=integer(geometry, "MacroTileTokens"),
             macro_tile_features=integer(geometry, "MacroTileFeatures"),
             depth_u=integer(geometry, "DepthU"),
@@ -193,7 +238,6 @@ class BatchedForwardKernelSpec:
                 ForwardWeightStaging,
             ),
             lds_address_hoist=string(lowering, "LdsAddressHoist"),
-            batched_address_hoist=string(lowering, "BatchedAddressHoist"),
         )
 
     def to_mapping(self) -> dict[str, object]:
@@ -208,7 +252,6 @@ class BatchedForwardKernelSpec:
             "Lowering": {
                 "WeightStaging": self.weight_staging.value,
                 "LdsAddressHoist": self.lds_address_hoist,
-                "BatchedAddressHoist": self.batched_address_hoist,
             },
         }
 
@@ -216,19 +259,26 @@ class BatchedForwardKernelSpec:
         self, contract: BatchedForwardProblemContract
     ) -> ForwardKernelSpec:
         mechanism = forward_mechanism_contract(self.weight_staging)
-        assert mechanism.physical_plan == "SignedInt8SmallMTiledLds"
-        matrix_instruction = cast(
-            tuple[int, int, int, int], self.matrix_instruction[:4]
+        require(
+            mechanism.physical_plan == "SignedInt8SmallMTiledLds",
+            'failed requirement: mechanism.physical_plan == "SignedInt8SmallMTiledLds"',
         )
+        matrix_instruction = self.matrix_instruction
         threads = self.work_group[0] * self.work_group[1] * self.work_group[2]
-        assert threads > 0 and threads % 32 == 0
+        require(
+            threads > 0 and threads % 32 == 0,
+            "failed requirement: threads > 0 and threads % 32 == 0",
+        )
         waves = threads // 32
         mi_wave_group = (1, waves) if mechanism.ownership == "WaveN" else (waves, 1)
         tile_m, tile_n, _, _ = matrix_instruction
         divisors = (tile_m * mi_wave_group[0], tile_n * mi_wave_group[1])
-        assert not (
-            self.macro_tile_tokens % divisors[0]
-            or self.macro_tile_features % divisors[1]
+        require(
+            not (
+                self.macro_tile_tokens % divisors[0]
+                or self.macro_tile_features % divisors[1]
+            ),
+            "failed requirement: not ( self.macro_tile_tokens % divisors[0] or self.macro_tile_features % divisors[1] )",
         )
         return ForwardKernelSpec(
             geometry=GeometrySpec(self.work_group, matrix_instruction, self.depth_u),
@@ -245,13 +295,9 @@ class BatchedForwardKernelSpec:
                 None,
             ),
             lds=LdsSpec(self.lds_address_hoist),
-            decode=DecodeSpec(
-                mechanism.dataflow.metadata_conversion,
-                FixedForwardDecodePolicy(),
-            ),
+            decode=DecodeSpec(mechanism.dataflow.metadata_conversion),
             epilogue=EpilogueSpec(None),
-            instruction_policy=InstructionPolicy(None, None, None),
-            semantic_schedule=SemanticSchedulePolicy(),
+            instruction_policy=InstructionPolicy(None, None),
             pipeline=ForwardPipelinePolicy.canonical(),
             data_movement=ForwardDataMovementPolicy(
                 16,
@@ -292,9 +338,7 @@ class DerivedBatchedForwardState:
             kernel_spec,
             activation_rows=problem.total_activation_rows,
         )
-        batched_plan = batched_q8_forward_physical_plan(
-            kernel_spec, batched_spec.batched_address_hoist
-        )
+        batched_plan = batched_q8_forward_physical_plan(kernel_spec)
         for name, value, divisor in (
             ("tokens", problem.tokens, batched_spec.macro_tile_tokens),
             (
@@ -304,7 +348,10 @@ class DerivedBatchedForwardState:
             ),
             ("input features", problem.in_features, 4 * 32),
         ):
-            assert not (value <= 0 or divisor <= 0 or value % divisor)
+            require(
+                not (value <= 0 or divisor <= 0 or value % divisor),
+                "failed requirement: not (value <= 0 or divisor <= 0 or value % divisor)",
+            )
         return cls(
             problem=problem,
             contract=contract,

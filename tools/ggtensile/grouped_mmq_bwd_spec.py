@@ -4,6 +4,7 @@ from dataclasses import dataclass, replace
 from enum import Enum
 
 from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, QuantFormat
+from torch_ggml_ops._contract import row_task_capacity as contract_row_task_capacity
 
 from .mmq_bwd_spec import (
     BackwardKernelSpec,
@@ -11,8 +12,16 @@ from .mmq_bwd_spec import (
     DerivedBackwardState,
     backward_mechanism_contract,
 )
-from .model import ProblemSize
-from .schema import SchemaError, enum_value, integer, strict_mapping_optional, string
+from .model import GroupedBackwardProblem, ProblemSize
+from .schema import (
+    SchemaError,
+    enum_value,
+    integer,
+    require,
+    strict_mapping,
+    strict_mapping_optional,
+    string,
+)
 
 _U32_MAX = 0xFFFFFFFF
 
@@ -27,6 +36,11 @@ class GroupedBackwardOwnership:
     kind: str
     split_factor: int
     empty_tile_policy: GroupedBackwardEmptyTilePolicy
+    row_task_rows: int | None = None
+
+    @property
+    def is_row_tasks(self) -> bool:
+        return self.kind == "DeviceRowTasks"
 
     @classmethod
     def from_mapping(cls, value: object) -> "GroupedBackwardOwnership":
@@ -34,7 +48,7 @@ class GroupedBackwardOwnership:
             value,
             name="GroupedBackwardKernelSpec.Ownership",
             required=frozenset({"Kind", "EmptyTilePolicy"}),
-            optional=frozenset({"RouteSplitFactor"}),
+            optional=frozenset({"RouteSplitFactor", "RowTaskRows"}),
         )
         kind = string(item, "Kind")
         policy = enum_value(
@@ -43,10 +57,25 @@ class GroupedBackwardOwnership:
             GroupedBackwardEmptyTilePolicy,
         )
         if kind == "Serial":
-            if "RouteSplitFactor" in item:
-                raise SchemaError("serial ownership has no RouteSplitFactor")
+            if any(k in item for k in ("RouteSplitFactor", "RowTaskRows")):
+                raise SchemaError(
+                    "serial ownership has no RouteSplitFactor or RowTaskRows"
+                )
             return cls(kind, 1, policy)
-        if kind != "RouteSplit" or "RouteSplitFactor" not in item:
+        if kind == "DeviceRowTasks":
+            if "RouteSplitFactor" in item or "RowTaskRows" not in item:
+                raise SchemaError(
+                    "device row-task ownership requires RowTaskRows without RouteSplitFactor"
+                )
+            rows = integer(item, "RowTaskRows")
+            if rows <= 0 or rows > _U32_MAX:
+                raise SchemaError("RowTaskRows must fit in a positive u32")
+            return cls(kind, 1, policy, row_task_rows=rows)
+        if (
+            kind != "RouteSplit"
+            or "RouteSplitFactor" not in item
+            or "RowTaskRows" in item
+        ):
             raise SchemaError("route split ownership requires RouteSplitFactor")
         factor = integer(item, "RouteSplitFactor")
         if factor <= 1 or factor & (factor - 1):
@@ -58,8 +87,10 @@ class GroupedBackwardOwnership:
             "Kind": self.kind,
             "EmptyTilePolicy": self.empty_tile_policy.value,
         }
-        if self.kind != "Serial":
+        if self.kind == "RouteSplit":
             result["RouteSplitFactor"] = self.split_factor
+        elif self.kind == "DeviceRowTasks":
+            result["RowTaskRows"] = self.row_task_rows
         return result
 
 
@@ -92,8 +123,8 @@ class GroupedBackwardRowTail:
             raise SchemaError("row-tail dimensions must fit in a u32")
         if threshold > tile_rows:
             raise SchemaError("row-tail threshold cannot exceed tile rows")
-        if tile_rows % 64:
-            raise SchemaError("row-tail tile rows must be a multiple of 64")
+        if tile_rows % 16:
+            raise SchemaError("row-tail tile rows must be a multiple of 16")
         return cls(kind, threshold, tile_rows)
 
     @property
@@ -121,19 +152,31 @@ class GroupedBackwardProblemContract:
 
     @classmethod
     def for_problem(
-        cls, problem_size: ProblemSize, quant_type: str
+        cls, problem: GroupedBackwardProblem
     ) -> "GroupedBackwardProblemContract":
-        cls._validate_problem(problem_size, quant_type)
+        cls._validate_problem(problem)
         return cls(
-            problem_size=problem_size,
-            quant_type=quant_type,
-            quant_format=GGTENSILE_GROUPED_FORMATS[quant_type],
+            problem_size=problem.problem_size,
+            quant_type=problem.quant_data_type,
+            quant_format=GGTENSILE_GROUPED_FORMATS[problem.quant_data_type],
+            physical_experts=problem.physical_experts,
+            max_route_entries=problem.max_route_entries,
         )
 
     @staticmethod
-    def _validate_problem(problem_size: ProblemSize, quant_type: str) -> None:
+    def _validate_problem(problem: GroupedBackwardProblem) -> None:
+        quant_type = problem.quant_data_type
+        problem_size = problem.problem_size
         if quant_type not in {"Q2_K", "Q4_K", "Q5_K", "IQ2_S"}:
             raise SchemaError(f"unsupported grouped backward quant type {quant_type!r}")
+        if not (1 <= problem.physical_experts <= 4096):
+            raise SchemaError(
+                f"grouped backward physical_experts must be in 1..4096, got {problem.physical_experts}"
+            )
+        if not (1 <= problem.max_route_entries <= 65535):
+            raise SchemaError(
+                f"grouped backward max_route_entries must be in 1..65535, got {problem.max_route_entries}"
+            )
         for name, value in (
             ("M", problem_size.m),
             ("N", problem_size.n),
@@ -183,45 +226,58 @@ class GroupedBackwardKernelSpec:
 
     @classmethod
     def from_mapping(cls, value: object, quant_type: str):
-        item = strict_mapping_optional(
+        item = strict_mapping(
             value,
             name="GroupedBackwardKernelSpec",
-            required=frozenset(
-                {"Geometry", "Memory", "Pipeline", "Store", "Ownership", "RowTail"}
-            ),
-            optional=frozenset({"Decode"}),
+            keys=frozenset({"Compute", "Ownership", "RowTail"}),
         )
-        ownership_item = item["Ownership"]
-        compute_mapping = {
-            key: item[key] for key in ("Geometry", "Memory", "Pipeline", "Store")
-        }
-        if "Decode" in item:
-            compute_mapping["Decode"] = item["Decode"]
         return cls(
-            BackwardKernelSpec.from_mapping(compute_mapping, quant_type),
-            GroupedBackwardOwnership.from_mapping(ownership_item),
+            BackwardKernelSpec.from_mapping(item["Compute"], quant_type),
+            GroupedBackwardOwnership.from_mapping(item["Ownership"]),
             GroupedBackwardRowTail.from_mapping(item["RowTail"]),
         )
 
     def to_mapping(self, quant_type: str) -> dict[str, object]:
-        mapping = self.compute.to_mapping(quant_type)
-        mapping["Ownership"] = self.ownership.to_mapping()
-        mapping["RowTail"] = self.row_tail.to_mapping()
-        return mapping
+        return {
+            "Compute": self.compute.to_mapping(quant_type),
+            "Ownership": self.ownership.to_mapping(),
+            "RowTail": self.row_tail.to_mapping(),
+        }
 
     def secondary_compute_spec(self) -> BackwardKernelSpec | None:
         if not self.row_tail.is_secondary:
             return None
-        assert self.row_tail.threshold_rows is not None
-        assert self.row_tail.tile_rows is not None
-        assert 0 < self.row_tail.threshold_rows <= _U32_MAX
-        assert 0 < self.row_tail.tile_rows <= _U32_MAX
-        assert self.row_tail.threshold_rows <= self.row_tail.tile_rows
-        assert self.row_tail.tile_rows % 64 == 0
+        if self.row_tail.threshold_rows is None:
+            raise ValueError(
+                "failed requirement: self.row_tail.threshold_rows is not None"
+            )
+        if self.row_tail.tile_rows is None:
+            raise ValueError("failed requirement: self.row_tail.tile_rows is not None")
+        require(
+            0 < self.row_tail.threshold_rows <= _U32_MAX,
+            "failed requirement: 0 < self.row_tail.threshold_rows <= _U32_MAX",
+        )
+        require(
+            0 < self.row_tail.tile_rows <= _U32_MAX,
+            "failed requirement: 0 < self.row_tail.tile_rows <= _U32_MAX",
+        )
+        require(
+            self.row_tail.threshold_rows <= self.row_tail.tile_rows,
+            "failed requirement: self.row_tail.threshold_rows <= self.row_tail.tile_rows",
+        )
         geometry = self.compute.geometry
+        wave_rows = 16 * geometry.matrix_instruction[7]
+        require(
+            self.row_tail.tile_rows % wave_rows == 0,
+            "failed requirement: self.row_tail.tile_rows % wave_rows == 0",
+        )
+        require(
+            self.row_tail.tile_rows <= geometry.macro_tile0,
+            "failed requirement: self.row_tail.tile_rows <= geometry.macro_tile0",
+        )
         matrix_instruction = (
             geometry.matrix_instruction[:5]
-            + (self.row_tail.tile_rows // 64,)
+            + (self.row_tail.tile_rows // wave_rows,)
             + geometry.matrix_instruction[6:]
         )
         return replace(
@@ -244,11 +300,10 @@ class DerivedGroupedBackwardState:
     @classmethod
     def from_problem_spec(
         cls,
-        problem_size: ProblemSize,
-        quant_type: str,
+        problem: GroupedBackwardProblem,
         spec: GroupedBackwardKernelSpec,
     ) -> "DerivedGroupedBackwardState":
-        contract = GroupedBackwardProblemContract.for_problem(problem_size, quant_type)
+        contract = GroupedBackwardProblemContract.for_problem(problem)
         return cls.from_contract_spec(contract, spec)
 
     @classmethod
@@ -272,4 +327,14 @@ class DerivedGroupedBackwardState:
                 if secondary_spec is not None
                 else None
             ),
+        )
+
+    def row_task_capacity(self) -> int:
+        rows = self.spec.ownership.row_task_rows
+        if rows is None:
+            raise ValueError("row_task_rows is required for DeviceRowTasks")
+        return contract_row_task_capacity(
+            self.contract.problem_size.m,
+            self.contract.max_route_entries,
+            rows,
         )

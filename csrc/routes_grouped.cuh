@@ -9,6 +9,15 @@
 
 namespace torch_ggml_ops::ops {
 
+inline void validate_grouped_serial_grid(
+        const bundle::MmqDeploymentRecord & record,
+        const GroupedMmqShape & shape) {
+    STD_TORCH_CHECK(
+        static_cast<std::int64_t>(shape.num_groups) * record.grid_y_scale <=
+            kMaxGroupedRoutes,
+        "grouped launch grid_y exceeds launch limit");
+}
+
 inline int resolve_mmq_task_capacity(
         const bundle::MmqDeploymentRecord & record,
         const GroupedMmqShape & shape) {
@@ -140,6 +149,7 @@ inline void grouped_mmq_launch(
             stream);
         return;
     }
+    validate_grouped_serial_grid(record, shape);
     bundle::launch_grouped_forward(
         record,
         static_cast<const char *>(packed_weight.const_data_ptr()),
@@ -213,6 +223,7 @@ inline void grouped_mmq_grad_input_launch(
             stream);
         return;
     }
+    validate_grouped_serial_grid(record, shape);
     bundle::launch_grouped_backward(
         record,
         grad_output.const_data_ptr(),
@@ -303,14 +314,12 @@ inline void grouped_mmq_pair_launch(
             static_cast<const std::int32_t *>(task_row_starts.const_data_ptr()),
             static_cast<const std::int32_t *>(task_row_ends.const_data_ptr()),
             max_tasks,
-            shape.num_experts,
             shape.rows,
-            shape.out_features,
-            shape.in_features,
             shape.bytes_per_expert,
             stream);
         return;
     }
+    validate_grouped_serial_grid(record, shape);
     bundle::launch_grouped_pair_forward(
         record,
         static_cast<const char *>(first_packed_weight.const_data_ptr()),
@@ -418,6 +427,7 @@ inline void grouped_mmq_pair_grad_input_launch(
             stream);
         return;
     }
+    validate_grouped_serial_grid(record, shape);
     bundle::launch_grouped_pair_backward(
         record,
         first_grad_output.const_data_ptr(),

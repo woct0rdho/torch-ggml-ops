@@ -1,15 +1,13 @@
 import json
 from pathlib import Path
 
-from tools.ggtensile.campaign import load_catalog
+from tools.ggtensile.campaign import catalog_instances
 from tools.ggtensile.equivalence import capture_structural_evidence
-from tools.ggtensile.toolchain import Toolchain
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE_PATH = (
     ROOT / "tests" / "ggtensile" / "data" / "canonical_structural_evidence.json"
 )
-CATALOG_ROOT = ROOT / "tools" / "ggtensile" / "configs"
 
 
 def _jsonable(value: object) -> dict[str, object]:
@@ -22,15 +20,10 @@ def test_catalogs_preserve_canonical_structural_evidence() -> None:
     )
     assert type(expected) is list
 
-    toolchain = Toolchain.discover()
-    actual: list[dict[str, object]] = []
-    catalog_paths = sorted(CATALOG_ROOT.glob("*catalog.json"))
-    for path in catalog_paths:
-        catalog = load_catalog(path)
-        for instance in catalog.instances:
-            actual.append(
-                _jsonable(capture_structural_evidence(instance, toolchain).to_mapping())
-            )
+    actual = [
+        _jsonable(capture_structural_evidence(instance).to_mapping())
+        for instance in catalog_instances()
+    ]
 
     assert actual
     assert len(actual) == len(expected)

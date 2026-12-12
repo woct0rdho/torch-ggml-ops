@@ -6,11 +6,9 @@ All ops support bf16 input activations.
 
 The kernels are tested on Strix Halo (gfx1151), and they should also work on RDNA3 GPUs. More work is needed to support other GPUs.
 
-The kernel parameters are tuned for weight shapes of Qwen3.5-35B-A3B, DeepSeek-V4-Flash, and Qwen3.8-Flash-Next, with typical context lengths. An autotune system is possible but not yet implemented.
+The kernel parameters are tuned for weight shapes of Qwen3.5-35B-A3B/Qwen4-35B-A3B, DeepSeek-V4-Flash, and Qwen3.8-Flash-Next, with typical context lengths. An autotune system is possible but not yet implemented.
 
 The forward kernels use int8 WMMA, following llama.cpp . The GGUF format is only optimized for forward where each matmul tile requires only one scale, but when doing backward each matmul tile crosses multiple quantized rows and requires multiple scales. So we do not use int8 WMMA, but dequantize each tile to bf16 and run bf16 WMMA. This is still faster and saves VRAM compared to dequantizing the whole weights to bf16.
-
-The backward kernels are implemented with CK Tile, and it should be straightforward to port them to CuTe on Nvidia GPUs.
 
 ## Installation
 

@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -51,10 +46,7 @@
         "ActivationStaging": "AggregateRowsTiled"
       },
       "Decode": {
-        "Kind": "ScaleMinimum",
-        "MetadataConversion": "DirectFloat16Unsigned16",
-        "IndependentMetadataExtraction": true,
-        "DeferMetadataReads": true
+        "MetadataConversion": "DirectFloat16Unsigned16"
       },
       "Epilogue": {
         "TilesAhead": 1,
@@ -73,11 +65,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -92,10 +79,7 @@
         "ActivationStaging": "AggregateRowsTiled"
       },
       "Decode": {
-        "Kind": "ScaleMinimum",
-        "MetadataConversion": "DirectFloat16Unsigned16",
-        "IndependentMetadataExtraction": true,
-        "DeferMetadataReads": true
+        "MetadataConversion": "DirectFloat16Unsigned16"
       },
       "Epilogue": {
         "TilesAhead": 1,

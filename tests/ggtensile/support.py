@@ -5,22 +5,21 @@ from typing import Literal, Protocol
 from tools.ggtensile.campaign import DeploymentCatalog, load_catalog
 from tools.ggtensile.identity import KernelFamily
 from tools.ggtensile.inspection import ArtifactInspection, inspect_artifact
-from tools.ggtensile.kernel_instance import KernelInstance
-from tools.ggtensile.model import ProblemSize, ProblemType
+from tools.ggtensile.model import (
+    GroupedBackwardProblem,
+    KernelInstance,
+    ProblemSize,
+    ProblemType,
+)
 from tools.ggtensile.toolchain import Toolchain
 
 _CONFIG_DIR = Path("tools/ggtensile/configs")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 SHARED_WRITER_SOURCE_PATH = _REPO_ROOT / "tools/ggtensile/kernel_writer_assembly.py"
-FWD_WRITER_SOURCE_PATH = (
-    _REPO_ROOT / "tools/ggtensile/kernel_writer_assembly_mmq_fwd.py"
-)
+EMISSION_SOURCE_PATH = _REPO_ROOT / "tools/ggtensile/emission.py"
 FWD_PHYSICAL_SOURCE_PATH = _REPO_ROOT / "tools/ggtensile/mmq_fwd_physical.py"
 FWD_LOWERING_SOURCE_PATHS = tuple(
     sorted((_REPO_ROOT / "tools/ggtensile").glob("mmq_fwd_lowering*.py"))
-)
-BWD_WRITER_SOURCE_PATH = (
-    _REPO_ROOT / "tools/ggtensile/kernel_writer_assembly_mmq_bwd.py"
 )
 BWD_PHYSICAL_SOURCE_PATHS = tuple(
     sorted((_REPO_ROOT / "tools/ggtensile").glob("mmq_bwd_physical*.py"))
@@ -29,16 +28,13 @@ BWD_LOWERING_SOURCE_PATHS = tuple(
     sorted((_REPO_ROOT / "tools/ggtensile").glob("mmq_bwd_lowering*.py"))
 )
 BWD_IMPLEMENTATION_SOURCE_PATHS = tuple(
-    path
-    for path in sorted((_REPO_ROOT / "tools/ggtensile").glob("mmq_bwd_*.py"))
-    if path.name != "mmq_bwd_search.py"
+    sorted((_REPO_ROOT / "tools/ggtensile").glob("mmq_bwd_*.py"))
 )
 WRITER_SOURCE_PATHS = (
     SHARED_WRITER_SOURCE_PATH,
-    FWD_WRITER_SOURCE_PATH,
+    EMISSION_SOURCE_PATH,
     FWD_PHYSICAL_SOURCE_PATH,
     *FWD_LOWERING_SOURCE_PATHS,
-    BWD_WRITER_SOURCE_PATH,
     *BWD_IMPLEMENTATION_SOURCE_PATHS,
 )
 
@@ -199,7 +195,9 @@ def grouped_backward_instance(
     return KernelInstance.for_gfx1151(
         KernelFamily.GroupedBackward,
         ProblemType.grouped_mmq_backward(quant_type),
-        problem_size,
+        GroupedBackwardProblem(
+            quant_type, problem_size.m, problem_size.n, problem_size.k
+        ),
         kernel_spec,
     )
 

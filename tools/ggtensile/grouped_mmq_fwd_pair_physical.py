@@ -1,20 +1,44 @@
 """Deterministic physical ownership for paired grouped forward."""
 
 from dataclasses import dataclass
-from typing import ClassVar
 
 from .grouped_mmq_fwd_pair_model import GroupedPairRouteOwnership
 from .kernel_writer_assembly import RegisterAssignment, RegisterLifetime, RegisterRole
 from .physical_resources import PhysicalResourceUsage
+from .schema import require
+
+
+def _fixed(
+    name: str,
+    width: int,
+    first: int,
+    first_stage: int,
+    last_stage: int,
+    alignment: int = 1,
+) -> RegisterAssignment:
+    return RegisterAssignment(
+        RegisterRole(
+            name,
+            width,
+            RegisterLifetime(first_stage, last_stage),
+            alignment=alignment,
+            minimum_register=first if alignment > 1 else 0,
+        ),
+        first,
+    )
 
 
 @dataclass(frozen=True)
 class GroupedPairHalfLdsLayout:
-    activation_rows: int
-    allowed_activation_rows: ClassVar[tuple[int, ...]] = (64,)
+    """Shared half-K LDS plane layout for paired grouped forward tiles."""
+
+    activation_rows: int = 64
 
     def __post_init__(self) -> None:
-        assert self.activation_rows in self.allowed_activation_rows
+        require(
+            self.activation_rows in (64, 80),
+            "failed requirement: self.activation_rows in (64, 80)",
+        )
 
     @property
     def weight_rows(self) -> int:
@@ -26,14 +50,6 @@ class GroupedPairHalfLdsLayout:
 
     @property
     def weight_row_stride(self) -> int:
-        return 160
-
-    @property
-    def half_payload_bytes(self) -> int:
-        return 128
-
-    @property
-    def half_payload_stride(self) -> int:
         return 160
 
     @property
@@ -58,20 +74,9 @@ class GroupedPairHalfLdsLayout:
 
 
 @dataclass(frozen=True)
-class GroupedIQ2SPairHalfLdsLayout(GroupedPairHalfLdsLayout):
-    activation_rows: int = 64
+class GroupedPairCodebookVectorRegisterPlan:
+    """Vector register ownership for paired codebook (IQ2_S / IQ2_XXS) tiles."""
 
-
-@dataclass(frozen=True)
-class GroupedIQ2XXSPairHalfLdsLayout(GroupedPairHalfLdsLayout):
-    """The Q8_0-style decoded IQ2_XXS tile used by the paired lowering."""
-
-    activation_rows: int = 64
-    allowed_activation_rows: ClassVar[tuple[int, ...]] = (64, 80)
-
-
-@dataclass(frozen=True)
-class GroupedIQ2SPairVectorRegisterPlan:
     sums_first: RegisterAssignment
     sums_second: RegisterAssignment
     activation_stage: RegisterAssignment
@@ -103,109 +108,90 @@ class GroupedIQ2SPairVectorRegisterPlan:
     register_count: int
     declared_vgprs: int
 
-    @staticmethod
-    def _fixed(
-        name: str,
-        width: int,
-        first: int,
-        first_stage: int,
-        last_stage: int,
-    ) -> RegisterAssignment:
-        return RegisterAssignment(
-            RegisterRole(name, width, RegisterLifetime(first_stage, last_stage)),
-            first,
-        )
-
     @classmethod
-    def allocate(cls) -> "GroupedIQ2SPairVectorRegisterPlan":
-        fixed = cls._fixed
+    def allocate(cls, row_tile: int = 64) -> "GroupedPairCodebookVectorRegisterPlan":
+        require(row_tile in (64, 80), "failed requirement: row_tile in (64, 80)")
+        if row_tile == 64:
+            sums_width = 32
+            stage_width = 18
+            m_tiles = 4
+            declared_vgprs = 148
+        else:
+            sums_width = 40
+            stage_width = 24
+            m_tiles = 5
+            declared_vgprs = 180
+        stage_base = 2 * sums_width
+        compute_base = stage_base + sums_width
+        act_payload_width = 4 * m_tiles
+        scales_base = compute_base + 4 + act_payload_width
+        zero_base = scales_base + 8
+        temp_base = zero_base + 8
+        scale_addr_base = temp_base + 2
+        addr_base = scale_addr_base + 4
+        act_scale_base = addr_base + 6
         return cls(
-            sums_first=fixed("sums_first", 32, 0, 0, 5),
-            sums_second=fixed("sums_second", 32, 32, 0, 5),
-            activation_stage=fixed("activation_stage", 18, 64, 2, 2),
-            producer_d=fixed("producer_d", 1, 64, 1, 1),
-            producer_qh=fixed("producer_qh", 1, 65, 1, 1),
-            producer_scales=fixed("producer_scales", 1, 66, 1, 1),
-            producer_indices=fixed("producer_indices", 4, 67, 1, 1),
-            producer_signs=fixed("producer_signs", 4, 71, 1, 1),
-            codebook_payload=fixed("codebook_payload", 16, 75, 1, 1),
-            decoded_payload=fixed("decoded_payload", 4, 91, 1, 1),
-            decode_auxiliary=fixed("decode_auxiliary", 5, 95, 1, 1),
-            producer_address=fixed("producer_address", 1, 100, 1, 1),
-            producer_lds_address=fixed("producer_lds_address", 1, 101, 1, 1),
-            c=fixed("c", 32, 64, 3, 3),
-            weight_payload=fixed("weight_payload", 4, 96, 3, 3),
-            activation_payload=fixed("activation_payload", 16, 100, 3, 3),
-            weight_scales=fixed("weight_scales", 8, 116, 3, 3),
-            zero_accumulator=fixed("zero_accumulator", 8, 124, 0, 3),
-            temporary=fixed("temporary", 2, 132, 0, 5),
-            weight_scale_address=fixed("weight_scale_address", 4, 134, 0, 3),
-            output_address=fixed("output_address", 1, 96, 5, 5),
-            weight_address=fixed("weight_address", 1, 138, 0, 5),
-            activation_lds_address=fixed("activation_lds_address", 1, 139, 0, 3),
-            activation_read_address=fixed("activation_read_address", 1, 140, 0, 3),
-            weight_lds_address=fixed("weight_lds_address", 1, 141, 0, 3),
-            lane=fixed("lane", 1, 142, 0, 5),
-            wave=fixed("wave", 1, 143, 0, 5),
-            activation_scale=fixed("activation_scale", 4, 144, 3, 3),
-            register_count=148,
-            declared_vgprs=148,
-        )
-
-    @classmethod
-    def allocate_iq2_xxs_j80(cls) -> "GroupedIQ2SPairVectorRegisterPlan":
-        fixed = cls._fixed
-        return cls(
-            sums_first=fixed("sums_first", 40, 0, 0, 5),
-            sums_second=fixed("sums_second", 40, 40, 0, 5),
-            activation_stage=fixed("activation_stage", 24, 80, 2, 2),
-            producer_d=fixed("producer_d", 1, 80, 1, 1),
-            producer_qh=fixed("producer_qh", 1, 81, 1, 1),
-            producer_scales=fixed("producer_scales", 1, 82, 1, 1),
-            producer_indices=fixed("producer_indices", 4, 83, 1, 1),
-            producer_signs=fixed("producer_signs", 4, 87, 1, 1),
-            codebook_payload=fixed("codebook_payload", 16, 91, 1, 1),
-            decoded_payload=fixed("decoded_payload", 4, 107, 1, 1),
-            decode_auxiliary=fixed("decode_auxiliary", 5, 111, 1, 1),
-            producer_address=fixed("producer_address", 1, 116, 1, 1),
-            producer_lds_address=fixed("producer_lds_address", 1, 117, 1, 1),
-            c=fixed("c", 40, 80, 3, 3),
-            weight_payload=fixed("weight_payload", 4, 120, 3, 3),
-            activation_payload=fixed("activation_payload", 20, 124, 3, 3),
-            weight_scales=fixed("weight_scales", 8, 144, 3, 3),
-            zero_accumulator=fixed("zero_accumulator", 8, 152, 0, 3),
-            temporary=fixed("temporary", 2, 160, 0, 5),
-            weight_scale_address=fixed("weight_scale_address", 4, 162, 0, 3),
-            output_address=fixed("output_address", 1, 120, 5, 5),
-            weight_address=fixed("weight_address", 1, 166, 0, 5),
-            activation_lds_address=fixed("activation_lds_address", 1, 167, 0, 3),
-            activation_read_address=fixed("activation_read_address", 1, 168, 0, 3),
-            weight_lds_address=fixed("weight_lds_address", 1, 169, 0, 3),
-            lane=fixed("lane", 1, 170, 0, 5),
-            wave=fixed("wave", 1, 171, 0, 5),
-            activation_scale=fixed("activation_scale", 5, 172, 3, 3),
-            register_count=177,
-            declared_vgprs=180,
+            sums_first=_fixed("sums_first", sums_width, 0, 0, 5),
+            sums_second=_fixed("sums_second", sums_width, sums_width, 0, 5),
+            activation_stage=_fixed("activation_stage", stage_width, stage_base, 2, 2),
+            producer_d=_fixed("producer_d", 1, stage_base, 1, 1),
+            producer_qh=_fixed("producer_qh", 1, stage_base + 1, 1, 1),
+            producer_scales=_fixed("producer_scales", 1, stage_base + 2, 1, 1),
+            producer_indices=_fixed("producer_indices", 4, stage_base + 3, 1, 1),
+            producer_signs=_fixed("producer_signs", 4, stage_base + 7, 1, 1),
+            codebook_payload=_fixed("codebook_payload", 16, stage_base + 11, 1, 1),
+            decoded_payload=_fixed("decoded_payload", 4, stage_base + 27, 1, 1),
+            decode_auxiliary=_fixed("decode_auxiliary", 5, stage_base + 31, 1, 1),
+            producer_address=_fixed("producer_address", 1, stage_base + 36, 1, 1),
+            producer_lds_address=_fixed(
+                "producer_lds_address", 1, stage_base + 37, 1, 1
+            ),
+            c=_fixed("c", sums_width, stage_base, 3, 3),
+            weight_payload=_fixed("weight_payload", 4, compute_base, 3, 3),
+            activation_payload=_fixed(
+                "activation_payload", act_payload_width, compute_base + 4, 3, 3
+            ),
+            weight_scales=_fixed("weight_scales", 8, scales_base, 3, 3),
+            zero_accumulator=_fixed("zero_accumulator", 8, zero_base, 0, 3),
+            temporary=_fixed("temporary", 2, temp_base, 0, 5),
+            weight_scale_address=_fixed(
+                "weight_scale_address", 4, scale_addr_base, 0, 3
+            ),
+            output_address=_fixed("output_address", 1, compute_base, 5, 5),
+            weight_address=_fixed("weight_address", 1, addr_base, 0, 5),
+            activation_lds_address=_fixed(
+                "activation_lds_address", 1, addr_base + 1, 0, 3
+            ),
+            activation_read_address=_fixed(
+                "activation_read_address", 1, addr_base + 2, 0, 3
+            ),
+            weight_lds_address=_fixed("weight_lds_address", 1, addr_base + 3, 0, 3),
+            lane=_fixed("lane", 1, addr_base + 4, 0, 5),
+            wave=_fixed("wave", 1, addr_base + 5, 0, 5),
+            activation_scale=_fixed("activation_scale", m_tiles, act_scale_base, 3, 3),
+            register_count=act_scale_base + m_tiles,
+            declared_vgprs=declared_vgprs,
         )
 
 
 @dataclass(frozen=True)
-class GroupedQ3KPairHalfLdsLayout(GroupedPairHalfLdsLayout):
-    activation_rows: int = 64
+class GroupedPairQ3KVectorRegisterPlan:
+    """Vector register ownership for paired Q3_K J64 tiles."""
 
-
-@dataclass(frozen=True)
-class GroupedQ3KPairVectorRegisterPlan:
     sums_first: RegisterAssignment
     sums_second: RegisterAssignment
     activation_stage: RegisterAssignment
     producer_low_raw: RegisterAssignment
     producer_high_raw: RegisterAssignment
     producer_metadata: RegisterAssignment
+    producer_high_raw_second: RegisterAssignment
+    producer_metadata_second: RegisterAssignment
     decoded_payload: RegisterAssignment
+    decode_payload_high: RegisterAssignment
+    decode_scale_frontier: RegisterAssignment
+    decode_scale_auxiliary_frontier: RegisterAssignment
     decode_auxiliary: RegisterAssignment
     decode_d: RegisterAssignment
-    decode_scale: RegisterAssignment
     producer_address: RegisterAssignment
     producer_lds_address: RegisterAssignment
     c: RegisterAssignment
@@ -226,57 +212,83 @@ class GroupedQ3KPairVectorRegisterPlan:
     register_count: int
     declared_vgprs: int
 
-    @staticmethod
-    def _fixed(
-        name: str,
-        width: int,
-        first: int,
-        first_stage: int,
-        last_stage: int,
-    ) -> RegisterAssignment:
-        return RegisterAssignment(
-            RegisterRole(name, width, RegisterLifetime(first_stage, last_stage)),
-            first,
+    @classmethod
+    def allocate(cls) -> "GroupedPairQ3KVectorRegisterPlan":
+        return cls(
+            sums_first=_fixed("sums_first", 32, 0, 0, 5),
+            sums_second=_fixed("sums_second", 32, 32, 0, 5),
+            activation_stage=_fixed("activation_stage", 18, 64, 2, 2),
+            producer_low_raw=_fixed("producer_low_raw", 4, 64, 1, 1),
+            producer_high_raw=_fixed("producer_high_raw", 4, 148, 1, 3),
+            producer_metadata=_fixed("producer_metadata", 4, 152, 1, 3),
+            producer_high_raw_second=_fixed("producer_high_raw_second", 4, 156, 1, 3),
+            producer_metadata_second=_fixed("producer_metadata_second", 4, 160, 1, 3),
+            decoded_payload=_fixed("decoded_payload", 4, 68, 1, 1),
+            decode_payload_high=_fixed("decode_payload_high", 4, 78, 1, 1),
+            decode_scale_frontier=_fixed("decode_scale_frontier", 4, 78, 1, 1),
+            decode_scale_auxiliary_frontier=_fixed(
+                "decode_scale_auxiliary_frontier", 4, 82, 1, 1
+            ),
+            decode_auxiliary=_fixed("decode_auxiliary", 2, 72, 1, 1),
+            decode_d=_fixed("decode_d", 1, 74, 1, 1),
+            producer_address=_fixed("producer_address", 1, 76, 1, 1),
+            producer_lds_address=_fixed("producer_lds_address", 1, 77, 1, 1),
+            c=_fixed("c", 32, 64, 3, 3),
+            weight_payload=_fixed("weight_payload", 4, 96, 3, 3),
+            activation_payload=_fixed("activation_payload", 16, 100, 3, 3),
+            weight_scales=_fixed("weight_scales", 8, 116, 3, 3),
+            zero_accumulator=_fixed("zero_accumulator", 8, 124, 0, 3),
+            temporary=_fixed("temporary", 2, 132, 0, 5),
+            weight_scale_address=_fixed("weight_scale_address", 4, 134, 0, 3),
+            output_address=_fixed("output_address", 1, 96, 5, 5),
+            weight_address=_fixed("weight_address", 1, 138, 0, 5),
+            activation_lds_address=_fixed("activation_lds_address", 1, 139, 0, 3),
+            activation_read_address=_fixed("activation_read_address", 1, 140, 0, 3),
+            weight_lds_address=_fixed("weight_lds_address", 1, 141, 0, 3),
+            lane=_fixed("lane", 1, 142, 0, 5),
+            wave=_fixed("wave", 1, 143, 0, 5),
+            activation_scale=_fixed("activation_scale", 4, 144, 3, 3),
+            register_count=164,
+            declared_vgprs=164,
         )
 
-    @classmethod
-    def allocate(cls) -> "GroupedQ3KPairVectorRegisterPlan":
-        fixed = cls._fixed
-        return cls(
-            sums_first=fixed("sums_first", 32, 0, 0, 5),
-            sums_second=fixed("sums_second", 32, 32, 0, 5),
-            activation_stage=fixed("activation_stage", 18, 64, 2, 2),
-            producer_low_raw=fixed("producer_low_raw", 4, 64, 1, 1),
-            producer_high_raw=fixed("producer_high_raw", 4, 68, 1, 1),
-            producer_metadata=fixed("producer_metadata", 4, 72, 1, 1),
-            decoded_payload=fixed("decoded_payload", 4, 76, 1, 1),
-            decode_auxiliary=fixed("decode_auxiliary", 2, 80, 1, 1),
-            decode_d=fixed("decode_d", 1, 82, 1, 1),
-            decode_scale=fixed("decode_scale", 1, 83, 1, 1),
-            producer_address=fixed("producer_address", 1, 84, 1, 1),
-            producer_lds_address=fixed("producer_lds_address", 1, 85, 1, 1),
-            c=fixed("c", 32, 64, 3, 3),
-            weight_payload=fixed("weight_payload", 4, 96, 3, 3),
-            activation_payload=fixed("activation_payload", 16, 100, 3, 3),
-            weight_scales=fixed("weight_scales", 8, 116, 3, 3),
-            zero_accumulator=fixed("zero_accumulator", 8, 124, 0, 3),
-            temporary=fixed("temporary", 2, 132, 0, 5),
-            weight_scale_address=fixed("weight_scale_address", 4, 134, 0, 3),
-            output_address=fixed("output_address", 1, 96, 5, 5),
-            weight_address=fixed("weight_address", 1, 138, 0, 5),
-            activation_lds_address=fixed("activation_lds_address", 1, 139, 0, 3),
-            activation_read_address=fixed("activation_read_address", 1, 140, 0, 3),
-            weight_lds_address=fixed("weight_lds_address", 1, 141, 0, 3),
-            lane=fixed("lane", 1, 142, 0, 5),
-            wave=fixed("wave", 1, 143, 0, 5),
-            activation_scale=fixed("activation_scale", 4, 144, 3, 3),
-            register_count=148,
-            declared_vgprs=148,
-        )
+
+GroupedPairVectorRegisterPlan = (
+    GroupedPairCodebookVectorRegisterPlan | GroupedPairQ3KVectorRegisterPlan
+)
+
+
+def _common_pair_scalar_assignments(
+    *,
+    index_role_name: str,
+) -> dict[str, RegisterAssignment]:
+    return {
+        "kernarg": _fixed("kernarg", 2, 0, 0, 5, alignment=2),
+        "workgroup_tile": _fixed("workgroup_tile", 1, 2, 0, 5),
+        "gemm_index": _fixed(index_role_name, 1, 3, 0, 5),
+        "weights_first": _fixed("weights_first", 2, 4, 0, 5, alignment=2),
+        "weights_second": _fixed("weights_second", 2, 6, 0, 5, alignment=2),
+        "activations": _fixed("activations", 2, 8, 0, 5, alignment=2),
+        "output_first": _fixed("output_first", 2, 10, 0, 5, alignment=2),
+        "output_second": _fixed("output_second", 2, 12, 0, 5, alignment=2),
+        "row_start": _fixed("row_start", 1, 28, 1, 5),
+        "activation_plane_stride": _fixed("activation_plane_stride", 1, 29, 1, 5),
+        "packed_block_offset": _fixed("packed_block_offset", 1, 30, 1, 4),
+        "loop_counter": _fixed("loop_counter", 1, 31, 1, 4),
+        "pointer_offset": _fixed("pointer_offset", 2, 32, 0, 0),
+        "exec_mask": _fixed("exec_mask", 1, 32, 2, 5),
+        "group_offset": _fixed("group_offset", 1, 34, 2, 4),
+        "activation_plane_end": _fixed("activation_plane_end", 1, 35, 1, 4),
+        "row_tile_end": _fixed("row_tile_end", 1, 36, 1, 5),
+        "row_tile_rows": _fixed("row_tile_rows", 1, 37, 1, 5),
+        "grid_base": _fixed("grid_base", 2, 42, 0, 5, alignment=2),
+    }
 
 
 @dataclass(frozen=True)
-class GroupedIQ2SPairScalarRegisterPlan:
+class GroupedPairSerialScalarRegisterPlan:
+    """Scalar register ownership for serial-route paired grouped forward."""
+
     kernarg: RegisterAssignment
     workgroup_tile: RegisterAssignment
     gemm_index: RegisterAssignment
@@ -287,10 +299,6 @@ class GroupedIQ2SPairScalarRegisterPlan:
     output_second: RegisterAssignment
     expert_indices: RegisterAssignment
     expert_offsets: RegisterAssignment
-    task_count: RegisterAssignment
-    task_experts: RegisterAssignment
-    task_row_starts: RegisterAssignment
-    task_row_ends: RegisterAssignment
     num_experts: RegisterAssignment
     nrows_weight: RegisterAssignment
     nrows_activation: RegisterAssignment
@@ -310,263 +318,118 @@ class GroupedIQ2SPairScalarRegisterPlan:
     activation_plane_end: RegisterAssignment
     row_tile_end: RegisterAssignment
     row_tile_rows: RegisterAssignment
+    grid_base: RegisterAssignment
     register_count: int
     declared_sgprs: int
 
-    @staticmethod
-    def _fixed(
-        name: str,
-        width: int,
-        first: int,
-        first_stage: int,
-        last_stage: int,
-    ) -> RegisterAssignment:
-        return RegisterAssignment(
-            RegisterRole(name, width, RegisterLifetime(first_stage, last_stage)),
-            first,
-        )
-
     @classmethod
-    def allocate(cls) -> "GroupedIQ2SPairScalarRegisterPlan":
-        whole = RegisterLifetime(0, 5)
-        assignments = {
-            "kernarg": RegisterAssignment(RegisterRole("kernarg", 2, whole, 2, 0), 0),
-            "workgroup_tile": RegisterAssignment(
-                RegisterRole("workgroup_tile", 1, whole), 2
-            ),
-            "gemm_index": RegisterAssignment(RegisterRole("gemm_index", 1, whole), 3),
-            "weights_first": RegisterAssignment(
-                RegisterRole("weights_first", 2, whole, 2, 4), 4
-            ),
-            "weights_second": RegisterAssignment(
-                RegisterRole("weights_second", 2, whole, 2, 6), 6
-            ),
-            "activations": RegisterAssignment(
-                RegisterRole("activations", 2, whole, 2, 8), 8
-            ),
-            "output_first": RegisterAssignment(
-                RegisterRole("output_first", 2, whole, 2, 10), 10
-            ),
-            "output_second": RegisterAssignment(
-                RegisterRole("output_second", 2, whole, 2, 12), 12
-            ),
-            "expert_indices": RegisterAssignment(
-                RegisterRole("expert_indices", 2, whole, 2, 14), 14
-            ),
-            "expert_offsets": RegisterAssignment(
-                RegisterRole("expert_offsets", 2, whole, 2, 16), 16
-            ),
-            "num_experts": RegisterAssignment(
-                RegisterRole("num_experts", 1, whole), 18
-            ),
-            "nrows_weight": RegisterAssignment(
-                RegisterRole("nrows_weight", 1, whole), 19
-            ),
-            "nrows_activation": RegisterAssignment(
-                RegisterRole("nrows_activation", 1, whole), 20
-            ),
-            "blocks_per_weight_row": RegisterAssignment(
-                RegisterRole("blocks_per_weight_row", 1, whole), 21
-            ),
-            "bytes_per_expert": RegisterAssignment(
-                RegisterRole("bytes_per_expert", 2, whole, 2, 22), 22
-            ),
-            "row_begin": RegisterAssignment(RegisterRole("row_begin", 1, whole), 24),
-            "row_end": RegisterAssignment(RegisterRole("row_end", 1, whole), 25),
-            "expert": RegisterAssignment(RegisterRole("expert", 2, whole, 2, 26), 26),
-            "route_offset": RegisterAssignment(
-                RegisterRole("route_offset", 1, RegisterLifetime(0, 0)), 28
-            ),
-            "row_start": RegisterAssignment(
-                RegisterRole("row_start", 1, RegisterLifetime(1, 5)), 28
-            ),
-            "activation_plane_stride": RegisterAssignment(
-                RegisterRole("activation_plane_stride", 1, RegisterLifetime(1, 5)), 29
-            ),
-            "packed_block_offset": RegisterAssignment(
-                RegisterRole("packed_block_offset", 1, RegisterLifetime(1, 4)), 30
-            ),
-            "loop_counter": RegisterAssignment(
-                RegisterRole("loop_counter", 1, RegisterLifetime(1, 4)), 31
-            ),
-            "pointer_offset": RegisterAssignment(
-                RegisterRole("pointer_offset", 2, RegisterLifetime(0, 0)), 32
-            ),
-            "exec_mask": RegisterAssignment(
-                RegisterRole("exec_mask", 1, RegisterLifetime(2, 5)), 32
-            ),
-            "group_offset": RegisterAssignment(
-                RegisterRole("group_offset", 1, RegisterLifetime(2, 4)), 34
-            ),
-            "activation_plane_end": RegisterAssignment(
-                RegisterRole("activation_plane_end", 1, RegisterLifetime(1, 4)), 35
-            ),
-            "row_tile_end": RegisterAssignment(
-                RegisterRole("row_tile_end", 1, RegisterLifetime(1, 5)), 36
-            ),
-            "row_tile_rows": RegisterAssignment(
-                RegisterRole("row_tile_rows", 1, RegisterLifetime(1, 5)), 37
-            ),
-        }
+    def allocate(cls) -> "GroupedPairSerialScalarRegisterPlan":
+        assignments = _common_pair_scalar_assignments(index_role_name="gemm_index")
         assignments.update(
-            task_count=assignments["expert_indices"],
-            task_experts=assignments["expert_offsets"],
-            task_row_starts=assignments["expert_indices"],
-            task_row_ends=assignments["expert_offsets"],
-        )
-        return cls(**assignments, register_count=44, declared_sgprs=44)
-
-    @classmethod
-    def allocate_row_tasks(cls) -> "GroupedIQ2SPairScalarRegisterPlan":
-        fixed = cls._fixed
-        whole = RegisterLifetime(0, 5)
-        assignments = {
-            "kernarg": RegisterAssignment(RegisterRole("kernarg", 2, whole, 2, 0), 0),
-            "workgroup_tile": RegisterAssignment(
-                RegisterRole("workgroup_tile", 1, whole), 2
-            ),
-            "gemm_index": RegisterAssignment(RegisterRole("task_index", 1, whole), 3),
-            "weights_first": RegisterAssignment(
-                RegisterRole("weights_first", 2, whole, 2, 4), 4
-            ),
-            "weights_second": RegisterAssignment(
-                RegisterRole("weights_second", 2, whole, 2, 6), 6
-            ),
-            "activations": RegisterAssignment(
-                RegisterRole("activations", 2, whole, 2, 8), 8
-            ),
-            "output_first": RegisterAssignment(
-                RegisterRole("output_first", 2, whole, 2, 10), 10
-            ),
-            "output_second": RegisterAssignment(
-                RegisterRole("output_second", 2, whole, 2, 12), 12
-            ),
-            "task_count": RegisterAssignment(
-                RegisterRole("task_count", 2, whole, 2, 14), 14
-            ),
-            "task_experts": RegisterAssignment(
-                RegisterRole("task_experts", 2, whole, 2, 16), 16
-            ),
-            "task_row_starts": RegisterAssignment(
-                RegisterRole("task_row_starts", 2, whole, 2, 18), 18
-            ),
-            "task_row_ends": RegisterAssignment(
-                RegisterRole("task_row_ends", 2, whole, 2, 20), 20
-            ),
-            "num_experts": fixed("num_experts", 1, 22, 0, 0),
-            "nrows_weight": fixed("nrows_weight", 1, 23, 0, 0),
-            "nrows_activation": fixed("nrows_activation", 1, 24, 0, 1),
-            "blocks_per_weight_row": fixed("blocks_per_weight_row", 1, 25, 0, 0),
-            "bytes_per_expert": RegisterAssignment(
-                RegisterRole("bytes_per_expert", 2, RegisterLifetime(0, 0), 2, 26),
-                26,
-            ),
-            "row_begin": RegisterAssignment(RegisterRole("row_begin", 1, whole), 28),
-            "row_end": RegisterAssignment(RegisterRole("row_end", 1, whole), 23),
-            "expert": RegisterAssignment(RegisterRole("expert", 1, whole), 30),
-            "route_offset": fixed("task_offset", 1, 31, 0, 0),
-            "row_start": fixed("row_start", 1, 28, 1, 5),
-            "activation_plane_stride": fixed("activation_plane_stride", 1, 29, 1, 5),
-            "packed_block_offset": fixed("packed_block_offset", 1, 30, 1, 4),
-            "loop_counter": fixed("loop_counter", 1, 31, 1, 4),
-            "pointer_offset": fixed("pointer_offset", 2, 32, 0, 0),
-            "exec_mask": fixed("exec_mask", 1, 32, 2, 5),
-            "group_offset": fixed("group_offset", 1, 34, 2, 4),
-            "activation_plane_end": fixed("activation_plane_end", 1, 35, 1, 4),
-            "row_tile_end": fixed("row_tile_end", 1, 36, 1, 5),
-            "row_tile_rows": fixed("row_tile_rows", 1, 37, 1, 5),
-        }
-        assignments.update(
-            expert_indices=assignments["task_count"],
-            expert_offsets=assignments["task_experts"],
+            expert_indices=_fixed("expert_indices", 2, 14, 0, 5, alignment=2),
+            expert_offsets=_fixed("expert_offsets", 2, 16, 0, 5, alignment=2),
+            num_experts=_fixed("num_experts", 1, 18, 0, 5),
+            nrows_weight=_fixed("nrows_weight", 1, 19, 0, 5),
+            nrows_activation=_fixed("nrows_activation", 1, 20, 0, 5),
+            blocks_per_weight_row=_fixed("blocks_per_weight_row", 1, 21, 0, 5),
+            bytes_per_expert=_fixed("bytes_per_expert", 2, 22, 0, 5, alignment=2),
+            row_begin=_fixed("row_begin", 1, 24, 0, 5),
+            row_end=_fixed("row_end", 1, 25, 0, 5),
+            expert=_fixed("expert", 2, 26, 0, 5, alignment=2),
+            route_offset=_fixed("route_offset", 1, 28, 0, 0),
         )
         return cls(**assignments, register_count=44, declared_sgprs=44)
 
 
 @dataclass(frozen=True)
-class GroupedIQ2SPairPhysicalPlan:
-    layout: GroupedIQ2SPairHalfLdsLayout
-    registers: GroupedIQ2SPairVectorRegisterPlan
-    scalar_registers: GroupedIQ2SPairScalarRegisterPlan
-    resources: PhysicalResourceUsage
+class GroupedPairRowTaskScalarRegisterPlan:
+    """Scalar register ownership for device-row-task paired grouped forward."""
+
+    kernarg: RegisterAssignment
+    workgroup_tile: RegisterAssignment
+    gemm_index: RegisterAssignment
+    weights_first: RegisterAssignment
+    weights_second: RegisterAssignment
+    activations: RegisterAssignment
+    output_first: RegisterAssignment
+    output_second: RegisterAssignment
+    task_count: RegisterAssignment
+    task_experts: RegisterAssignment
+    task_row_starts: RegisterAssignment
+    task_row_ends: RegisterAssignment
+    nrows_activation: RegisterAssignment
+    bytes_per_expert: RegisterAssignment
+    row_begin: RegisterAssignment
+    row_end: RegisterAssignment
+    expert: RegisterAssignment
+    route_offset: RegisterAssignment
+    row_start: RegisterAssignment
+    activation_plane_stride: RegisterAssignment
+    packed_block_offset: RegisterAssignment
+    loop_counter: RegisterAssignment
+    pointer_offset: RegisterAssignment
+    exec_mask: RegisterAssignment
+    group_offset: RegisterAssignment
+    activation_plane_end: RegisterAssignment
+    row_tile_end: RegisterAssignment
+    row_tile_rows: RegisterAssignment
+    grid_base: RegisterAssignment
+    register_count: int
+    declared_sgprs: int
+
+    @classmethod
+    def allocate(cls) -> "GroupedPairRowTaskScalarRegisterPlan":
+        assignments = _common_pair_scalar_assignments(index_role_name="task_index")
+        assignments.update(
+            task_count=_fixed("task_count", 2, 14, 0, 5, alignment=2),
+            task_experts=_fixed("task_experts", 2, 16, 0, 5, alignment=2),
+            task_row_starts=_fixed("task_row_starts", 2, 18, 0, 5, alignment=2),
+            task_row_ends=_fixed("task_row_ends", 2, 20, 0, 5, alignment=2),
+            nrows_activation=_fixed("nrows_activation", 1, 24, 0, 1),
+            bytes_per_expert=_fixed("bytes_per_expert", 2, 26, 0, 0, alignment=2),
+            row_begin=_fixed("row_begin", 1, 28, 0, 5),
+            row_end=_fixed("row_end", 1, 23, 0, 5),
+            expert=_fixed("expert", 1, 30, 0, 5),
+            route_offset=_fixed("task_offset", 1, 31, 0, 0),
+        )
+        return cls(**assignments, register_count=44, declared_sgprs=44)
+
+
+GroupedPairScalarRegisterPlan = (
+    GroupedPairSerialScalarRegisterPlan | GroupedPairRowTaskScalarRegisterPlan
+)
 
 
 @dataclass(frozen=True)
-class GroupedIQ2XXSPairPhysicalPlan:
-    layout: GroupedIQ2XXSPairHalfLdsLayout
-    registers: GroupedIQ2SPairVectorRegisterPlan
-    scalar_registers: GroupedIQ2SPairScalarRegisterPlan
+class GroupedPairPhysicalPlan:
+    layout: GroupedPairHalfLdsLayout
+    registers: GroupedPairVectorRegisterPlan
+    scalar_registers: GroupedPairScalarRegisterPlan
     resources: PhysicalResourceUsage
 
 
-@dataclass(frozen=True)
-class GroupedQ3KPairPhysicalPlan:
-    layout: GroupedQ3KPairHalfLdsLayout
-    registers: GroupedQ3KPairVectorRegisterPlan
-    scalar_registers: GroupedIQ2SPairScalarRegisterPlan
-    resources: PhysicalResourceUsage
-
-
-def grouped_iq2_s_pair_physical_plan(
-    route_ownership: GroupedPairRouteOwnership = GroupedPairRouteOwnership.SerialRoutes,
-) -> GroupedIQ2SPairPhysicalPlan:
-    layout = GroupedIQ2SPairHalfLdsLayout()
-    vector = GroupedIQ2SPairVectorRegisterPlan.allocate()
-    scalar = (
-        GroupedIQ2SPairScalarRegisterPlan.allocate_row_tasks()
-        if route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
-        else GroupedIQ2SPairScalarRegisterPlan.allocate()
-    )
-    return GroupedIQ2SPairPhysicalPlan(
-        layout=layout,
-        registers=vector,
-        scalar_registers=scalar,
-        resources=PhysicalResourceUsage(
-            vector.declared_vgprs,
-            scalar.declared_sgprs,
-            layout.total_bytes,
-        ),
-    )
-
-
-def grouped_iq2_xxs_pair_physical_plan(
+def grouped_pair_physical_plan(
+    quant_type: str,
     route_ownership: GroupedPairRouteOwnership = GroupedPairRouteOwnership.SerialRoutes,
     row_tile: int = 64,
-) -> GroupedIQ2XXSPairPhysicalPlan:
-    layout = GroupedIQ2XXSPairHalfLdsLayout(activation_rows=row_tile)
-    vector = (
-        GroupedIQ2SPairVectorRegisterPlan.allocate_iq2_xxs_j80()
-        if row_tile == 80
-        else GroupedIQ2SPairVectorRegisterPlan.allocate()
+) -> GroupedPairPhysicalPlan:
+    """Derive the unified physical plan for paired IQ2_S, IQ2_XXS, or Q3_K."""
+    require(
+        quant_type in {"IQ2_S", "IQ2_XXS", "Q3_K"},
+        'failed requirement: quant_type in {"IQ2_S", "IQ2_XXS", "Q3_K"}',
     )
-    scalar = (
-        GroupedIQ2SPairScalarRegisterPlan.allocate_row_tasks()
+    layout = GroupedPairHalfLdsLayout(activation_rows=row_tile)
+    vector: GroupedPairVectorRegisterPlan = (
+        GroupedPairQ3KVectorRegisterPlan.allocate()
+        if quant_type == "Q3_K"
+        else GroupedPairCodebookVectorRegisterPlan.allocate(row_tile)
+    )
+    scalar: GroupedPairScalarRegisterPlan = (
+        GroupedPairRowTaskScalarRegisterPlan.allocate()
         if route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
-        else GroupedIQ2SPairScalarRegisterPlan.allocate()
+        else GroupedPairSerialScalarRegisterPlan.allocate()
     )
-    return GroupedIQ2XXSPairPhysicalPlan(
-        layout=layout,
-        registers=vector,
-        scalar_registers=scalar,
-        resources=PhysicalResourceUsage(
-            vector.declared_vgprs,
-            scalar.declared_sgprs,
-            layout.total_bytes,
-        ),
-    )
-
-
-def grouped_q3_k_pair_physical_plan(
-    route_ownership: GroupedPairRouteOwnership = GroupedPairRouteOwnership.SerialRoutes,
-) -> GroupedQ3KPairPhysicalPlan:
-    layout = GroupedQ3KPairHalfLdsLayout()
-    vector = GroupedQ3KPairVectorRegisterPlan.allocate()
-    scalar = (
-        GroupedIQ2SPairScalarRegisterPlan.allocate_row_tasks()
-        if route_ownership is GroupedPairRouteOwnership.DeviceRowTasks
-        else GroupedIQ2SPairScalarRegisterPlan.allocate()
-    )
-    return GroupedQ3KPairPhysicalPlan(
+    return GroupedPairPhysicalPlan(
         layout=layout,
         registers=vector,
         scalar_registers=scalar,

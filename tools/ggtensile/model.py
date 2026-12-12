@@ -1,13 +1,17 @@
-from __future__ import annotations
+"""Passive problem types, problem sizes, and kernel instances."""
 
-from dataclasses import dataclass, replace
-from pathlib import Path
-from typing import TYPE_CHECKING, Self
+from dataclasses import dataclass
+from typing import Self, cast
 
-from .schema import SchemaError, integer, strict_mapping
+from tools.quant_formats import ALL_QUANT_FORMATS
 
-if TYPE_CHECKING:
-    from .kernel_instance import KernelInstance
+from .identity import (
+    GFX1151_TARGET,
+    KernelFamily,
+    KernelTarget,
+    problem_type_mapping,
+)
+from .schema import SchemaError, integer, require, strict_mapping
 
 
 @dataclass(frozen=True)
@@ -22,52 +26,30 @@ class ProblemType:
     transpose_b: bool
 
     @classmethod
-    def mmq_backward(cls, quant_data_type: str) -> Self:
-        if quant_data_type not in {
-            "Q2_K",
-            "Q3_K",
-            "Q4_K",
-            "Q5_K",
-            "Q6_K",
-            "Q8_0",
-            "IQ2_S",
-            "IQ2_XXS",
-        }:
-            raise ValueError(f"unsupported MMQ backward quant type {quant_data_type!r}")
+    def for_family(cls, family: KernelFamily, quant_data_type: str) -> Self:
+        mapping = problem_type_mapping(family, quant_data_type)
         return cls(
-            operation_type="MMQBackward",
+            operation_type=family.value,
             quant_data_type=quant_data_type,
-            data_type_a="BFloat16",
-            data_type_b=quant_data_type,
-            dest_data_type="BFloat16",
-            compute_data_type="Float",
-            transpose_a=False,
-            transpose_b=False,
+            data_type_a=cast(str, mapping["DataTypeA"]),
+            data_type_b=cast(str, mapping["DataTypeB"]),
+            dest_data_type=cast(str, mapping["DestinationDataType"]),
+            compute_data_type=cast(str, mapping["ComputeDataType"]),
+            transpose_a=cast(bool, mapping["TransposeA"]),
+            transpose_b=cast(bool, mapping["TransposeB"]),
         )
-
-    @classmethod
-    def grouped_mmq_backward(cls, quant_data_type: str) -> Self:
-        if quant_data_type not in {"Q2_K", "Q4_K", "Q5_K", "IQ2_S"}:
-            raise ValueError(
-                f"unsupported grouped MMQ backward quant type {quant_data_type!r}"
-            )
-        ordinary = cls.mmq_backward(quant_data_type)
-        return replace(ordinary, operation_type="GroupedMMQBackward")
 
     @classmethod
     def mmq_forward(cls, quant_data_type: str) -> Self:
-        if quant_data_type not in {"Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q8_0"}:
-            raise ValueError(f"unsupported MMQ forward quant type {quant_data_type!r}")
-        return cls(
-            operation_type="MMQForward",
-            quant_data_type=quant_data_type,
-            data_type_a="Q8_1",
-            data_type_b=quant_data_type,
-            dest_data_type="BFloat16",
-            compute_data_type="Float",
-            transpose_a=False,
-            transpose_b=True,
-        )
+        return cls.for_family(KernelFamily.OrdinaryForward, quant_data_type)
+
+    @classmethod
+    def mmq_backward(cls, quant_data_type: str) -> Self:
+        return cls.for_family(KernelFamily.OrdinaryBackward, quant_data_type)
+
+    @classmethod
+    def grouped_mmq_backward(cls, quant_data_type: str) -> Self:
+        return cls.for_family(KernelFamily.GroupedBackward, quant_data_type)
 
 
 @dataclass(frozen=True)
@@ -106,34 +88,93 @@ class ProblemSize:
 
 
 @dataclass(frozen=True)
-class KernelArtifact:
-    instance: KernelInstance
-    kernel_name: str
-    assembly_path: Path
-    object_path: Path | None
-    code_object_path: Path | None
-    assembly_digest: str
-    vgpr_count: int
-    sgpr_count: int
-    lds_num_bytes: int
+class GroupedBackwardProblem:
+    """One aggregate routed backward problem over the packed expert bank."""
 
-    def to_mapping(self) -> dict[str, object]:
-        # Local import: .family_registry imports this module at module scope.
-        from .family_registry import instance_hash, instance_name, mapping_for_instance
+    quant_data_type: str
+    aggregate_rows: int
+    out_features: int
+    in_features: int
+    physical_experts: int = 256
+    max_route_entries: int = 256
 
-        return {
-            "KernelSpecKey": mapping_for_instance(self.instance),
-            "KernelSpecHash": instance_hash(self.instance),
-            "KernelName": instance_name(self.instance),
-            "Artifacts": {
-                "AssemblyPath": str(self.assembly_path),
-                "ObjectPath": str(self.object_path) if self.object_path else None,
-                "CodeObjectPath": (
-                    str(self.code_object_path) if self.code_object_path else None
-                ),
-                "AssemblyDigest": self.assembly_digest,
-            },
-            "NumVgpr": self.vgpr_count,
-            "NumSgpr": self.sgpr_count,
-            "LdsNumBytes": self.lds_num_bytes,
-        }
+    @property
+    def problem_size(self) -> ProblemSize:
+        return ProblemSize(self.aggregate_rows, self.out_features, self.in_features)
+
+
+@dataclass(frozen=True)
+class BatchedForwardProblem:
+    """One exact batched forward problem, including its non-routed group axis."""
+
+    quant_data_type: str
+    tokens: int
+    out_features: int
+    in_features: int
+    groups: int
+
+    @property
+    def packed_row_bytes(self) -> int:
+        quant = ALL_QUANT_FORMATS[self.quant_data_type]
+        require(
+            self.in_features % quant.block_values == 0,
+            "failed requirement: self.in_features % quant.block_values == 0",
+        )
+        return self.in_features // quant.block_values * quant.block_bytes
+
+    @property
+    def bytes_per_group(self) -> int:
+        return self.out_features * self.packed_row_bytes
+
+    @property
+    def total_activation_rows(self) -> int:
+        return self.tokens * self.groups
+
+
+@dataclass(frozen=True)
+class BatchedBackwardProblem:
+    """One exact batched backward problem, including its non-routed group axis."""
+
+    quant_data_type: str
+    tokens: int
+    out_features: int
+    in_features: int
+    groups: int
+
+    @property
+    def packed_row_bytes(self) -> int:
+        quant = ALL_QUANT_FORMATS[self.quant_data_type]
+        require(
+            self.in_features % quant.block_values == 0,
+            "failed requirement: self.in_features % quant.block_values == 0",
+        )
+        return self.in_features // quant.block_values * quant.block_bytes
+
+    @property
+    def bytes_per_group(self) -> int:
+        return self.out_features * self.packed_row_bytes
+
+
+@dataclass(frozen=True)
+class KernelInstance:
+    """A family, exact problem, and complete kernel specification.
+
+    This record is intentionally passive. Parsing, validation, identity, launch
+    derivation, and emission are owned by the family registry and consumers.
+    """
+
+    family: KernelFamily
+    target: KernelTarget
+    problem_type: ProblemType
+    problem: object
+    kernel_spec: object
+
+    @classmethod
+    def for_gfx1151(
+        cls,
+        family: KernelFamily,
+        problem_type: ProblemType,
+        problem: object,
+        kernel_spec: object,
+    ) -> Self:
+        return cls(family, GFX1151_TARGET, problem_type, problem, kernel_spec)

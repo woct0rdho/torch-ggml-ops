@@ -12,22 +12,18 @@ from tests.ggtensile.support import (
 )
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     instance_name,
     mapping_for_instance,
     parse_instance,
-    writer_for_instance,
 )
-from tools.ggtensile.kernel_instance import KernelInstance
-from tools.ggtensile.mmq_bwd_search import candidate_domains, candidate_neighbors
 from tools.ggtensile.mmq_bwd_spec import (
     BackwardDecodeSpec,
     BackwardExtraction,
     BackwardKernelSpec,
-    DerivedBackwardState,
 )
-from tools.ggtensile.model import ProblemSize, SchemaError
+from tools.ggtensile.model import KernelInstance, ProblemSize
 from tools.ggtensile.physical_resources import HardwareResourceCapacity
-from tools.ggtensile.toolchain import Toolchain
 from tools.ggtensile.validation import validate_backward_solution, validate_instance
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
@@ -96,7 +92,7 @@ def test_backward_decode_policy_is_explicit() -> None:
     assert isinstance(q4, BackwardKernelSpec)
     assert isinstance(q4.decode, BackwardDecodeSpec)
     assert q4.decode.extraction is None
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         replace_decode = replace(
             q4,
             decode=BackwardDecodeSpec(16, extraction=BackwardExtraction.Packed),
@@ -104,43 +100,11 @@ def test_backward_decode_policy_is_explicit() -> None:
         validate_backward_solution(ProblemSize(2048, 512, 2048), "Q4_K", replace_decode)
 
 
-def test_backward_pipeline_rejects_unimplemented_packed_weight_mode() -> None:
-    instance = _selected("Q4_K", ProblemSize(2048, 512, 2048))
-    assert isinstance(instance.problem, ProblemSize)
-    assert isinstance(instance.kernel_spec, BackwardKernelSpec)
-    invalid = replace(
-        instance.kernel_spec,
-        pipeline=replace(instance.kernel_spec.pipeline, prefetch_packed_weight=False),
-    )
-    with pytest.raises(AssertionError):
-        validate_backward_solution(instance.problem, "Q4_K", invalid)
-
-
-def test_backward_search_returns_only_typed_valid_candidates() -> None:
-    shape = ProblemSize(128, 512, 2048)
-    for quant_type in ("Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q8_0"):
-        domains = candidate_domains(quant_type, shape)
-        assert len(domains) == 1
-        domain = domains[0]
-        assert isinstance(domain.seed, BackwardKernelSpec)
-        candidates = candidate_neighbors(
-            domain.seed, quant_type, shape, domain.knob_groups
-        )
-        assert candidates
-        assert all(
-            isinstance(candidate, BackwardKernelSpec) for candidate in candidates
-        )
-        assert len(
-            {candidate.to_mapping(quant_type).__repr__() for candidate in candidates}
-        ) == len(candidates)
-
-
 def test_backward_writer_source_is_available_for_every_catalog_entry() -> None:
-    toolchain = Toolchain.discover()
     for path in sorted(_CONFIG.glob("mmq_bwd_*_catalog.json")):
         catalog = load_catalog(path)
         for entry in catalog.entries:
-            source = writer_for_instance(entry.instance, toolchain).source()
+            source = emission_plan_for_instance(entry.instance).render()
             assert instance_name(entry.instance) in source
             assert ".amdhsa_kernel" in source
 
@@ -153,16 +117,6 @@ def test_backward_validation_rejects_malformed_mapping() -> None:
     geometry = kernel_spec["Geometry"]
     assert isinstance(geometry, dict)
     geometry["DepthU"] = 31
-    with pytest.raises((SchemaError, AssertionError)):
+    with pytest.raises(ValueError):
         parse_instance(mapping)
-
-
-def test_backward_seed_resources_are_admitted() -> None:
-    shape = ProblemSize(128, 128, 256)
-    for quant_type in ("Q3_K", "Q4_K", "Q5_K", "Q6_K", "Q8_0"):
-        domain = candidate_domains(quant_type, shape)[0]
-        instance = _instance(quant_type, shape, domain.seed)
-        state = DerivedBackwardState.from_problem_spec(shape, quant_type, domain.seed)
-        state.spec.validate(state.contract)
-        writer_for_instance(instance, Toolchain.discover()).source()
     assert HardwareResourceCapacity().max_vgprs == 256

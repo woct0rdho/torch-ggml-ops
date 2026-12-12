@@ -2,12 +2,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from tools.ggtensile.campaign import DeploymentCatalog, load_catalog
-from tools.ggtensile.grouped_mmq_fwd_model import (
-    GroupedActivationStaging,
-    GroupedDecodedPolicy,
-    GroupedForwardProblem,
-    GroupedWeightStaging,
-)
+from tools.ggtensile.grouped_mmq_fwd_model import GroupedForwardProblem
 from tools.ggtensile.grouped_mmq_fwd_spec import GroupedForwardKernelSpec
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
@@ -56,12 +51,6 @@ def _geometry(
     return replace(spec, geometry=geometry)
 
 
-def _decode(
-    spec: GroupedForwardKernelSpec, **changes: object
-) -> GroupedForwardKernelSpec:
-    return replace(spec, decode=replace(spec.decode, **changes))
-
-
 def _epilogue(
     spec: GroupedForwardKernelSpec, **changes: int
 ) -> GroupedForwardKernelSpec:
@@ -72,33 +61,10 @@ class GroupedForwardTestSolutions:
     @classmethod
     def q4_k_serial_decoded_lds(cls) -> GroupedForwardKernelSpec:
         return _epilogue(
-            replace(
-                _Q4_J128,
-                decode=GroupedDecodedPolicy("DirectFloat16Unsigned16", False, False),
-            ),
+            _Q4_J128,
             tiles_ahead=8,
             dependency_width=1,
             priority=0,
-        )
-
-    @classmethod
-    def q4_k_serial_direct(cls) -> GroupedForwardKernelSpec:
-        spec = cls.q4_k_serial_decoded_lds()
-        return replace(
-            _geometry(
-                spec,
-                work_group=(32, 1, 1),
-                matrix_instruction=(16, 16, 16, 1, 1, 1, 1, 1, 1),
-                macro_tile=(16, 16),
-                tail_macro_tile0=16,
-            ),
-            weight_staging=GroupedWeightStaging.GroupedDirectGlobal,
-            activation=replace(
-                spec.activation,
-                staging=GroupedActivationStaging.AggregateRows,
-            ),
-            decode=GroupedDecodedPolicy("Float32ThenFloat16", False, False),
-            epilogue=replace(spec.epilogue, tiles_ahead=1),
         )
 
     @classmethod
@@ -130,22 +96,6 @@ class GroupedForwardTestSolutions:
     ):
         return _IQ2_S_SELECTED
 
-    @classmethod
-    def iq2_s_serial_full_weight_lds_64_linear_activation(
-        cls,
-    ) -> GroupedForwardKernelSpec:
-        return _decode(_IQ2_S_SELECTED, payload_prefetch=False)
-
-    @classmethod
-    def iq2_s_serial_full_weight_lds_64(cls) -> GroupedForwardKernelSpec:
-        return replace(
-            cls.iq2_s_serial_full_weight_lds_64_linear_activation(),
-            activation=replace(
-                _IQ2_S_SELECTED.activation,
-                staging=GroupedActivationStaging.AggregateRowsTiled,
-            ),
-        )
-
     @staticmethod
     def q2_k_serial_decoded_lds_32_hip_pre_negated_dm_write2_meta2_distributed_mixed16() -> (
         GroupedForwardKernelSpec
@@ -155,33 +105,6 @@ class GroupedForwardTestSolutions:
     @staticmethod
     def q2_k_serial_decoded_lds_64_hip_distributed() -> GroupedForwardKernelSpec:
         return _Q2_J64
-
-    @classmethod
-    def q2_k_serial_decoded_lds_32(cls) -> GroupedForwardKernelSpec:
-        return _decode(
-            _geometry(
-                _Q2_J32,
-                tail_macro_tile0=32,
-            ),
-            unrolled_groups=False,
-            hip_association=False,
-            partial_lds=False,
-            pre_negated_dm=False,
-            paired_payload_writes=False,
-            paired_metadata_writes=False,
-            distributed_producer=False,
-        )
-
-    @classmethod
-    def q2_k_serial_decoded_lds_32_unrolled(cls) -> GroupedForwardKernelSpec:
-        return _decode(cls.q2_k_serial_decoded_lds_32(), unrolled_groups=True)
-
-    @classmethod
-    def q2_k_serial_decoded_lds_64_unrolled(cls) -> GroupedForwardKernelSpec:
-        spec = _geometry(
-            cls.q2_k_serial_decoded_lds_32(), macro_tile=(64, 64), tail_macro_tile0=64
-        )
-        return _decode(_epilogue(spec, tiles_ahead=4), unrolled_groups=True)
 
     @staticmethod
     def q5_k_serial_decoded_lds_64_scheduled_mixed32_a1d4p2() -> (
@@ -198,15 +121,7 @@ class GroupedForwardTestSolutions:
     @staticmethod
     def q5_k_serial_decoded_lds() -> GroupedForwardKernelSpec:
         return _epilogue(
-            _geometry(
-                replace(
-                    _Q5_J128,
-                    decode=GroupedDecodedPolicy(
-                        "DirectFloat16Unsigned16", False, False
-                    ),
-                ),
-                tail_macro_tile0=128,
-            ),
+            _geometry(_Q5_J128, tail_macro_tile0=128),
             tiles_ahead=8,
             dependency_width=1,
             priority=0,
@@ -215,11 +130,7 @@ class GroupedForwardTestSolutions:
     @classmethod
     def q5_k_serial_decoded_lds_scheduled_a1d2p2(cls) -> GroupedForwardKernelSpec:
         return _epilogue(
-            _decode(
-                cls.q5_k_serial_decoded_lds(),
-                independent_metadata_extraction=True,
-                defer_metadata_reads=True,
-            ),
+            cls.q5_k_serial_decoded_lds(),
             tiles_ahead=1,
             dependency_width=2,
             priority=2,

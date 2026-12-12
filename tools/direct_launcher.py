@@ -38,6 +38,7 @@ from tools.abi import (
 from tools.catalogs import select_kernel
 from tools.hip_runtime import HIPModule, find_kernel
 from tools.launch_plan import (
+    MAX_GRID_YZ,
     ROW_TASK_SETUP_SYMBOL,
     SPLIT_K_REDUCE_SYMBOL,
     LaunchPlan,
@@ -51,6 +52,7 @@ from tools.quant_formats import (
 from tools.schema import (
     Algorithm,
     Category,
+    Implementation,
     Operation,
     ProblemKey,
 )
@@ -430,6 +432,12 @@ def _pack_args(
     bytes_per_expert = int(weights[0].stride(0))
     routing = _task_ptrs(tasks) if plan.uses_row_tasks else _route_ptrs(route)
 
+    blocks_per_weight_row = (
+        packed_blocks_per_row(key.quant_type, key.in_features)
+        if plan.category.implementation is Implementation.GGTENSILE
+        else key.in_features // 256
+    )
+
     if op is Operation.GROUPED_FWD:
         assert activations is not None
         base = {
@@ -447,7 +455,7 @@ def _pack_args(
                 **base,
                 "num_experts": num_experts,
                 "nrows_weight": key.out_features,
-                "blocks_per_weight_row": key.in_features // 256,
+                "blocks_per_weight_row": blocks_per_weight_row,
             }
         )
 
@@ -465,19 +473,24 @@ def _pack_args(
 
     if op is Operation.GROUPED_PAIR_FWD:
         assert activations is not None
+        base = {
+            "weights_first": weights[0].data_ptr(),
+            "weights_second": weights[1].data_ptr(),
+            "activations": activations.data_ptr(),
+            "dst_first": outputs[0].data_ptr(),
+            "dst_second": outputs[1].data_ptr(),
+            **routing,
+            "nrows_activation": key.rows,
+            "bytes_per_expert": bytes_per_expert,
+        }
+        if plan.uses_row_tasks:
+            return abi.pack(base)
         return abi.pack(
             {
-                "weights_first": weights[0].data_ptr(),
-                "weights_second": weights[1].data_ptr(),
-                "activations": activations.data_ptr(),
-                "dst_first": outputs[0].data_ptr(),
-                "dst_second": outputs[1].data_ptr(),
-                **routing,
+                **base,
                 "num_experts": num_experts,
                 "nrows_weight": key.out_features,
-                "nrows_activation": key.rows,
-                "blocks_per_weight_row": key.in_features // 256,
-                "bytes_per_expert": bytes_per_expert,
+                "blocks_per_weight_row": blocks_per_weight_row,
             }
         )
 
@@ -591,6 +604,10 @@ class DirectLauncher:
             dynamic_extent = int(route.expert_indices.numel())
 
         grid = self.plan.grid(dynamic_extent)
+        if grid[1] > MAX_GRID_YZ or grid[2] > MAX_GRID_YZ:
+            raise ValueError(
+                f"{self.symbol} launch grid {grid} exceeds HIP grid Y/Z limit {MAX_GRID_YZ}"
+            )
         block = self.plan.block
         shared = self.plan.dynamic_shared_bytes
 

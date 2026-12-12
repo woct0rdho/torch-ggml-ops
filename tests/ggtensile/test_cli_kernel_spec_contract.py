@@ -35,39 +35,6 @@ def test_cli_parser_requires_kernel_spec_key(tmp_path: Path) -> None:
         )
 
 
-def test_forward_enumeration_writes_kernel_spec_artifacts(tmp_path: Path) -> None:
-    output = tmp_path / "candidates"
-    assert (
-        cli.main(
-            [
-                "enumerate-forward",
-                "--quant-type",
-                "Q6_K",
-                "--m",
-                "64",
-                "--n",
-                "248320",
-                "--k",
-                "2048",
-                "--output-dir",
-                str(output),
-            ]
-        )
-        == 0
-    )
-    candidate_dirs = [path for path in output.iterdir() if path.is_dir()]
-    index = json.loads((output / "index.json").read_text(encoding="utf-8"))
-    assert candidate_dirs
-    assert len(candidate_dirs) == index["CandidateCount"]
-    assert (candidate_dirs[0] / "kernel-spec-key.json").is_file()
-    candidate = json.loads(
-        (candidate_dirs[0] / "candidate.json").read_text(encoding="utf-8")
-    )
-    assert candidate["KernelSpecKeyPath"] == "kernel-spec-key.json"
-    assert "KernelSpecHash" in candidate
-    assert all("Solution" not in key for key in candidate)
-
-
 @pytest.mark.parametrize(
     "catalog_name",
     (

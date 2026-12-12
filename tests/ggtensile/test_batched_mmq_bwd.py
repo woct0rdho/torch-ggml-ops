@@ -3,25 +3,22 @@ from pathlib import Path
 
 import pytest
 
-from tools.ggtensile.batched_mmq_bwd_model import BatchedBackwardProblem
 from tools.ggtensile.batched_mmq_bwd_spec import (
     BatchedBackwardKernelSpec,
     DerivedBatchedBackwardState,
 )
-from tools.ggtensile.batched_mmq_bwd_validation import (
-    validate_batched_backward_solution,
-)
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     launch_for_instance,
     mapping_for_instance,
     parse_instance,
-    writer_for_instance,
 )
 from tools.ggtensile.inspection import inspect_artifact
-from tools.ggtensile.kernel_instance import KernelInstance
+from tools.ggtensile.model import BatchedBackwardProblem, KernelInstance
 from tools.ggtensile.schema import SchemaError
 from tools.ggtensile.toolchain import Toolchain
+from tools.ggtensile.validation import validate_batched_backward_solution
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
 
@@ -60,9 +57,9 @@ def test_batched_backward_catalog_keys_round_trip_and_derive() -> None:
 def test_batched_backward_spec_is_the_compute_authority() -> None:
     spec = _problem_spec(_instances()[0])[1]
     assert isinstance(spec, BatchedBackwardKernelSpec)
-    assert spec.compute.geometry.depth_u == 64
+    assert spec.compute.geometry.depth_u == 32
     assert spec.work_group_order == "NMajor"
-    assert spec.store_schedule == "ElementSerial"
+    assert spec.store_schedule == "ClausePairs"
     assert BatchedBackwardKernelSpec.from_mapping(spec.to_mapping()) == spec
 
 
@@ -71,8 +68,8 @@ def test_batched_backward_writer_is_deterministic_and_inspectable(
 ) -> None:
     instance = _instances()[0]
     toolchain = Toolchain.discover()
-    writer = writer_for_instance(instance, toolchain)
-    assert writer.source() == writer.source()
+    writer = emission_plan_for_instance(instance)
+    assert writer.render() == writer.render()
     assembly = tmp_path / "kernel.s"
     obj = tmp_path / "kernel.o"
     code_object = tmp_path / "kernel.hsaco"
@@ -101,15 +98,24 @@ def test_batched_backward_mapping_rejects_unknown_fields() -> None:
 def test_batched_backward_problem_axes_are_not_repaired() -> None:
     instance = _instances()[0]
     problem, spec = _problem_spec(instance)
-    invalid = type(problem)(
+    generalized = type(problem)(
         problem.quant_data_type,
         problem.tokens,
         problem.out_features,
         problem.in_features,
         4,
     )
-    with pytest.raises(AssertionError):
-        validate_batched_backward_solution(invalid, spec)
+    validate_batched_backward_solution(generalized, spec)
+    for bad_groups in (0, 65536):
+        invalid = type(problem)(
+            problem.quant_data_type,
+            problem.tokens,
+            problem.out_features,
+            problem.in_features,
+            bad_groups,
+        )
+        with pytest.raises(ValueError):
+            validate_batched_backward_solution(invalid, spec)
 
 
 def test_batched_backward_work_group_mapping_preserves_group_z_and_order() -> None:
@@ -128,7 +134,7 @@ def test_batched_backward_work_group_mapping_preserves_group_z_and_order() -> No
     validate_batched_backward_solution(*_problem_spec(mapped))
     assert launch_for_instance(base).grid == (32, 16, 8)
     assert launch_for_instance(mapped).grid == (64, 8, 8)
-    source = writer_for_instance(mapped, Toolchain.discover()).source()
+    source = emission_plan_for_instance(mapped).render()
     assert "Decode the WGM-packed batched M/N grid." in source
     assert "s_and_b32 s13, s2, 1" in source
     assert "s_lshr_b32 s2, s2, 1" in source

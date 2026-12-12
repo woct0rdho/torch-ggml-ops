@@ -1,36 +1,32 @@
 """Derived state for isolated grouped MMQ forward kernels."""
 
 from dataclasses import dataclass
+from typing import cast
 
 from tools.quant_formats import GGTENSILE_GROUPED_FORMATS, Q8_1_D4_BLOCK_VALUES
 
 from .grouped_mmq_fwd_model import (
     GroupedActivationStaging,
-    GroupedDecodedPolicy,
-    GroupedDecodePolicy,
     GroupedForwardProblem,
-    GroupedIQ2SDecodePolicy,
-    GroupedQ2DecodePolicy,
     GroupedWeightStaging,
 )
 from .grouped_mmq_fwd_physical import (
     GroupedActivationStagingPlan,
     GroupedDecodedPhysicalPlan,
-    GroupedDirectPhysicalPlan,
     GroupedIQ2SFullWeightPhysicalPlan,
     grouped_decoded_physical_plan,
-    grouped_direct_physical_plan,
     grouped_iq2_s_full_weight_physical_plan,
 )
-from .mmq_fwd_spec import QuantForwardSemantics
+from .mmq_fwd_spec import DecodeSpec
 from .model import ProblemSize
 from .physical_resources import GFX1151_RESOURCE_CAPACITY
+from .quant_semantics import QuantForwardSemantics
 from .schema import (
     SchemaError,
-    boolean,
     enum_value,
     integer,
     integer_tuple,
+    require,
     strict_mapping,
     string,
 )
@@ -40,18 +36,34 @@ _U32_MAX = 0xFFFFFFFF
 
 def validate_grouped_forward_problem(problem: GroupedForwardProblem) -> None:
     quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
-    assert quant_format is not None
+    if quant_format is None:
+        raise ValueError("failed requirement: quant_format is not None")
     for value in (
         problem.aggregate_rows,
         problem.out_features,
         problem.in_features,
     ):
-        assert 0 < value <= _U32_MAX
-    assert problem.physical_experts == 256
-    assert problem.max_route_entries == 256
-    assert problem.out_features % 16 == 0
-    assert problem.in_features % quant_format.block_values == 0
-    assert problem.in_features % Q8_1_D4_BLOCK_VALUES == 0
+        require(0 < value <= _U32_MAX, "failed requirement: 0 < value <= _U32_MAX")
+    if not (1 <= problem.physical_experts <= 4096):
+        raise ValueError(
+            f"grouped forward physical_experts must be in 1..4096, got {problem.physical_experts}"
+        )
+    if not (1 <= problem.max_route_entries <= 65535):
+        raise ValueError(
+            f"grouped forward max_route_entries must be in 1..65535, got {problem.max_route_entries}"
+        )
+    require(
+        problem.out_features % 16 == 0,
+        "failed requirement: problem.out_features % 16 == 0",
+    )
+    require(
+        problem.in_features % quant_format.block_values == 0,
+        "failed requirement: problem.in_features % quant_format.block_values == 0",
+    )
+    require(
+        problem.in_features % Q8_1_D4_BLOCK_VALUES == 0,
+        "failed requirement: problem.in_features % Q8_1_D4_BLOCK_VALUES == 0",
+    )
 
     blocks_per_weight_row = problem.in_features // quant_format.block_values
     packed_weight_row_bytes = blocks_per_weight_row * quant_format.block_bytes
@@ -61,9 +73,13 @@ def validate_grouped_forward_problem(problem: GroupedForwardProblem) -> None:
         activation_blocks * problem.aggregate_rows * quant_format.activation_block_bytes
     )
     output_bytes = problem.aggregate_rows * problem.out_features * 2
-    assert bytes_per_expert <= _U32_MAX
-    assert activation_bytes <= _U32_MAX
-    assert output_bytes <= _U32_MAX
+    require(
+        bytes_per_expert <= _U32_MAX, "failed requirement: bytes_per_expert <= _U32_MAX"
+    )
+    require(
+        activation_bytes <= _U32_MAX, "failed requirement: activation_bytes <= _U32_MAX"
+    )
+    require(output_bytes <= _U32_MAX, "failed requirement: output_bytes <= _U32_MAX")
 
 
 @dataclass(frozen=True)
@@ -89,7 +105,7 @@ class GroupedForwardProblemContract:
     scale_arithmetic: str
     arithmetic_contract: str
     destination_type: str = "BFloat16"
-    bf16_rounding: str = "RNEPreserveNaN"
+    bf16_rounding: str = "RNE"
     abi: str = "GroupedSerialRoutesV1"
 
     @classmethod
@@ -97,7 +113,8 @@ class GroupedForwardProblemContract:
         cls, problem: GroupedForwardProblem
     ) -> "GroupedForwardProblemContract":
         quant_format = GGTENSILE_GROUPED_FORMATS.get(problem.quant_data_type)
-        assert quant_format is not None
+        if quant_format is None:
+            raise ValueError("failed requirement: quant_format is not None")
         validate_grouped_forward_problem(problem)
         return cls(
             quant_type=problem.quant_data_type,
@@ -147,8 +164,13 @@ class GroupedRowTileDispatchPolicy:
         macro_tile0: int,
         tail_macro_tile0: int,
     ) -> "GroupedRowTileDispatchPolicy":
-        assert not (
-            macro_tile0 < tail_macro_tile0 or macro_tile0 % 16 or tail_macro_tile0 % 16
+        require(
+            not (
+                macro_tile0 < tail_macro_tile0
+                or macro_tile0 % 16
+                or tail_macro_tile0 % 16
+            ),
+            "failed requirement: not ( macro_tile0 < tail_macro_tile0 or macro_tile0 % 16 or tail_macro_tile0 % 16 )",
         )
         body_rows: list[int] = []
         rows = macro_tile0
@@ -157,7 +179,9 @@ class GroupedRowTileDispatchPolicy:
             if rows % 2:
                 break
             rows //= 2
-        assert rows == tail_macro_tile0
+        require(
+            rows == tail_macro_tile0, "failed requirement: rows == tail_macro_tile0"
+        )
         body_rows.append(rows)
         return cls(tuple(body_rows))
 
@@ -166,100 +190,18 @@ class GroupedRowTileDispatchPolicy:
         return tuple(rows // 16 for rows in self.body_rows)
 
 
-def _grouped_decode_mapping(policy: GroupedDecodePolicy) -> dict[str, object]:
-    if isinstance(policy, GroupedQ2DecodePolicy):
-        return {
-            "Kind": "ScaleMinimumBitfield",
-            "MetadataConversion": policy.metadata_conversion,
-            "UnrolledGroups": policy.unrolled_groups,
-            "HipAssociation": policy.hip_association,
-            "PartialLds": policy.partial_lds,
-            "PreNegatedDm": policy.pre_negated_dm,
-            "PairedPayloadWrites": policy.paired_payload_writes,
-            "PairedMetadataWrites": policy.paired_metadata_writes,
-            "DistributedProducer": policy.distributed_producer,
-        }
-    if isinstance(policy, GroupedIQ2SDecodePolicy):
-        return {
-            "Kind": "GridCodebook",
-            "MetadataConversion": policy.metadata_conversion,
-            "PayloadPrefetch": policy.payload_prefetch,
-        }
-    return {
-        "Kind": "ScaleMinimum",
-        "MetadataConversion": policy.metadata_conversion,
-        "IndependentMetadataExtraction": policy.independent_metadata_extraction,
-        "DeferMetadataReads": policy.defer_metadata_reads,
-    }
-
-
 def _mapping_for_grouped_decode(
     value: object,
     quant_type: str,
-) -> GroupedDecodePolicy:
-    if quant_type == "Q2_K":
-        item = strict_mapping(
-            value,
-            "GroupedForwardKernelSpec.Decode",
-            frozenset(
-                {
-                    "Kind",
-                    "MetadataConversion",
-                    "UnrolledGroups",
-                    "HipAssociation",
-                    "PartialLds",
-                    "PreNegatedDm",
-                    "PairedPayloadWrites",
-                    "PairedMetadataWrites",
-                    "DistributedProducer",
-                }
-            ),
-        )
-        if item["Kind"] != "ScaleMinimumBitfield":
-            raise SchemaError("Q2_K grouped decode Kind must be Q2ScaleMinimum")
-        return GroupedQ2DecodePolicy(
-            metadata_conversion=string(item, "MetadataConversion"),
-            unrolled_groups=boolean(item, "UnrolledGroups"),
-            hip_association=boolean(item, "HipAssociation"),
-            partial_lds=boolean(item, "PartialLds"),
-            pre_negated_dm=boolean(item, "PreNegatedDm"),
-            paired_payload_writes=boolean(item, "PairedPayloadWrites"),
-            paired_metadata_writes=boolean(item, "PairedMetadataWrites"),
-            distributed_producer=boolean(item, "DistributedProducer"),
-        )
-    if quant_type == "IQ2_S":
-        item = strict_mapping(
-            value,
-            "GroupedForwardKernelSpec.Decode",
-            frozenset({"Kind", "MetadataConversion", "PayloadPrefetch"}),
-        )
-        if item["Kind"] != "GridCodebook":
-            raise SchemaError("IQ2_S grouped decode Kind must be IQ2SGrid")
-        return GroupedIQ2SDecodePolicy(
-            string(item, "MetadataConversion"),
-            boolean(item, "PayloadPrefetch"),
-        )
-    if quant_type not in {"Q4_K", "Q5_K"}:
+) -> DecodeSpec:
+    if quant_type not in {"Q2_K", "Q4_K", "Q5_K", "IQ2_S"}:
         raise SchemaError(f"unsupported grouped forward quant type {quant_type!r}")
     item = strict_mapping(
         value,
         "GroupedForwardKernelSpec.Decode",
-        frozenset(
-            {
-                "Kind",
-                "MetadataConversion",
-                "IndependentMetadataExtraction",
-                "DeferMetadataReads",
-            }
-        ),
+        frozenset({"MetadataConversion"}),
     )
-    if item["Kind"] != "ScaleMinimum":
-        raise SchemaError("Q4_K/Q5_K grouped decode Kind must be ScaleMinimum")
-    return GroupedDecodedPolicy(
-        string(item, "MetadataConversion"),
-        boolean(item, "IndependentMetadataExtraction"),
-        boolean(item, "DeferMetadataReads"),
-    )
+    return DecodeSpec(metadata_conversion=string(item, "MetadataConversion"))
 
 
 @dataclass(frozen=True)
@@ -292,7 +234,7 @@ class GroupedEpiloguePolicy:
 @dataclass(frozen=True)
 class GroupedGeometrySpec:
     work_group: tuple[int, int, int]
-    matrix_instruction: tuple[int, ...]
+    matrix_instruction: tuple[int, int, int, int]
     macro_tile: tuple[int, int]
     tail_macro_tile0: int
     depth_u: int
@@ -303,7 +245,7 @@ class GroupedForwardKernelSpec:
     geometry: GroupedGeometrySpec
     weight_staging: GroupedWeightStaging
     activation: GroupedActivationPolicy
-    decode: GroupedDecodePolicy
+    decode: DecodeSpec
     epilogue: GroupedEpiloguePolicy
 
     @property
@@ -339,7 +281,10 @@ class GroupedForwardKernelSpec:
         macro_tile = integer_tuple(geometry_item, "MacroTile", 2)
         geometry = GroupedGeometrySpec(
             work_group=integer_tuple(geometry_item, "WorkGroup", 3),
-            matrix_instruction=integer_tuple(geometry_item, "MatrixInstruction", 9),
+            matrix_instruction=cast(
+                tuple[int, int, int, int],
+                integer_tuple(geometry_item, "MatrixInstruction", 4),
+            ),
             macro_tile=(macro_tile[0], macro_tile[1]),
             tail_macro_tile0=integer(geometry_item, "TailMacroTileM"),
             depth_u=integer(geometry_item, "DepthU"),
@@ -387,7 +332,7 @@ class GroupedForwardKernelSpec:
                 "WeightStaging": self.weight_staging.value,
                 "ActivationStaging": self.activation.staging.value,
             },
-            "Decode": _grouped_decode_mapping(self.decode),
+            "Decode": {"MetadataConversion": self.decode.metadata_conversion},
             "Epilogue": {
                 "TilesAhead": self.epilogue.tiles_ahead,
                 "DependencyWidth": self.epilogue.dependency_width,
@@ -404,106 +349,122 @@ def validate_grouped_forward_capability(
     geometry = kernel_spec.geometry
     activation = kernel_spec.activation
     epilogue = kernel_spec.epilogue
-    assert geometry.depth_u == 32
-    assert geometry.macro_tile[1] > 0
-    assert problem.out_features % geometry.macro_tile[1] == 0
+    require(geometry.depth_u == 32, "failed requirement: geometry.depth_u == 32")
+    require(
+        geometry.macro_tile[1] > 0, "failed requirement: geometry.macro_tile[1] > 0"
+    )
+    require(
+        problem.out_features % geometry.macro_tile[1] == 0,
+        "failed requirement: problem.out_features % geometry.macro_tile[1] == 0",
+    )
 
     source = kernel_spec.weight_staging
     decode = kernel_spec.decode
     supported_sources = {
         "Q2_K": {GroupedWeightStaging.GroupedDecodedWeightLds},
-        "Q4_K": {
-            GroupedWeightStaging.GroupedDirectGlobal,
-            GroupedWeightStaging.GroupedDecodedWeightLds,
-        },
+        "Q4_K": {GroupedWeightStaging.GroupedDecodedWeightLds},
         "Q5_K": {GroupedWeightStaging.GroupedDecodedWeightLds},
         "IQ2_S": {GroupedWeightStaging.GroupedIQ2SFullWeightLds},
     }.get(problem.quant_data_type, set())
-    assert source in supported_sources
-
-    if source is GroupedWeightStaging.GroupedDirectGlobal:
-        assert geometry.work_group == (32, 1, 1)
-        assert geometry.matrix_instruction == (16, 16, 16, 1, 1, 1, 1, 1, 1)
-        assert (
-            geometry.macro_tile[0],
-            geometry.tail_macro_tile0,
-            geometry.macro_tile[1],
-        ) == (16, 16, 16)
-        assert activation.staging is GroupedActivationStaging.AggregateRows
-        assert isinstance(decode, GroupedDecodedPolicy)
-        assert not decode.independent_metadata_extraction
-        assert not decode.defer_metadata_reads
-        assert decode.metadata_conversion == "Float32ThenFloat16"
-        assert (
-            epilogue.tiles_ahead,
-            epilogue.dependency_width,
-            epilogue.priority,
-        ) == (1, 1, 0)
-        grouped_direct_physical_plan(activation.block_bytes).resources.admit(
-            GFX1151_RESOURCE_CAPACITY
-        )
-        return
+    require(
+        source in supported_sources, "failed requirement: source in supported_sources"
+    )
 
     if source is GroupedWeightStaging.GroupedIQ2SFullWeightLds:
-        assert geometry.work_group == (128, 1, 1)
-        assert geometry.matrix_instruction == (16, 16, 16, 1, 1, 1, 4, 4, 1)
-        assert (
-            geometry.macro_tile[0],
-            geometry.tail_macro_tile0,
-            geometry.macro_tile[1],
-        ) == (64, 64, 64)
-        assert activation.staging in {
-            GroupedActivationStaging.AggregateRowsTiled,
-            GroupedActivationStaging.AggregateRowsTiledLinear,
-        }
-        assert isinstance(decode, GroupedIQ2SDecodePolicy)
-        assert decode.metadata_conversion == "Float16DUnsignedNibbleScaleToFloat32"
-        assert (
-            epilogue.tiles_ahead,
-            epilogue.dependency_width,
-            epilogue.priority,
-        ) == (4, 1, 0)
+        require(
+            geometry.work_group == (128, 1, 1),
+            "failed requirement: geometry.work_group == (128, 1, 1)",
+        )
+        require(
+            geometry.matrix_instruction == (16, 16, 16, 1),
+            "failed requirement: geometry.matrix_instruction == (16, 16, 16, 1)",
+        )
+        require(
+            (
+                geometry.macro_tile[0],
+                geometry.tail_macro_tile0,
+                geometry.macro_tile[1],
+            )
+            == (64, 64, 64),
+            "failed requirement: ( geometry.macro_tile[0], geometry.tail_macro_tile0, geometry.macro_tile[1], ) == (64, 64, 64)",
+        )
+        require(
+            activation.staging is GroupedActivationStaging.AggregateRowsTiledLinear,
+            "failed requirement: activation.staging is GroupedActivationStaging.AggregateRowsTiledLinear",
+        )
+        require(
+            decode.metadata_conversion == "Float16DUnsignedNibbleScaleToFloat32",
+            'failed requirement: decode.metadata_conversion == "Float16DUnsignedNibbleScaleToFloat32"',
+        )
+        require(
+            (
+                epilogue.tiles_ahead,
+                epilogue.dependency_width,
+                epilogue.priority,
+            )
+            == (4, 1, 0),
+            "failed requirement: ( epilogue.tiles_ahead, epilogue.dependency_width, epilogue.priority, ) == (4, 1, 0)",
+        )
         grouped_iq2_s_full_weight_physical_plan().resources.admit(
             GFX1151_RESOURCE_CAPACITY
         )
         return
 
-    assert source is GroupedWeightStaging.GroupedDecodedWeightLds
+    require(
+        source is GroupedWeightStaging.GroupedDecodedWeightLds,
+        "failed requirement: source is GroupedWeightStaging.GroupedDecodedWeightLds",
+    )
     row_tiles = geometry.macro_tile[0] // 16
-    assert geometry.work_group == (128, 1, 1)
-    assert geometry.matrix_instruction == (16, 16, 16, 1, 1, 1, 4, 4, 1)
-    assert geometry.macro_tile[1] == 64
-    assert activation.staging is GroupedActivationStaging.AggregateRowsTiled
-    assert isinstance(
-        decode,
-        GroupedQ2DecodePolicy
-        if problem.quant_data_type == "Q2_K"
-        else GroupedDecodedPolicy,
+    require(
+        geometry.work_group == (128, 1, 1),
+        "failed requirement: geometry.work_group == (128, 1, 1)",
     )
-    assert decode.metadata_conversion == (
-        "DirectQ2Float16NibblePairs"
-        if problem.quant_data_type == "Q2_K"
-        else "DirectFloat16Unsigned16"
+    require(
+        geometry.matrix_instruction == (16, 16, 16, 1),
+        "failed requirement: geometry.matrix_instruction == (16, 16, 16, 1)",
     )
-    assert epilogue.tiles_ahead in {1, row_tiles}
-    assert epilogue.dependency_width in {1, 2, 4}
-    assert epilogue.dependency_width <= row_tiles
-    assert epilogue.priority in {0, 2}
+    require(
+        geometry.macro_tile[1] == 64, "failed requirement: geometry.macro_tile[1] == 64"
+    )
+    require(
+        activation.staging is GroupedActivationStaging.AggregateRowsTiled,
+        "failed requirement: activation.staging is GroupedActivationStaging.AggregateRowsTiled",
+    )
+    require(
+        decode.metadata_conversion
+        == (
+            "DirectQ2Float16NibblePairs"
+            if problem.quant_data_type == "Q2_K"
+            else "DirectFloat16Unsigned16"
+        ),
+        'failed requirement: decode.metadata_conversion == ( "DirectQ2Float16NibblePairs" if problem.quant_data_type == "Q2_K" else "DirectFloat16Unsigned16" )',
+    )
+    require(
+        epilogue.tiles_ahead in {1, row_tiles},
+        "failed requirement: epilogue.tiles_ahead in {1, row_tiles}",
+    )
+    require(
+        epilogue.dependency_width in {1, 2, 4},
+        "failed requirement: epilogue.dependency_width in {1, 2, 4}",
+    )
+    require(
+        epilogue.dependency_width <= row_tiles,
+        "failed requirement: epilogue.dependency_width <= row_tiles",
+    )
+    require(
+        epilogue.priority in {0, 2}, "failed requirement: epilogue.priority in {0, 2}"
+    )
 
     if problem.quant_data_type == "Q2_K":
-        assert isinstance(decode, GroupedQ2DecodePolicy)
-        max_rows = (
-            128
-            if decode.unrolled_groups and not decode.hip_association
-            else 32
-            if decode.partial_lds and not decode.distributed_producer
-            else 64
+        require(
+            geometry.macro_tile[0] in {32, 64},
+            "failed requirement: geometry.macro_tile[0] in {32, 64}",
         )
-        rows = geometry.macro_tile[0]
-        assert 32 <= rows <= max_rows
-        assert rows & (rows - 1) == 0
     else:
-        assert geometry.macro_tile[0] in {64, 128}
+        require(
+            geometry.macro_tile[0] in {64, 128},
+            "failed requirement: geometry.macro_tile[0] in {64, 128}",
+        )
 
     activation_staging = GroupedActivationStagingPlan(
         staging=kernel_spec.activation.staging,
@@ -534,11 +495,7 @@ class GroupedRouteState:
 class DerivedGroupedForwardState:
     problem: GroupedForwardProblem
     semantics: QuantForwardSemantics
-    physical_plan: (
-        GroupedDirectPhysicalPlan
-        | GroupedDecodedPhysicalPlan
-        | GroupedIQ2SFullWeightPhysicalPlan
-    )
+    physical_plan: GroupedDecodedPhysicalPlan | GroupedIQ2SFullWeightPhysicalPlan
     contract: GroupedForwardProblemContract
     kernel_spec: GroupedForwardKernelSpec
     route: GroupedRouteState
@@ -567,13 +524,7 @@ class DerivedGroupedForwardState:
         activation_plane_stride_bytes = (
             problem.aggregate_rows * kernel_spec.activation.block_bytes
         )
-        if kernel_spec.weight_staging is GroupedWeightStaging.GroupedDirectGlobal:
-            physical_plan: (
-                GroupedDirectPhysicalPlan
-                | GroupedDecodedPhysicalPlan
-                | GroupedIQ2SFullWeightPhysicalPlan
-            ) = grouped_direct_physical_plan(kernel_spec.activation.block_bytes)
-        elif kernel_spec.weight_staging is GroupedWeightStaging.GroupedDecodedWeightLds:
+        if kernel_spec.weight_staging is GroupedWeightStaging.GroupedDecodedWeightLds:
             activation_staging = GroupedActivationStagingPlan(
                 staging=kernel_spec.activation.staging,
                 block_bytes=kernel_spec.activation.block_bytes,
@@ -583,7 +534,9 @@ class DerivedGroupedForwardState:
                     * kernel_spec.geometry.work_group[2]
                 ),
             )
-            physical_plan = grouped_decoded_physical_plan(
+            physical_plan: (
+                GroupedDecodedPhysicalPlan | GroupedIQ2SFullWeightPhysicalPlan
+            ) = grouped_decoded_physical_plan(
                 kernel_spec.activation.block_bytes,
                 kernel_spec.geometry.macro_tile[0],
                 problem.quant_data_type,
@@ -594,7 +547,9 @@ class DerivedGroupedForwardState:
         ):
             physical_plan = grouped_iq2_s_full_weight_physical_plan()
         else:
-            raise AssertionError
+            raise ValueError(
+                f"unsupported grouped weight staging {kernel_spec.weight_staging!r}"
+            )
         return cls(
             problem=problem,
             semantics=semantics,
@@ -646,7 +601,15 @@ class DerivedGroupedForwardState:
         return (problem.aggregate_rows, problem.out_features)
 
     def grid(self, route_entries: int) -> tuple[int, int, int]:
-        assert not (
-            route_entries <= 0 or route_entries > self.problem.max_route_entries
+        require(
+            not (route_entries <= 0 or route_entries > self.problem.max_route_entries),
+            "failed requirement: not ( route_entries <= 0 or route_entries > self.problem.max_route_entries )",
         )
         return (self.output_column_tiles, route_entries, 1)
+
+
+@dataclass(frozen=True)
+class GroupedForwardLoweringContext:
+    kernel_name: str
+    problem: GroupedForwardProblem
+    state: DerivedGroupedForwardState

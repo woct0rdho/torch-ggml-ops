@@ -563,14 +563,8 @@ void {symbol}(
         const int32_t * __restrict__ task_experts,
         const int32_t * __restrict__ task_row_starts,
         const int32_t * __restrict__ task_row_ends,
-        int num_experts,
-        int nrows_weight,
         int nrows_activation,
-        int blocks_per_weight_row,
         int64_t bytes_per_expert) {{
-    (void) num_experts;
-    (void) nrows_weight;
-    (void) blocks_per_weight_row;
     torch_ggml_ops::mmq::grouped_mmq_pair_bank_row_task_body<
         {quant_type},
         {config.j},

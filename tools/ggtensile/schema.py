@@ -1,13 +1,22 @@
 """Strict primitives for GGTensile's unversioned serialized boundary."""
 
 from collections.abc import Mapping
-from dataclasses import fields, is_dataclass
 from enum import Enum
 from typing import Literal, TypeVar, overload
 
 
 class SchemaError(ValueError):
     """A GGTensile input does not match its strict schema."""
+
+
+def require(
+    condition: object,
+    message: str = "constraint violated",
+    *,
+    error_type: type[Exception] = ValueError,
+) -> None:
+    if not condition:
+        raise error_type(message)
 
 
 EnumT = TypeVar("EnumT", bound=Enum)
@@ -64,28 +73,6 @@ def strict_mapping_optional(
             details.append(f"unknown {unknown}")
         raise SchemaError(f"invalid {name}: {', '.join(details)}")
     return normalized
-
-
-def canonical_value(value: object) -> object:
-    """Project typed records without null inactive-policy sentinels."""
-    if isinstance(value, Enum):
-        return value.value if isinstance(value.value, str) else value.name
-    if is_dataclass(value) and not isinstance(value, type):
-        result: dict[str, object] = {}
-        for field in fields(value):
-            item = getattr(value, field.name)
-            if item is None:
-                continue
-            projected = canonical_value(item)
-            if isinstance(projected, dict) and not projected:
-                continue
-            result[field.name] = projected
-        return result
-    if isinstance(value, tuple | list):
-        return [canonical_value(item) for item in value]
-    if isinstance(value, Mapping):
-        return {str(key): canonical_value(item) for key, item in value.items()}
-    return value
 
 
 def _field(value: object, name: str) -> object:

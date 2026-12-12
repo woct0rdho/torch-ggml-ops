@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTileTokens": 64,
@@ -45,8 +40,7 @@
       },
       "Lowering": {
         "WeightStaging": "Q8SmallMTiledLds",
-        "LdsAddressHoist": "CompactDepth32WeightRows",
-        "BatchedAddressHoist": "ReductionLoopAndWeightStage"
+        "LdsAddressHoist": "CompactDepth32WeightRows"
       }
     }
   ],

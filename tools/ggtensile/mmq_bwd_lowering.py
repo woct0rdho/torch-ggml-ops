@@ -4,29 +4,34 @@ from collections.abc import Callable
 
 from tools.abi import DENSE_BWD_ABI
 
+from .bf16_tile_primitives import (
+    Bf16LdsReadPlan,
+    Bf16LdsTile,
+    emit_interleaved_bf16_wmma_pair,
+    emit_narrow_bf16_epilogue,
+    emit_quad_transpose_bf16_epilogue,
+)
 from .kernel_writer_assembly import (
+    Assembly,
     LoweringResult,
     emit_add_pointer,
-    emit_bf16_rne,
+    emit_flatten_workitem_xy,
     emit_kernel_trailer,
     emit_pointer_kernarg_loads,
     emit_scale_sgpr_to_vgpr_u32,
     emit_scale_u32,
-)
-from .mmq_bwd_emission import (
-    Assembly,
-    BackwardDiagnosticMode,
-    BackwardTileAccess,
-    PendingZeroPairableOp,
+    emit_zero_vgpr_pairs,
 )
 from .mmq_bwd_lowering_quant import (
     BackwardQuantLowering,
+    BackwardTileAccess,
     UnboundedBackwardTileAccess,
 )
 from .mmq_bwd_physical import (
     BackwardPhysicalPlan,
 )
-from .mmq_bwd_spec import BackwardPackedRowAddress, DerivedBackwardState
+from .mmq_bwd_spec import DerivedBackwardState
+from .schema import require
 
 
 class BackwardTileComputeEmitter(BackwardQuantLowering):
@@ -38,17 +43,22 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         physical: BackwardPhysicalPlan,
         *,
         access: BackwardTileAccess | None = None,
-        diagnostic_mode: BackwardDiagnosticMode | None = None,
         label_suffix: str = "",
         clause_batch_store: bool = False,
     ) -> None:
         self.state = state
         self.physical = physical
         self.access = access or UnboundedBackwardTileAccess()
-        self.diagnostic_mode = diagnostic_mode
         self.label_suffix = label_suffix
         self.clause_batch_store = clause_batch_store
         self.registers = self.physical.registers
+        self.lds_tile = Bf16LdsTile(
+            num_bytes=self.physical.lds.num_bytes,
+            row_stride_bytes=self.physical.lds.row_stride_bytes,
+            swizzle_chunk=self.physical.lds.swizzle_chunk,
+            n_tiles=self.state.spec.geometry.matrix_instruction[6],
+            base_offset=self.physical.lds.base_offset,
+        )
 
     def _label(self, name: str) -> str:
         return f".L{name}{self.label_suffix}"
@@ -60,11 +70,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm = Assembly()
         r = self.registers
 
-        asm.comment("Flatten gfx11 packed workitem X/Y before v0 becomes C storage.")
-        asm.inst(f"v_bfe_u32 v{r.serial}, v0, 10, 10")
-        asm.inst(f"v_lshlrev_b32 v{r.serial}, 5, v{r.serial}")
-        asm.inst(f"v_and_b32 v{r.temporary}, 0x3ff, v0")
-        asm.inst(f"v_add_nc_u32 v{r.serial}, v{r.serial}, v{r.temporary}")
+        emit_flatten_workitem_xy(asm, r.serial, r.temporary)
         group_m = self.state.spec.geometry.work_group_mapping
         asm.comment("Map grouped M launch coordinates to the logical M tile.")
         if group_m == 1:
@@ -76,7 +82,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         emit_pointer_kernarg_loads(asm, kernarg, DENSE_BWD_ABI)
         self._emit_quant_constants(asm)
         self._emit_quant_codebook_stage(asm)
-        self._defer_accumulator_zero(asm)
+        self._emit_accumulator_zero(asm)
         self._emit_static_packed_coordinates(asm)
         self._emit_compute_tile(asm)
         emit_kernel_trailer(asm, kernel_name)
@@ -95,84 +101,21 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         self._emit_static_packed_coordinates(asm)
 
     def emit_tile(self, asm: Assembly) -> None:
-        self._defer_accumulator_zero(asm)
+        self._emit_accumulator_zero(asm)
         self._emit_compute_tile(asm)
 
-    def _defer_accumulator_zero(self, asm: Assembly) -> None:
-        if self.diagnostic_mode == BackwardDiagnosticMode.DECODE_FLOOR:
-            return
+    def _emit_accumulator_zero(self, asm: Assembly) -> None:
         r = self.registers
         accumulator_count = (
             8
             * self.state.spec.geometry.matrix_instruction[5]
             * self.state.spec.geometry.matrix_instruction[6]
         )
-        asm.comment("Pair accumulator zeroing with independent pre-loop address VALU.")
-        asm.defer_zero_moves(range(r.accum, r.accum + accumulator_count))
+        asm.comment("Zero FP32 accumulators with VOPD dual moves.")
+        emit_zero_vgpr_pairs(asm, r.accum, accumulator_count)
 
     def _emit_static_packed_coordinates(self, asm: Assembly) -> None:
-        r = self.registers
-        quant_format = self.state.contract.quant_format
-        n_per_block = self.state.spec.geometry.macro_tile1
-        if self.state.contract.quant_type == "Q2_K":
-            tiles_per_weight_block = 256 // n_per_block
-            tile_shift = tiles_per_weight_block.bit_length() - 1
-            group_shift = (n_per_block // 16).bit_length() - 1
-            asm.comment("Static Q2_K packed-row and scale-group coordinates.")
-            asm.inst(f"s_lshr_b32 s{r.block_offset}, s3, {tile_shift}")
-            asm.inst(
-                f"s_mul_i32 s{r.block_offset}, s{r.block_offset}, "
-                f"{quant_format.block_bytes}"
-            )
-            asm.inst(f"s_mov_b32 s{r.input_half}, 0")
-            asm.inst(
-                f"s_and_b32 s{r.scalar_temporary}, s3, {tiles_per_weight_block - 1}"
-            )
-            asm.inst(
-                f"s_lshl_b32 s{r.scalar_temporary}, "
-                f"s{r.scalar_temporary}, {group_shift}"
-            )
-        elif (
-            self.state.contract.mechanism.decoder.row_address
-            is BackwardPackedRowAddress.Block32
-        ):
-            blocks_per_tile = n_per_block // 32
-            asm.comment("Static Q8_0 packed-row coordinates.")
-            asm.inst(
-                f"s_mul_i32 s{r.block_offset}, s3, "
-                f"{blocks_per_tile * quant_format.block_bytes}"
-            )
-            asm.inst(f"s_mov_b32 s{r.input_half}, 0")
-            asm.inst(f"s_mov_b32 s{r.scalar_temporary}, 0")
-        else:
-            tiles_per_weight_block = 256 // n_per_block
-            tile_shift = tiles_per_weight_block.bit_length() - 1
-            n_shift = n_per_block.bit_length() - 1
-            asm.comment("Static packed-row and input-half coordinates.")
-            asm.inst(f"s_lshr_b32 s{r.block_offset}, s3, {tile_shift}")
-            asm.inst(
-                f"s_mul_i32 s{r.block_offset}, s{r.block_offset}, "
-                f"{quant_format.block_bytes}"
-            )
-            if self.state.contract.quant_type in ("IQ2_S", "IQ2_XXS"):
-                asm.inst(f"s_mov_b32 s{r.input_half}, 0x03020100")
-            else:
-                asm.inst(f"s_lshr_b32 s{r.input_half}, s3, {tile_shift - 1}")
-                asm.inst(f"s_and_b32 s{r.input_half}, s{r.input_half}, 1")
-            asm.inst(
-                f"s_and_b32 s{r.scalar_temporary}, s3, {tiles_per_weight_block - 1}"
-            )
-            quant_tile_shift = (
-                n_shift
-                if self.state.contract.quant_type in ("IQ2_S", "IQ2_XXS")
-                else n_shift - 1
-                if n_per_block == 128
-                else n_shift
-            )
-            asm.inst(
-                f"s_lshl_b32 s{r.scalar_temporary}, s{r.scalar_temporary}, "
-                f"{quant_tile_shift}"
-            )
+        self._emit_quant_static_packed_coordinates(asm)
 
     def _emit_compute_tile(self, asm: Assembly) -> None:
         r = self.registers
@@ -180,14 +123,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm.inst(f"s_mov_b32 s{r.loop_counter}, 0")
 
         self._emit_static_thread_coordinates(asm)
-        asm.flush_zero_moves()
-        store_output = True
-        if self.diagnostic_mode == BackwardDiagnosticMode.WMMA_FLOOR:
-            self._emit_wmma_floor(asm)
-        elif self.diagnostic_mode == BackwardDiagnosticMode.DECODE_FLOOR:
-            self._emit_decode_floor(asm)
-            store_output = False
-        elif self.state.spec.pipeline.decoded_b_pipeline:
+        if self.state.spec.pipeline.decoded_b_pipeline:
             self._emit_decoded_b_pipeline(asm)
         elif self.state.spec.pipeline.prefetches_next_packed_tile:
             self._emit_packed_weight_pipeline(asm)
@@ -225,56 +161,15 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             )
             asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
             asm.inst(f"s_cbranch_scc1 {self._label('DepthULoop')}")
-        if store_output:
-            self._emit_store(asm)
+        self._emit_store(asm)
 
-    def _emit_wmma_floor(self, asm: Assembly) -> None:
+    def _emit_decoder_wave_guard_begin(self, asm: Assembly, label: str) -> None:
+        if self.state.spec.geometry.num_threads <= 128:
+            return
         r = self.registers
-        size = self.state.contract.problem_size
-        geometry = self.state.spec.geometry
-        a_load_count = (
-            2
-            * geometry.matrix_instruction[5]
-            * self.state.spec.pipeline.global_read_prefetch
-        )
-
-        asm.comment("Prime one decoded-B tile for the WMMA/A/LDS lower bound.")
-        self._emit_quant_global_reads(asm, wait_for_reads=False)
-        self._emit_first_a_global_reads(asm)
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
-        self._emit_quant_decode(
-            asm, label_suffix=self._decode_label_suffix("WmmaFloorPrime")
-        )
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        asm.inst("s_barrier")
-
-        asm.label(self._label("WmmaFloorLoop"))
-        asm.inst("s_waitcnt vmcnt(0)")
-        self._emit_wmma(asm, pipeline=self.state.spec.pipeline.decoded_b_pipeline)
-        asm.inst(f"s_add_u32 s{r.loop_counter}, s{r.loop_counter}, {geometry.depth_u}")
-        asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
-        asm.inst(f"s_cbranch_scc0 {self._label('WmmaFloorDone')}")
-        self._emit_first_a_global_reads(asm)
-        asm.inst(f"s_branch {self._label('WmmaFloorLoop')}")
-        asm.label(self._label("WmmaFloorDone"))
-
-    def _emit_decode_floor(self, asm: Assembly) -> None:
-        r = self.registers
-        size = self.state.contract.problem_size
-        geometry = self.state.spec.geometry
-        asm.comment(
-            "Measure packed Q4_K reads, decode, LDS stores, and synchronization."
-        )
-        asm.label(self._label("DecodeFloorLoop"))
-        self._emit_quant_global_reads(asm)
-        self._emit_quant_decode(
-            asm, label_suffix=self._decode_label_suffix("DecodeFloor")
-        )
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        asm.inst("s_barrier")
-        asm.inst(f"s_add_u32 s{r.loop_counter}, s{r.loop_counter}, {geometry.depth_u}")
-        asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
-        asm.inst(f"s_cbranch_scc1 {self._label('DecodeFloorLoop')}")
+        asm.inst(f"v_readfirstlane_b32 s{r.scalar_temporary + 1}, v{r.serial}")
+        asm.inst(f"s_cmp_lt_u32 s{r.scalar_temporary + 1}, 128")
+        asm.inst(f"s_cbranch_scc0 {label}")
 
     def _emit_packed_weight_pipeline(self, asm: Assembly) -> None:
         r = self.registers
@@ -285,13 +180,20 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             * self.state.spec.geometry.matrix_instruction[5]
             * self.state.spec.pipeline.global_read_prefetch
         )
+        wide_wg = geometry.num_threads > 128
 
         asm.comment("Prime decoded B and both A fragments.")
+        self._emit_decoder_wave_guard_begin(asm, self._label("PackedPrimeReadSkip"))
         self._emit_quant_global_reads(asm, wait_for_reads=False)
+        if wide_wg:
+            asm.label(self._label("PackedPrimeReadSkip"))
         self._emit_first_a_global_reads(asm)
+        self._emit_decoder_wave_guard_begin(asm, self._label("PackedPrimeDecodeSkip"))
         asm.inst(f"s_waitcnt vmcnt({a_load_count})")
         self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(asm, label_suffix=self._decode_label_suffix("Initial"))
+        if wide_wg:
+            asm.label(self._label("PackedPrimeDecodeSkip"))
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
 
@@ -301,6 +203,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         if geometry.depth_u != 64:
             asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
             asm.inst(f"s_cbranch_scc0 {self._label('PackedNoPrefetch')}")
+            self._emit_decoder_wave_guard_begin(asm, self._label("PackedNoPrefetch"))
             self._emit_quant_global_reads(asm, wait_for_reads=False)
             asm.label(self._label("PackedNoPrefetch"))
 
@@ -309,17 +212,23 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             asm.comment("Preserve current A addresses through the second DepthU half.")
             asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
             asm.inst(f"s_cbranch_scc0 {self._label('PackedNoLatePrefetch')}")
+            self._emit_decoder_wave_guard_begin(
+                asm, self._label("PackedNoLatePrefetch")
+            )
             self._emit_quant_global_reads(asm, wait_for_reads=False)
             asm.label(self._label("PackedNoLatePrefetch"))
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        asm.inst("s_barrier")
         asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
         asm.inst(f"s_cbranch_scc0 {self._label('PackedDepthUDone')}")
+        asm.inst("s_waitcnt lgkmcnt(0)")
+        asm.inst("s_barrier")
 
         self._emit_first_a_global_reads(asm)
+        self._emit_decoder_wave_guard_begin(asm, self._label("PackedSteadyDecodeSkip"))
         asm.inst(f"s_waitcnt vmcnt({a_load_count})")
         self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(asm, label_suffix=self._decode_label_suffix("Steady"))
+        if wide_wg:
+            asm.label(self._label("PackedSteadyDecodeSkip"))
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
         asm.inst(f"s_branch {self._label('PackedDepthULoop')}")
@@ -329,25 +238,33 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         r = self.registers
         size = self.state.contract.problem_size
         geometry = self.state.spec.geometry
-        prefetch_a = self.state.spec.pipeline.iteration.prefetch_activation
-        a_load_count = 0
-        if prefetch_a:
-            a_load_count = (
-                2
-                * geometry.matrix_instruction[5]
-                * self.state.spec.pipeline.global_read_prefetch
-            )
+        require(
+            self.state.spec.pipeline.iteration.prefetch_activation,
+            "failed requirement: self.state.spec.pipeline.iteration.prefetch_activation",
+        )
+        a_load_count = (
+            2
+            * geometry.matrix_instruction[5]
+            * self.state.spec.pipeline.global_read_prefetch
+        )
         packed_load_count = self.physical.decoder.packed_load_count
         final_pair = geometry.depth_u // 16 * (geometry.matrix_instruction[6] // 2) - 1
+        wide_wg = geometry.num_threads > 128
 
         asm.comment("Prime decoded B0 and current-tile A.")
+        self._emit_decoder_wave_guard_begin(asm, self._label("PipePrimeReadSkip"))
         self._emit_quant_global_reads(asm, wait_for_reads=False)
-        if prefetch_a:
-            self._emit_first_a_global_reads(asm)
+        if wide_wg:
+            asm.label(self._label("PipePrimeReadSkip"))
+        self._emit_first_a_global_reads(asm)
+        self._emit_decoder_wave_guard_begin(asm, self._label("PipePrimeDecodeSkip"))
         asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+        self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(
             asm, label_suffix=self._decode_label_suffix("PipelinePrime")
         )
+        if wide_wg:
+            asm.label(self._label("PipePrimeDecodeSkip"))
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
         self._emit_toggle_lds_write_buffer(asm)
@@ -359,44 +276,45 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             )
 
             asm.comment("Issue next packed tile behind current-tile A.")
-            self._emit_quant_global_reads(asm, wait_for_reads=False)
-            asm.inst(f"s_waitcnt vmcnt({packed_load_count})")
+            if wide_wg:
+                self._emit_decoder_wave_guard_begin(
+                    asm, self._label("PipeSteadyNonDecoderWait")
+                )
+                self._emit_quant_global_reads(asm, wait_for_reads=False)
+                asm.inst(f"s_waitcnt vmcnt({packed_load_count})")
+                asm.inst(f"s_branch {self._label('PipeSteadyWaitDone')}")
+                asm.label(self._label("PipeSteadyNonDecoderWait"))
+                asm.inst("s_waitcnt vmcnt(0)")
+                asm.label(self._label("PipeSteadyWaitDone"))
+            else:
+                self._emit_quant_global_reads(asm, wait_for_reads=False)
+                asm.inst(f"s_waitcnt vmcnt({packed_load_count})")
 
             def after_wmma_pair(k_tile: int, n_tile: int) -> None:
                 pair = (k_tile // 16) * (geometry.matrix_instruction[6] // 2)
                 pair += n_tile // 2
+                skip_decode = self._label(f"PipeDecodeSkip{pair}")
+                if wide_wg:
+                    self._emit_decoder_wave_guard_begin(asm, skip_decode)
                 if pair == 0:
                     asm.inst("s_waitcnt vmcnt(0)")
+                    self._emit_packed_load_grouping(asm)
                     self._emit_quant_decode_prepare(
                         asm, label_suffix=self._decode_label_suffix("PipelineSteady")
                     )
-                    self._emit_pipeline_lds_read_addresses(asm, 0)
-                    if (
-                        self.state.contract.quant_type == "Q5_K"
-                        and self.state.spec.decode.hoists_bitfield_shift
-                    ):
-                        self._emit_q45_nibble_shift(asm)
                 self._emit_quant_decode_chunk(asm, pair)
-                if pair == final_pair and prefetch_a:
+                if wide_wg:
+                    asm.label(skip_decode)
+                if pair == final_pair:
                     self._emit_next_a_half(asm, 0)
                     self._emit_next_a_half(asm, 1)
 
-            if not prefetch_a:
-                asm.inst(
-                    f"s_sub_u32 s{r.loop_counter}, s{r.loop_counter}, "
-                    f"{geometry.depth_u}"
-                )
             self._emit_wmma(
                 asm,
                 pipeline=True,
                 after_pair=after_wmma_pair,
                 current_a_loop_offset=-geometry.depth_u,
             )
-            if not prefetch_a:
-                asm.inst(
-                    f"s_add_u32 s{r.loop_counter}, s{r.loop_counter}, "
-                    f"{geometry.depth_u}"
-                )
             asm.inst("s_waitcnt lgkmcnt(0)")
             asm.inst("s_barrier")
             self._emit_swap_lds_buffers(asm)
@@ -411,6 +329,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         r = self.registers
         geometry = self.state.spec.geometry
         m_tiles = geometry.matrix_instruction[5]
+        a_row_base = self.physical.address.a_row_base
         pointers = tuple(r.global_read_b + m_tile for m_tile in range(m_tiles))
         if k_half == 0:
             asm.comment("Reload next-tile A0 after current A0 becomes dead.")
@@ -418,7 +337,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             for m_tile, pointer in enumerate(pointers):
                 asm.inst(
                     f"v_add_nc_u32 v{pointer}, s{r.scalar_temporary + 1}, "
-                    f"v{r.address + 4 + m_tile}"
+                    f"v{a_row_base + m_tile}"
                 )
         else:
             asm.comment("Reload next-tile A1 after current A1 becomes dead.")
@@ -426,189 +345,50 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 asm.inst(f"v_add_nc_u32 v{pointer}, 32, v{pointer}")
         for m_tile, pointer in enumerate(pointers):
             valu_a = r.valu_a + 8 * (k_half * m_tiles + m_tile)
-            self._emit_a_global_loads(asm, valu_a, pointer, pointer)
+            self._emit_a_global_loads(asm, valu_a, pointer)
         if k_half == 1 and geometry.depth_u == 64:
             for m_tile, pointer in enumerate(pointers):
                 asm.inst(f"v_mov_b32 v{r.address + m_tile}, v{pointer}")
 
     def _emit_toggle_lds_write_buffer(self, asm: Assembly) -> None:
         r = self.registers
-        buffer_bytes = self.physical.lds.num_bytes // 2
-        if self.state.spec.memory.lds_swizzle_chunk_b:
-            for register in range(r.lds_address, r.lds_address + 4):
-                asm.inst(f"v_xor_b32 v{register}, {buffer_bytes}, v{register}")
-        else:
-            lds_address = self.physical.address.lds
-            asm.inst(f"v_xor_b32 v{lds_address}, {buffer_bytes}, v{lds_address}")
+        self.lds_tile.emit_toggle_write_buffer(
+            asm,
+            lds_address=self.physical.address.lds,
+            swizzle_bases=r.lds_address,
+            lds_buffer_delta=r.lds_buffer_delta,
+        )
 
     def _emit_swap_lds_buffers(self, asm: Assembly) -> None:
-        buffer_bytes = self.physical.lds.num_bytes // 2
-        lds_address = self.physical.address.pipeline_read_lds
-        if lds_address is None:
-            lds_address = self.physical.address.lds
-        asm.inst(f"v_xor_b32 v{lds_address}, {buffer_bytes}, v{lds_address}")
-        self._emit_toggle_lds_write_buffer(asm)
-
-    def _emit_pipeline_lds_read_addresses(self, asm: Assembly, k_tile: int) -> None:
         r = self.registers
-        row_stride = self.physical.lds.row_stride_bytes
-        first = r.quant_dm
-        second = first + 1
-        temporary = (
-            r.temporary
-            if self.state.contract.quant_type == "Q6_K"
-            and self.physical.decoder.rows == 1
-            else r.quant_scale
+        read_lds = self.physical.address.pipeline_read_lds
+        if read_lds is None:
+            read_lds = self.physical.address.lds
+        self.lds_tile.emit_swap_buffers(
+            asm,
+            read_lds=read_lds,
+            lds_address=self.physical.address.lds,
+            swizzle_bases=r.lds_address,
+            lds_buffer_delta=r.lds_buffer_delta,
         )
-        lds_address = self.physical.address.pipeline_read_lds
-        if lds_address is None:
-            lds_address = self.physical.address.lds
-        asm.inst(f"v_and_b32 v{temporary}, 15, v{r.serial}")
-        emit_scale_u32(asm, temporary, row_stride, temporary)
-        asm.inst(f"v_add_nc_u32 v{temporary}, v{lds_address}, v{temporary}")
-        if self.state.spec.memory.lds_swizzle_chunk_b:
-            asm.inst(f"v_and_b32 v{temporary + 1}, 3, v{r.serial}")
-            asm.inst(f"v_lshlrev_b32 v{temporary + 1}, 4, v{temporary + 1}")
-            asm.inst(f"v_add_nc_u32 v{first}, v{temporary}, v{temporary + 1}")
-            if k_tile >= 32:
-                asm.inst(f"v_add_nc_u32 v{first}, {2 * (k_tile // 32) * 32}, v{first}")
-            if k_tile % 32:
-                asm.inst(f"v_xor_b32 v{first}, 32, v{first}")
-            asm.inst(f"v_xor_b32 v{second}, 16, v{first}")
-        else:
-            asm.inst(f"v_add_nc_u32 v{first}, {2 * k_tile}, v{temporary}")
 
     def _emit_static_thread_coordinates(self, asm: Assembly) -> None:
         r = self.registers
-        a = r.address
         t = r.temporary
-        n_tiles = self.state.spec.geometry.matrix_instruction[6]
-        k_shift = n_tiles.bit_length() - 1
-        row_stride = self.physical.lds.row_stride_bytes
-        segment_stride = 16 * row_stride
-        lds_address = self.physical.address.lds
-        quant_shift = self.physical.address.quant_shift
         asm.comment(
             "State registers after the A row pointers hold LDS and quant state."
         )
-        asm.emit_pairable_with_pending_zero(
-            PendingZeroPairableOp.AND_B32,
-            lds_address,
-            n_tiles - 1,
-            r.serial,
+        self.lds_tile.emit_write_base_setup(
+            asm,
+            serial=r.serial,
+            lds_address=self.physical.address.lds,
+            temporary=t,
+            swizzle_bases=r.lds_address,
+            pipeline_read_lds=self.physical.address.pipeline_read_lds,
+            lds_buffer_delta=r.lds_buffer_delta,
+            init_swizzle_pipeline_read_lds=self.state.spec.pipeline.decoded_b_pipeline,
         )
-        if segment_stride > 0 and segment_stride & (segment_stride - 1) == 0:
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.LSHLREV_B32,
-                lds_address,
-                segment_stride.bit_length() - 1,
-                lds_address,
-            )
-        else:
-            emit_scale_u32(asm, lds_address, segment_stride, lds_address)
-        asm.inst(f"v_lshrrev_b32 v{t}, {k_shift}, v{r.serial}")
-        asm.emit_pairable_with_pending_zero(PendingZeroPairableOp.LSHLREV_B32, t, 1, t)
-        asm.emit_pairable_with_pending_zero(
-            PendingZeroPairableOp.ADD_NC_U32,
-            lds_address,
-            f"v{lds_address}",
-            t,
-        )
-        if self.physical.address.pipeline_read_lds is not None:
-            asm.inst(f"v_mov_b32 v{self.physical.address.pipeline_read_lds}, 0")
-        if self.state.contract.mechanism.extended_quant_address_state:
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.AND_B32, quant_shift, 7, r.serial
-            )
-            asm.inst(f"v_lshrrev_b32 v{quant_shift}, 1, v{quant_shift}")
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.LSHLREV_B32,
-                quant_shift,
-                1,
-                quant_shift,
-            )
-        else:
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.AND_B32, quant_shift, 2, r.serial
-            )
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.LSHLREV_B32,
-                quant_shift,
-                1,
-                quant_shift,
-            )
-        if self.state.contract.quant_type == "Q5_K":
-            asm.comment("Derive the Q5_K scale-group index for the high plane.")
-            if n_tiles == 8:
-                asm.inst(f"v_and_b32 v{t}, 1, s3")
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.LSHLREV_B32, t, 2, t
-                )
-                asm.inst(f"v_bfe_u32 v{t + 1}, v{r.serial}, 2, 1")
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.LSHLREV_B32, t + 1, 1, t + 1
-                )
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.ADD_NC_U32, t, f"v{t}", t + 1
-                )
-                asm.inst(f"v_bfe_u32 v{t + 1}, v{r.serial}, 1, 1")
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.ADD_NC_U32,
-                    quant_shift,
-                    f"v{t}",
-                    t + 1,
-                )
-            else:
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.AND_B32, t, n_tiles - 1, r.serial
-                )
-                asm.inst(f"v_lshrrev_b32 v{t}, 1, v{t}")
-                asm.inst(f"v_and_b32 v{t + 1}, {n_tiles - 1}, s3")
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.LSHLREV_B32, t + 1, 1, t + 1
-                )
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.ADD_NC_U32,
-                    quant_shift,
-                    f"v{t}",
-                    t + 1,
-                )
-        swizzle = self.state.spec.memory.lds_swizzle_chunk_b
-        if swizzle:
-            lds = r.lds_address
-            residues = 32 // swizzle
-            swizzle_shift = (2 * swizzle).bit_length() - 1
-            asm.comment(
-                f"Precompute XOR-{swizzle} LDS store bases for "
-                f"N row residues 0-{residues - 1}."
-            )
-            asm.inst(
-                f"v_lshrrev_b32 v{t}, {k_shift + swizzle.bit_length() - 1}, v{r.serial}"
-            )
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.LSHLREV_B32,
-                t + 1,
-                swizzle_shift,
-                t,
-            )
-            asm.inst(f"v_sub_nc_u32 v{t + 1}, v{lds_address}, v{t + 1}")
-            for residue in range(residues):
-                asm.inst(f"v_xor_b32 v{lds + residue}, {residue}, v{t}")
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.LSHLREV_B32,
-                    lds + residue,
-                    swizzle_shift,
-                    lds + residue,
-                )
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.ADD_NC_U32,
-                    lds + residue,
-                    f"v{t + 1}",
-                    lds + residue,
-                )
-            if self.state.spec.pipeline.decoded_b_pipeline:
-                asm.comment("Initialize the decoded-B read buffer to LDS0.")
-                asm.inst(f"v_mov_b32 v{lds_address}, 0")
+        self._emit_quant_static_thread_shift(asm)
 
         geometry = self.state.spec.geometry
         if not self.state.spec.pipeline.iteration.prefetch_activation:
@@ -617,46 +397,22 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         m_per_wave = 16 * m_tiles
         asm.comment("Precompute A row coordinates shared by every DepthU iteration.")
         asm.inst(f"v_lshrrev_b32 v{t}, 5, v{r.serial}")
-        if m_per_wave > 0 and m_per_wave & (m_per_wave - 1) == 0:
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.LSHLREV_B32,
-                t,
-                m_per_wave.bit_length() - 1,
-                t,
-            )
-        else:
-            emit_scale_u32(asm, t, m_per_wave, t)
-        asm.emit_pairable_with_pending_zero(
-            PendingZeroPairableOp.AND_B32, t + 1, 15, r.serial
-        )
-        asm.emit_pairable_with_pending_zero(
-            PendingZeroPairableOp.ADD_NC_U32, a + 4, f"v{t}", t + 1
-        )
+        emit_scale_u32(asm, t, m_per_wave, t)
+        a_row_base = self.physical.address.a_row_base
+        asm.inst(f"v_and_b32 v{t + 1}, 15, v{r.serial}")
+        asm.inst(f"v_add_nc_u32 v{a_row_base}, v{t}, v{t + 1}")
         emit_scale_sgpr_to_vgpr_u32(asm, t + 2, geometry.macro_tile0, 2)
-        asm.emit_pairable_with_pending_zero(
-            PendingZeroPairableOp.ADD_NC_U32, a + 4, f"v{a + 4}", t + 2
-        )
+        asm.inst(f"v_add_nc_u32 v{a_row_base}, v{a_row_base}, v{t + 2}")
         for m_tile in range(1, m_tiles):
-            asm.emit_pairable_with_pending_zero(
-                PendingZeroPairableOp.ADD_NC_U32,
-                a + 4 + m_tile,
-                16 * m_tile,
-                a + 4,
+            asm.inst(
+                f"v_add_nc_u32 v{a_row_base + m_tile}, {16 * m_tile}, v{a_row_base}"
             )
         row_stride_a = self.access.activation_row_stride_bytes(
             2 * self.state.contract.problem_size.n
         )
         for m_tile in range(m_tiles):
-            pointer = a + 4 + m_tile
-            if row_stride_a > 0 and row_stride_a & (row_stride_a - 1) == 0:
-                asm.emit_pairable_with_pending_zero(
-                    PendingZeroPairableOp.LSHLREV_B32,
-                    pointer,
-                    row_stride_a.bit_length() - 1,
-                    pointer,
-                )
-            else:
-                emit_scale_u32(asm, pointer, row_stride_a, pointer)
+            pointer = a_row_base + m_tile
+            emit_scale_u32(asm, pointer, row_stride_a, pointer)
 
     def _emit_wmma(
         self,
@@ -675,17 +431,18 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         m_per_wave = 16 * m_tiles
         size = self.state.contract.problem_size
         a = r.address
+        a_row_base = self.physical.address.a_row_base
         t = r.temporary
         asm.comment("Load A and issue two DepthU=16 WMMA halves.")
         if not self.state.spec.pipeline.iteration.prefetch_activation:
             asm.inst(f"v_lshrrev_b32 v{t}, 5, v{r.serial}")
             emit_scale_u32(asm, t, m_per_wave, t)
             asm.inst(f"v_and_b32 v{t + 1}, 15, v{r.serial}")
-            asm.inst(f"v_add_nc_u32 v{a + 4}, v{t}, v{t + 1}")
+            asm.inst(f"v_add_nc_u32 v{a_row_base}, v{t}, v{t + 1}")
             emit_scale_sgpr_to_vgpr_u32(asm, t + 2, geometry.macro_tile0, 2)
-            asm.inst(f"v_add_nc_u32 v{a + 4}, v{a + 4}, v{t + 2}")
+            asm.inst(f"v_add_nc_u32 v{a_row_base}, v{a_row_base}, v{t + 2}")
             if m_tiles == 2:
-                asm.inst(f"v_add_nc_u32 v{a + 5}, 16, v{a + 4}")
+                asm.inst(f"v_add_nc_u32 v{a_row_base + 1}, 16, v{a_row_base}")
         else:
             asm.comment("Reuse prefetched A pointers across fused B decode.")
         for k_tile in range(0, geometry.depth_u, 16):
@@ -693,9 +450,9 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 if k_tile and self.state.spec.pipeline.global_read_prefetch == 1:
                     for m_tile in range(m_tiles):
                         pointer = a + m_tile
-                        asm.inst(f"v_add_nc_u32 v{pointer}, {2 * k_tile}, v{pointer}")
+                        asm.inst(f"v_add_nc_u32 v{pointer}, 32, v{pointer}")
                         valu_a = r.valu_a + 8 * m_tile
-                        self._emit_a_global_loads(asm, valu_a, pointer, pointer)
+                        self._emit_a_global_loads(asm, valu_a, pointer)
                 elif (
                     geometry.depth_u == 64
                     and self.state.spec.pipeline.global_read_prefetch == 2
@@ -717,51 +474,58 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                         for m_tile in range(m_tiles):
                             asm.inst(
                                 f"v_add_nc_u32 v{a + m_tile}, "
-                                f"s{r.scalar_temporary + 1}, v{a + 4 + m_tile}"
+                                f"s{r.scalar_temporary + 1}, v{a_row_base + m_tile}"
                             )
                     for k_half in range(2):
                         for m_tile in range(m_tiles):
                             pointer = a + m_tile
                             asm.inst(f"v_add_nc_u32 v{pointer}, 32, v{pointer}")
                             valu_a = r.valu_a + 8 * (k_half * m_tiles + m_tile)
-                            self._emit_a_global_loads(asm, valu_a, pointer, pointer)
+                            self._emit_a_global_loads(asm, valu_a, pointer)
             elif m_tiles == 2:
                 asm.inst(f"s_lshl_b32 s{r.scalar_temporary + 1}, s{r.loop_counter}, 1")
+                uses_srd = self.access.input_srd_sgpr() is not None
                 for m_tile, row, pointer in (
-                    (0, a + 4, a),
-                    (1, a + 5, a + 2),
+                    (0, a_row_base, a),
+                    (1, a_row_base + 1, a + 1 if uses_srd else a + 2),
                 ):
+                    offset_reg = pointer if uses_srd else t
                     emit_scale_u32(
                         asm,
-                        t,
+                        offset_reg,
                         self.access.activation_row_stride_bytes(2 * size.n),
                         row,
                     )
-                    asm.inst(f"v_add_nc_u32 v{t}, s{r.scalar_temporary + 1}, v{t}")
+                    asm.inst(
+                        f"v_add_nc_u32 v{offset_reg}, s{r.scalar_temporary + 1}, "
+                        f"v{offset_reg}"
+                    )
                     if k_tile:
-                        asm.inst(f"v_add_nc_u32 v{t}, {2 * k_tile}, v{t}")
-                    emit_add_pointer(asm, pointer, r.kernarg, t)
-                for m_tile, pointer, row in (
-                    (0, a, a + 4),
-                    (1, a + 2, a + 5),
+                        asm.inst(
+                            f"v_add_nc_u32 v{offset_reg}, {2 * k_tile}, v{offset_reg}"
+                        )
+                    if not uses_srd:
+                        emit_add_pointer(asm, pointer, r.kernarg, t)
+                for m_tile, pointer in (
+                    (0, a),
+                    (1, a + 1 if uses_srd else a + 2),
                 ):
                     valu_a = r.valu_a + 8 * m_tile
                     self._emit_a_global_loads(
                         asm,
                         valu_a,
                         pointer,
-                        row,
-                        address_pair=True,
-                        offset_is_bytes=False,
+                        address_pair=not uses_srd,
                     )
             else:
                 asm.inst(f"s_lshl_b32 s{r.scalar_temporary + 1}, s{r.loop_counter}, 1")
+                uses_srd = self.access.input_srd_sgpr() is not None
                 for m_tile in range(m_tiles):
                     if m_tile:
-                        asm.inst(f"v_add_nc_u32 v{t}, {16 * m_tile}, v{a + 4}")
+                        asm.inst(f"v_add_nc_u32 v{t}, {16 * m_tile}, v{a_row_base}")
                         row = t
                     else:
-                        row = a + 4
+                        row = a_row_base
                     emit_scale_u32(
                         asm,
                         t,
@@ -771,66 +535,64 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                     asm.inst(f"v_add_nc_u32 v{t}, s{r.scalar_temporary + 1}, v{t}")
                     if k_tile:
                         asm.inst(f"v_add_nc_u32 v{t}, {2 * k_tile}, v{t}")
-                    emit_add_pointer(asm, a, r.kernarg, t)
                     valu_a = r.valu_a + 8 * m_tile
-                    self._emit_a_global_loads(
-                        asm,
-                        valu_a,
-                        a,
-                        row if row != t else t,
-                        address_pair=True,
-                        offset_is_bytes=row == t,
-                    )
-            lds_arguments = self._emit_lds_read_arguments(
-                asm, k_tile, pipeline=pipeline
-            )
+                    if uses_srd:
+                        self._emit_a_global_loads(asm, valu_a, t, address_pair=False)
+                    else:
+                        emit_add_pointer(asm, a, r.kernarg, t)
+                        self._emit_a_global_loads(asm, valu_a, a, address_pair=True)
+            lds_plan = self._emit_lds_read_plan(asm, k_tile, pipeline=pipeline)
             valu_a_base = r.valu_a
             if self.state.spec.pipeline.uses_two_global_reads:
                 k_half = (k_tile // 16) % self.state.spec.pipeline.global_read_prefetch
                 valu_a_base += 8 * m_tiles * k_half
+            trailing_a_loads = (
+                pending_vmem_by_k_tile[k_tile]
+                if pending_vmem_by_k_tile is not None
+                and k_tile in pending_vmem_by_k_tile
+                else (
+                    2 * m_tiles
+                    if self.state.spec.pipeline.uses_two_global_reads
+                    and k_tile % 32 == 0
+                    else 0
+                )
+            )
+            wait_for_a = not (
+                (pipeline or self.state.spec.pipeline.prefetches_next_packed_tile)
+                and k_tile < 32
+                and pending_vmem_by_k_tile is None
+            )
             if self.state.spec.pipeline.uses_prefetched_local_read:
                 self._emit_prefetched_wmma_pairs(
                     asm,
+                    k_tile,
                     n_tiles,
-                    lds_arguments,
+                    lds_plan,
+                    valu_a_base=valu_a_base,
+                    trailing_a_loads=trailing_a_loads,
+                    wait_for_a=wait_for_a,
+                    after_pair=after_pair,
                 )
             else:
                 for n_tile in range(0, n_tiles, 2):
                     first = r.valu_b
                     second = r.valu_b + 8
-                    pair_lds_arguments = lds_arguments
-                    if after_pair is not None and n_tile:
-                        pair_lds_arguments = (
-                            self.state.spec.memory.lds_swizzle_chunk_b,
-                            (),
-                            r.quant_dm,
-                            r.quant_dm + 1,
-                            0,
-                            self.physical.lds.row_stride_bytes,
-                        )
-                    load_count = self._emit_lds_pair(
-                        asm,
-                        n_tile,
-                        first,
-                        second,
-                        *pair_lds_arguments,
+                    load_count = self.lds_tile.emit_read_pair(
+                        asm, n_tile, first, second, lds_plan
                     )
                     if self.state.spec.pipeline.iteration.interleave_wmma_waits:
-                        trailing_a_loads = (
-                            2 * m_tiles
-                            if self.state.spec.pipeline.uses_two_global_reads
-                            and k_tile == 0
-                            else 0
-                        )
-                        self._emit_sia3_wmma_pair(
+                        emit_interleaved_bf16_wmma_pair(
                             asm,
-                            n_tile,
-                            first,
-                            second,
-                            first_pair=n_tile == 0,
-                            pending_second_loads=load_count // 2,
+                            m_tiles=m_tiles,
+                            n_tile=n_tile,
+                            first_b=first,
+                            second_b=second,
                             valu_a_base=valu_a_base,
+                            first_pair=n_tile == 0 and wait_for_a,
+                            pending_next_loads=0,
+                            loads_per_tile=load_count // 2,
                             trailing_a_loads=trailing_a_loads,
+                            emit_wmma=self._emit_wmma_instruction,
                         )
                     else:
                         if self.state.spec.pipeline.iteration.uses_prefetch_activation_waits:
@@ -841,6 +603,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                                 )
                                 and geometry.depth_u == 64
                                 and self.state.spec.pipeline.uses_two_global_reads
+                                and k_tile >= 32
                                 and n_tile == 0
                             )
                             if needs_depth64_a_wait:
@@ -893,144 +656,60 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             if after_k_half is not None:
                 after_k_half(k_tile)
 
-    def _emit_lds_read_arguments(
+    def _emit_lds_read_plan(
         self,
         asm: Assembly,
         k_tile: int,
         *,
         pipeline: bool,
-    ) -> tuple[int, tuple[int, ...], int, int, int, int]:
+    ) -> Bf16LdsReadPlan:
         r = self.registers
-        row_stride = self.physical.lds.row_stride_bytes
-        if pipeline and k_tile:
-            self._emit_pipeline_lds_read_addresses(asm, k_tile)
-            if self.state.spec.memory.lds_swizzle_chunk_b:
-                return (
-                    self.state.spec.memory.lds_swizzle_chunk_b,
-                    (),
-                    r.quant_dm,
-                    r.quant_dm + 1,
-                    0,
-                    row_stride,
-                )
-            return (0, (), r.quant_dm, r.quant_dm, 16, row_stride)
-
-        t = r.temporary
-        asm.inst(f"v_and_b32 v{t}, 15, v{r.serial}")
-        emit_scale_u32(asm, t, row_stride, t)
-        if self.physical.lds.base_offset:
-            asm.inst(f"v_add_nc_u32 v{t}, {self.physical.lds.base_offset}, v{t}")
         if pipeline:
-            lds_address = self.physical.address.pipeline_read_lds
-            if lds_address is None:
-                lds_address = self.physical.address.lds
-            asm.inst(f"v_add_nc_u32 v{t}, v{lds_address}, v{t}")
+            read_lds = self.physical.address.pipeline_read_lds
+            if read_lds is None:
+                read_lds = self.physical.address.lds
+            return self.lds_tile.emit_read_addresses(
+                asm,
+                k_tile,
+                serial=r.serial,
+                target_addrs=self.physical.address.pipeline_read_addrs,
+                read_buffer_lds=read_lds,
+            )
+        t = r.temporary
         swizzle = self.state.spec.memory.lds_swizzle_chunk_b
-        chunk_addresses: tuple[int, ...] = ()
-        if swizzle == 4:
-            asm.inst(f"v_and_b32 v{t + 1}, 7, v{r.serial}")
-            chunk_addresses = tuple(t + 2 + chunk for chunk in range(4))
-            for chunk, chunk_address in enumerate(chunk_addresses):
-                logical_chunk = k_tile // 4 + chunk
-                asm.inst(f"v_xor_b32 v{chunk_address}, {logical_chunk}, v{t + 1}")
-                asm.inst(f"v_lshlrev_b32 v{chunk_address}, 3, v{chunk_address}")
-                asm.inst(f"v_add_nc_u32 v{chunk_address}, v{t}, v{chunk_address}")
-            first_address = -1
-            second_address = -1
-            second_chunk_offset = 0
-        elif swizzle in (8, 16):
-            mask = 32 // swizzle - 1
-            byte_shift = (2 * swizzle).bit_length() - 1
-            asm.inst(f"v_and_b32 v{t + 1}, {mask}, v{r.serial}")
-            asm.inst(f"v_lshlrev_b32 v{t + 1}, {byte_shift}, v{t + 1}")
-            asm.inst(f"v_add_nc_u32 v{t + 2}, v{t}, v{t + 1}")
-            if k_tile >= 32:
-                asm.inst(f"v_add_nc_u32 v{t + 2}, {2 * (k_tile // 32) * 32}, v{t + 2}")
-            if k_tile % 32:
-                asm.inst(f"v_xor_b32 v{t + 2}, 32, v{t + 2}")
-            asm.inst(f"v_xor_b32 v{t + 3}, 16, v{t + 2}")
-            first_address = t + 2
-            second_address = t + 3
-            second_chunk_offset = 0
-        else:
-            if k_tile:
-                asm.inst(f"v_add_nc_u32 v{t}, {2 * k_tile}, v{t}")
-            first_address = t
-            second_address = t
-            second_chunk_offset = 16
-        return (
-            swizzle,
-            chunk_addresses,
-            first_address,
-            second_address,
-            second_chunk_offset,
-            row_stride,
+        target_addrs = (
+            (t, t + 1, t + 2, t + 3)
+            if swizzle == 4
+            else (t, t + 1)
+            if swizzle in (8, 16)
+            else (t,)
         )
-
-    @staticmethod
-    def _emit_lds_pair(
-        asm: Assembly,
-        n_tile: int,
-        first: int,
-        second: int,
-        swizzle: int,
-        chunk_addresses: tuple[int, ...],
-        first_address: int,
-        second_address: int,
-        second_chunk_offset: int,
-        row_stride: int,
-    ) -> int:
-        tile_stride = 16 * row_stride
-        first_offset = tile_stride * n_tile
-        second_offset = first_offset + tile_stride
-        if swizzle == 4:
-            for chunk, chunk_address in enumerate(chunk_addresses):
-                destination = first + 2 * chunk
-                asm.inst(
-                    f"ds_load_b64 v[{destination}:{destination + 1}], "
-                    f"v{chunk_address} offset:{first_offset}"
-                )
-            for chunk, chunk_address in enumerate(chunk_addresses):
-                destination = second + 2 * chunk
-                asm.inst(
-                    f"ds_load_b64 v[{destination}:{destination + 1}], "
-                    f"v{chunk_address} offset:{second_offset}"
-                )
-            return 8
-
-        asm.inst(
-            f"ds_load_b128 v[{first}:{first + 3}], "
-            f"v{first_address} offset:{first_offset}"
+        return self.lds_tile.emit_read_addresses(
+            asm,
+            k_tile,
+            serial=r.serial,
+            target_addrs=target_addrs,
         )
-        asm.inst(
-            f"ds_load_b128 v[{first + 4}:{first + 7}], "
-            f"v{second_address} offset:{first_offset + second_chunk_offset}"
-        )
-        asm.inst(
-            f"ds_load_b128 v[{second}:{second + 3}], "
-            f"v{first_address} offset:{second_offset}"
-        )
-        asm.inst(
-            f"ds_load_b128 v[{second + 4}:{second + 7}], "
-            f"v{second_address} offset:{second_offset + second_chunk_offset}"
-        )
-        return 4
 
     def _emit_prefetched_wmma_pairs(
         self,
         asm: Assembly,
+        k_tile: int,
         n_tiles: int,
-        lds_arguments: tuple[int, tuple[int, ...], int, int, int, int],
+        lds_plan: Bf16LdsReadPlan,
+        *,
+        valu_a_base: int,
+        trailing_a_loads: int,
+        wait_for_a: bool = True,
+        after_pair: Callable[[int, int], None] | None = None,
     ) -> None:
         r = self.registers
+        m_tiles = self.state.spec.geometry.matrix_instruction[5]
         n_pairs = n_tiles // 2
-        self._emit_lds_pair(
-            asm,
-            0,
-            r.valu_b,
-            r.valu_b + 8,
-            *lds_arguments,
+        pair_load_count = self.lds_tile.emit_read_pair(
+            asm, 0, r.valu_b, r.valu_b + 8, lds_plan
         )
+        loads_per_tile = pair_load_count // 2
         for pair in range(n_pairs):
             n_tile = 2 * pair
             buffer = 16 * (pair % 2)
@@ -1039,90 +718,28 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             pending_loads = 0
             if pair + 1 < n_pairs:
                 next_buffer = 16 * ((pair + 1) % 2)
-                pending_loads = self._emit_lds_pair(
+                pending_loads = self.lds_tile.emit_read_pair(
                     asm,
                     n_tile + 2,
                     r.valu_b + next_buffer,
                     r.valu_b + next_buffer + 8,
-                    *lds_arguments,
+                    lds_plan,
                 )
-            self._emit_prefetched_wmma_pair(
+            emit_interleaved_bf16_wmma_pair(
                 asm,
-                n_tile,
-                first,
-                second,
-                first_pair=pair == 0,
-                pending_loads=pending_loads,
+                m_tiles=m_tiles,
+                n_tile=n_tile,
+                first_b=first,
+                second_b=second,
+                valu_a_base=valu_a_base,
+                first_pair=pair == 0 and wait_for_a,
+                pending_next_loads=pending_loads,
+                loads_per_tile=loads_per_tile,
+                trailing_a_loads=trailing_a_loads,
+                emit_wmma=self._emit_wmma_instruction,
             )
-
-    def _emit_prefetched_wmma_pair(
-        self,
-        asm: Assembly,
-        n_tile: int,
-        first: int,
-        second: int,
-        *,
-        first_pair: bool,
-        pending_loads: int,
-    ) -> None:
-        r = self.registers
-        m_tiles = self.state.spec.geometry.matrix_instruction[5]
-        if first_pair:
-            pending_a_loads = 2 * (m_tiles - 1)
-            asm.inst(f"s_waitcnt vmcnt({pending_a_loads}) lgkmcnt({pending_loads + 2})")
-            self._emit_wmma_instruction(asm, 0, n_tile, r.valu_a, first)
-            asm.inst(f"s_waitcnt lgkmcnt({pending_loads})")
-            self._emit_wmma_instruction(asm, 0, n_tile + 1, r.valu_a, second)
-            for m_tile in range(1, m_tiles):
-                pending_a_loads -= 2
-                asm.inst(f"s_waitcnt vmcnt({pending_a_loads})")
-                valu_a = r.valu_a + 8 * m_tile
-                self._emit_wmma_instruction(asm, m_tile, n_tile, valu_a, first)
-                self._emit_wmma_instruction(asm, m_tile, n_tile + 1, valu_a, second)
-            return
-
-        asm.inst(f"s_waitcnt lgkmcnt({pending_loads + 2})")
-        self._emit_wmma_pair(asm, n_tile, first)
-        asm.inst(f"s_waitcnt lgkmcnt({pending_loads})")
-        self._emit_wmma_pair(asm, n_tile + 1, second)
-
-    def _emit_sia3_wmma_pair(
-        self,
-        asm: Assembly,
-        n_tile: int,
-        first: int,
-        second: int,
-        *,
-        first_pair: bool,
-        pending_second_loads: int,
-        valu_a_base: int,
-        trailing_a_loads: int,
-    ) -> None:
-        m_tiles = self.state.spec.geometry.matrix_instruction[5]
-        if first_pair:
-            pending_a_loads = 2 * (m_tiles - 1) + trailing_a_loads
-            asm.inst(
-                f"s_waitcnt vmcnt({pending_a_loads}) lgkmcnt({pending_second_loads})"
-            )
-            self._emit_wmma_instruction(asm, 0, n_tile, valu_a_base, first)
-            asm.inst("s_waitcnt lgkmcnt(0)")
-            self._emit_wmma_instruction(asm, 0, n_tile + 1, valu_a_base, second)
-            for m_tile in range(1, m_tiles):
-                pending_a_loads -= 2
-                asm.inst(f"s_waitcnt vmcnt({pending_a_loads})")
-                valu_a = valu_a_base + 8 * m_tile
-                self._emit_wmma_instruction(asm, m_tile, n_tile, valu_a, first)
-                self._emit_wmma_instruction(asm, m_tile, n_tile + 1, valu_a, second)
-            return
-
-        asm.inst(f"s_waitcnt lgkmcnt({pending_second_loads})")
-        for m_tile in range(m_tiles):
-            valu_a = valu_a_base + 8 * m_tile
-            self._emit_wmma_instruction(asm, m_tile, n_tile, valu_a, first)
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        for m_tile in range(m_tiles):
-            valu_a = valu_a_base + 8 * m_tile
-            self._emit_wmma_instruction(asm, m_tile, n_tile + 1, valu_a, second)
+            if after_pair is not None:
+                after_pair(k_tile, n_tile)
 
     def _emit_wmma_pair(
         self,
@@ -1162,84 +779,43 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         geometry = self.state.spec.geometry
         m_tiles = geometry.matrix_instruction[5]
         n_tiles = geometry.matrix_instruction[6]
-        m_per_wave = 16 * m_tiles
         size = self.state.contract.problem_size
-        a = r.address
-        t = r.temporary
         row_stride_c = self.access.output_row_stride_bytes(2 * size.k)
-        asm.comment("Map gfx11 physical C fragments to row-major grad_input.")
-        asm.inst(f"v_lshrrev_b32 v{t}, 5, v{r.serial}")
-        emit_scale_u32(asm, t, m_per_wave, t)
-        asm.inst(f"v_lshrrev_b32 v{t + 1}, 4, v{r.serial}")
-        asm.inst(f"v_and_b32 v{t + 1}, 1, v{t + 1}")
-        asm.inst(f"v_add_nc_u32 v{t}, v{t}, v{t + 1}")
-        emit_scale_sgpr_to_vgpr_u32(asm, t + 1, geometry.macro_tile0, 2)
-        asm.inst(f"v_add_nc_u32 v{t}, v{t}, v{t + 1}")
-        self._emit_store_row_begin(asm, t)
-        emit_scale_u32(asm, t, row_stride_c, t)
-        asm.inst(
-            f"v_lshlrev_b32 v{t + 1}, {(2 * geometry.macro_tile1).bit_length() - 1}, s3"
+        out_srd_sgpr = self.access.output_srd_sgpr()
+        if n_tiles % 4 == 0:
+            emit_quad_transpose_bf16_epilogue(
+                asm,
+                accum_base=r.accum,
+                serial=r.serial,
+                m_tiles=m_tiles,
+                n_tiles=n_tiles,
+                macro_tile0=geometry.macro_tile0,
+                macro_tile1=geometry.macro_tile1,
+                row_stride_c=row_stride_c,
+                address_reg=r.address,
+                scratch_base=r.valu_b,
+                sgpr_round_const=r.loop_counter,
+                sgpr_perm_const=r.scalar_temporary + 1,
+                sgpr_lo_pair_mask=4,
+                out_pointer_sgpr=r.kernarg + 4,
+                raises_priority=self.state.spec.store.raises_priority,
+                clause_batch_store=self.clause_batch_store,
+                out_srd_sgpr=out_srd_sgpr,
+            )
+            return
+        emit_narrow_bf16_epilogue(
+            asm,
+            accum_base=r.accum,
+            serial=r.serial,
+            m_tiles=m_tiles,
+            n_tiles=n_tiles,
+            macro_tile0=geometry.macro_tile0,
+            macro_tile1=geometry.macro_tile1,
+            row_stride_c=row_stride_c,
+            address_reg=r.address,
+            temporary_base=r.temporary,
+            out_pointer_sgpr=r.kernarg + 4,
+            raises_priority=self.state.spec.store.raises_priority,
+            clause_batch_store=self.clause_batch_store,
+            out_srd_sgpr=out_srd_sgpr,
         )
-        asm.inst(f"v_add_nc_u32 v{t}, v{t}, v{t + 1}")
-        asm.inst(f"v_and_b32 v{t + 1}, 15, v{r.serial}")
-        asm.inst(f"v_lshlrev_b32 v{t + 1}, 1, v{t + 1}")
-        asm.inst(f"v_add_nc_u32 v{t}, v{t}, v{t + 1}")
-        asm.inst(f"v_mov_b32 v{a}, v{t}")
-        if self.state.spec.store.raises_priority:
-            asm.inst("s_setprio 1")
-        for m_tile in range(m_tiles):
-            if self.clause_batch_store:
-                second_address = t + 3
-                for element in range(0, 8, 2):
-                    asm.inst(
-                        f"v_add_nc_u32 v{second_address}, {2 * row_stride_c}, v{a}"
-                    )
-                    rows = tuple(
-                        tuple(
-                            r.accum + (n_tiles * m_tile + n_tile) * 8 + row_element
-                            for n_tile in range(n_tiles)
-                        )
-                        for row_element in (element, element + 1)
-                    )
-                    for accumulators in rows:
-                        for accum in accumulators:
-                            emit_bf16_rne(asm, accum, t + 2)
-                    asm.inst(f"s_clause {2 * n_tiles - 1}")
-                    for address, accumulators in zip((a, second_address), rows):
-                        for n_tile, accum in enumerate(accumulators):
-                            asm.inst(
-                                f"global_store_d16_hi_b16 v{address}, v{accum}, "
-                                f"s[{r.kernarg + 4}:{r.kernarg + 5}] "
-                                f"offset:{32 * n_tile}"
-                            )
-                    if not (m_tile == m_tiles - 1 and element == 6):
-                        asm.inst(f"v_add_nc_u32 v{a}, {4 * row_stride_c}, v{a}")
-                continue
-            for element in range(8):
-                self._emit_store_row_mask_begin(asm)
-                for n_tile in range(n_tiles):
-                    accum = r.accum + (n_tiles * m_tile + n_tile) * 8 + element
-                    emit_bf16_rne(asm, accum, t + 2)
-                    asm.inst(
-                        f"global_store_d16_hi_b16 v{a}, v{accum}, "
-                        f"s[{r.kernarg + 4}:{r.kernarg + 5}] "
-                        f"offset:{32 * n_tile}"
-                    )
-                self._emit_store_row_mask_end(asm)
-                if not (m_tile == m_tiles - 1 and element == 7):
-                    asm.inst(f"v_add_nc_u32 v{a}, {2 * row_stride_c}, v{a}")
-                    self._emit_store_row_advance(asm)
-        if self.state.spec.store.raises_priority:
-            asm.inst("s_setprio 0")
-
-    def _emit_store_row_begin(self, asm: Assembly, row: int) -> None:
-        self.access.emit_store_row_begin(asm, self.registers, row)
-
-    def _emit_store_row_mask_begin(self, asm: Assembly) -> None:
-        self.access.emit_store_row_mask_begin(asm, self.registers)
-
-    def _emit_store_row_mask_end(self, asm: Assembly) -> None:
-        self.access.emit_store_row_mask_end(asm, self.registers)
-
-    def _emit_store_row_advance(self, asm: Assembly) -> None:
-        self.access.emit_store_row_advance(asm, self.registers)

@@ -193,10 +193,7 @@ void launch_grouped_pair_forward_row_tasks(
         const std::int32_t * task_row_starts,
         const std::int32_t * task_row_ends,
         int task_capacity,
-        int num_experts,
         int rows,
-        int out_features,
-        int in_features,
         std::int64_t bytes_per_expert,
         hipStream_t stream);
 

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from .grouped_mmq_fwd_spec import GroupedRowTileDispatchPolicy
 from .kernel_writer_assembly import Assembly, RegisterAssignment
+from .schema import require
 
 
 @dataclass(frozen=True)
@@ -144,18 +145,27 @@ class GroupedRowTileDispatchEmitter:
         finalize: GroupedRowDispatchFinalizer | None = None,
     ) -> None:
         body_rows = self.policy.body_rows
-        assert len(labels.body_suffixes) == len(body_rows)
+        require(
+            len(labels.body_suffixes) == len(body_rows),
+            "failed requirement: len(labels.body_suffixes) == len(body_rows)",
+        )
         if len(body_rows) == 1:
             emit_body(asm, body_rows[0], labels.body_suffixes[0])
             if finalize is not None:
                 finalize(asm)
             return
-        assert not (
-            labels.done_label is None or len(labels.branch_labels) != len(body_rows) - 1
+        if labels.done_label is None:
+            raise ValueError("done_label is required for multi-row dispatch")
+        require(
+            len(labels.branch_labels) == len(body_rows) - 1,
+            "failed requirement: len(labels.branch_labels) == len(body_rows) - 1",
         )
 
         branch_labels = dict(labels.branch_labels)
-        assert set(branch_labels) == set(body_rows[1:])
+        require(
+            set(branch_labels) == set(body_rows[1:]),
+            "failed requirement: set(branch_labels) == set(body_rows[1:])",
+        )
         row_count = self.row_tile_rows.first_register
         for threshold, label in labels.branch_labels:
             asm.inst(f"s_cmp_le_u32 s{row_count}, {threshold}")

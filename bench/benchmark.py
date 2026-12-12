@@ -126,15 +126,15 @@ def _target_formats(op: Operation, category: Category) -> tuple[str, str]:
     return ("Q8_1" if op.is_forward else "BF16"), "packed"
 
 
-def _prepare_direct_targets(
+def prepare_direct_targets(
     stack: contextlib.ExitStack,
     case: Case,
     prepared: PreparedCase,
     selection: RouteSelection,
     categories: tuple[Category, ...],
     *,
-    kernel_root: Path | None,
-    prepacked_weights: tuple[torch.Tensor, ...],
+    kernel_root: Path | None = None,
+    prepacked_weights: tuple[torch.Tensor, ...] = (),
 ) -> dict[str, Target]:
     op = case.operation
     needs_q8_1 = op.is_forward and any(
@@ -224,7 +224,9 @@ def _prepare_direct_targets(
     return targets
 
 
-def _experts_for_case(case: Case, family: str, expert_prior: str | None) -> int | None:
+def experts_for_case(
+    case: Case, family: str, expert_prior: str | None = None
+) -> int | None:
     if not case.operation.is_routed:
         return None
     _, law = resolve_prior(case, family, expert_prior)
@@ -294,7 +296,7 @@ def run() -> None:
     cached_weights: BenchmarkWeights | None = None
     with torch.inference_mode():
         for case in ordered_cases:
-            experts = _experts_for_case(case, args.model_family, args.expert_prior)
+            experts = experts_for_case(case, args.model_family, args.expert_prior)
             geom_key = benchmark_weight_geometry_key(case, experts=experts)
             if cached_weights is None or cached_weights.geometry_key != geom_key:
                 cached_weights = None
@@ -326,7 +328,7 @@ def run() -> None:
                     targets["baseline"] = prepare_baseline(prepared, selection)
                 if direct_categories:
                     targets.update(
-                        _prepare_direct_targets(
+                        prepare_direct_targets(
                             stack,
                             case,
                             prepared,

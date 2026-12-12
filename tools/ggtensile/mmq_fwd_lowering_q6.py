@@ -2,8 +2,6 @@
 
 from dataclasses import dataclass
 
-from rocisa import code  # ty: ignore[missing-module-member]
-
 from tools.abi import DENSE_FWD_ABI
 
 from .kernel_writer_assembly import (
@@ -13,8 +11,9 @@ from .kernel_writer_assembly import (
     RegisterLifetime,
     RegisterRole,
 )
-from .mmq_fwd_lowering import ForwardLoweringContext
-from .mmq_fwd_physical import (
+from .mmq_fwd_lds import Q6LdsLayout
+from .mmq_fwd_lowering_common import ForwardLoweringContext
+from .mmq_fwd_physical_q6 import (
     Q6AddressAdd,
     Q6AddressBatch,
     Q6DecodeRegisterPlan,
@@ -31,12 +30,10 @@ from .mmq_fwd_physical import (
 from .mmq_fwd_spec import (
     Q6DotPhase,
     Q6ForwardSchedule,
-    Q6LdsLayout,
-    Q6SignedDecodeSpec,
-    QuantForwardSemantics,
-    StructuredQ6ScheduleVariant,
     q6_schedule_from_kernel_spec,
 )
+from .quant_semantics import Q6SignedDecodeSpec, QuantForwardSemantics
+from .schema import require
 
 _Q6_SEMANTICS = QuantForwardSemantics.for_quant_type("Q6_K")
 _Q6_PACKED_BLOCK_BYTES = max(
@@ -57,12 +54,6 @@ class Q6ScheduleEmitter:
         self._global_read_count = 0
         self._vmem_wait_count: int | None = None
         self._local_write_sources: dict[int, int] = {}
-
-    def annotation(self, text: str) -> None:
-        self.assembly.line(text)
-
-    def instruction(self, text: str) -> None:
-        self.assembly.inst(text)
 
     def inst(self, opcode: str, operands: str = "") -> None:
         suffix = f" {operands}" if operands else ""
@@ -114,29 +105,6 @@ class Q6ScheduleEmitter:
             self.dependency_delay(address.delay_after_high)
 
     def add_u64_batch(self, addresses: tuple[Q6AddressAdd, ...]) -> None:
-        if (
-            self.schedule.physical_plan == "WideScalarCarryFrontier"
-            and len(addresses) > 1
-        ):
-            assert len(addresses) <= 8
-            carry_base = 25
-            for index, address in enumerate(addresses):
-                self.inst(
-                    "v_add_co_u32",
-                    f"v{address.destination}, s{carry_base + index}, "
-                    f"{address.left}, {address.right}",
-                )
-                if address.delay_after_low is not None:
-                    self.dependency_delay(address.delay_after_low)
-            for index, address in enumerate(addresses):
-                self.inst(
-                    "v_add_co_ci_u32_e64",
-                    f"v{address.destination + 1}, null, {address.high_left}, "
-                    f"{address.high}, s{carry_base + index}",
-                )
-                if address.delay_after_high is not None:
-                    self.dependency_delay(address.delay_after_high)
-            return
         for address in addresses:
             self.add_u64(address)
 
@@ -175,18 +143,22 @@ class Q6ScheduleEmitter:
             destination = read.destination_register
             self._global_read_indices[destination] = self._global_read_count
             if read.local_write_slot is not None:
-                assert read.local_write_slot not in self._local_write_sources
+                require(
+                    read.local_write_slot not in self._local_write_sources,
+                    "failed requirement: read.local_write_slot not in self._local_write_sources",
+                )
                 self._local_write_sources[read.local_write_slot] = destination
             self._global_read_count += 1
             self._vmem_wait_count = None
 
     def wait_for_global_sources(self, sources: tuple[int, ...]) -> None:
-        assert sources
+        require(sources, "failed requirement: sources")
         missing_source = next(
             (source for source in sources if source not in self._global_read_indices),
             None,
         )
-        assert missing_source is None
+        if missing_source is not None:
+            raise ValueError("failed requirement: missing_source is None")
         latest = max(self._global_read_indices[source] for source in sources)
         required = self._global_read_count - latest - 1
         if self._vmem_wait_count is None or required < self._vmem_wait_count:
@@ -228,7 +200,10 @@ class Q6ScheduleEmitter:
         )
 
     def store_bf16_clause(self, address: str, registers: tuple[int, ...]) -> None:
-        assert len(registers) == self.schedule.store_vector_width
+        require(
+            len(registers) == self.schedule.store_vector_width,
+            "failed requirement: len(registers) == self.schedule.store_vector_width",
+        )
         self.inst("s_clause", hex(self.schedule.store_vector_width - 1))
         for index, register in enumerate(registers):
             offset = f" offset:{4 * index}" if index else ""
@@ -276,7 +251,10 @@ class Q6ScheduleEmitter:
         address: int,
     ) -> None:
         slots = tuple(sorted(self._local_write_sources))
-        assert not (slots != tuple(range(len(slots))) or len(slots) % 2)
+        require(
+            not (slots != tuple(range(len(slots))) or len(slots) % 2),
+            "failed requirement: not (slots != tuple(range(len(slots))) or len(slots) % 2)",
+        )
         for pair in range(len(slots) // 2):
             first = self._local_write_sources[2 * pair]
             second = self._local_write_sources[2 * pair + 1]
@@ -324,10 +302,8 @@ class Q6ScheduleEmitter:
         for destination, address, offset0, offset1 in reads:
             self.local_read_pair(destination, address, offset0, offset1)
 
-    def module(self) -> code.Module:
-        module = code.Module(self.name)
-        module.add(code.TextBlock(self.assembly.text()))
-        return module
+    def text(self) -> str:
+        return self.assembly.text()
 
 
 def _q6_epilogue_scratch_base(
@@ -363,39 +339,39 @@ def _q6_emit_dot_fragment_reads(
     weight_address = layout.weight_address_base - shift
     activation_address = layout.activation_address_base - shift
     product_read_address = layout.product_base + 8 - shift
-    emitter.instruction(
+    emitter.assembly.inst(
         f"v_dual_mov_b32 v{layout.product_base + 7 - shift}, s11 :: "
         f"v_dual_add_nc_u32 v{product_read_address}, "
         f"{hex(layout.lds.stage_stride_bytes + 128 * shift)}, v{weight_address}"
     )
     first_address_offset = layout.lds.first_address_offset
-    emitter.instruction(
+    emitter.assembly.inst(
         f"v_dual_mov_b32 v{layout.product_base - shift}, s4 :: "
         f"v_dual_add_nc_u32 v{product_read_address + 1}, "
         f"{hex(first_address_offset)}, v{activation_address}"
     )
     direct_read_after = min(3, layout.tile_count - 2)
     for tile in range(1, layout.tile_count - 1):
-        emitter.instruction(
+        emitter.assembly.inst(
             f"v_add_nc_u32_e32 v{product_read_address + 1 + tile}, "
             f"{hex(first_address_offset + 2304 * tile)}, v{activation_address}"
         )
         if tile == direct_read_after:
             direct_offset = layout.lds.direct_read_offset
-            emitter.instruction(
+            emitter.assembly.inst(
                 f"ds_load_2addr_b64 v[{layout.first_fragment_base - shift}:"
                 f"{layout.first_fragment_base + 3 - shift}], "
                 f"v{activation_address} offset0:{direct_offset} "
                 f"offset1:{direct_offset + 1}"
             )
     weight_fragment_base = layout.product_base + 8 * (layout.tile_count + 1)
-    emitter.instruction(
+    emitter.assembly.inst(
         f"ds_load_2addr_b64 v[{weight_fragment_base - shift}:"
         f"{weight_fragment_base + 3 - shift}], v{product_read_address} offset1:1"
     )
     for tile in range(1, layout.tile_count):
         destination, end = _q6_dot_fragment_register(layout, tile)
-        emitter.instruction(
+        emitter.assembly.inst(
             f"ds_load_2addr_b64 v[{destination - shift}:{end - shift}], "
             f"v{product_read_address + tile} offset1:1"
         )
@@ -410,11 +386,11 @@ def _q6_emit_dot_scale_and_loop_state(
     row_pointer = layout.row_pointer_base if shift == 0 else 10
     scale_offset = layout.lds.scale_read_base
     for element in range(8):
-        emitter.instruction(
+        emitter.assembly.inst(
             f"ds_load_i8 v{layout.scale_base + element - shift}, v{row_pointer} "
             f"offset:{scale_offset + 8 * shift + 608 * element}"
         )
-    emitter.instruction("s_add_i32 s18, s18, 4")
+    emitter.assembly.inst("s_add_i32 s18, s18, 4")
     for pair_index, (first, second, first_s, second_s) in enumerate(
         (
             (6, 5, 10, 9),
@@ -423,27 +399,27 @@ def _q6_emit_dot_scale_and_loop_state(
         )
     ):
         if pair_index == 1:
-            emitter.instruction("s_lshr_b32 s19, s18, 1")
+            emitter.assembly.inst("s_lshr_b32 s19, s18, 1")
         if pair_index == 2:
-            emitter.instruction("s_and_b32 s19, s19, 0x7ffffffc")
-        emitter.instruction(
+            emitter.assembly.inst("s_and_b32 s19, s19, 0x7ffffffc")
+        emitter.assembly.inst(
             f"v_dual_mov_b32 v{layout.product_base + first - shift}, s{first_s} :: "
             f"v_dual_mov_b32 v{layout.product_base + second - shift}, s{second_s}"
         )
     factor_address = layout.product_base + 8 - shift
     factor_base_address = 23 + 27 * layout.output_tile_rows
-    emitter.instruction(
+    emitter.assembly.inst(
         f"v_add_nc_u32_e32 v{factor_address}, s19, v{factor_base_address}"
     )
     for pair in range(layout.tile_count // 2):
         role = layout.lds.factor_role(pair)
-        emitter.instruction(
+        emitter.assembly.inst(
             f"ds_load_2addr_stride64_b32 v[{layout.factor_base + 2 * pair - shift}:"
             f"{layout.factor_base + 2 * pair + 1 - shift}], v{factor_address} "
             f"offset0:{role.offset0} offset1:{role.offset1}"
         )
     if layout.output_tile_rows == 1:
-        emitter.instruction("s_cmp_lt_u32 s18, 28")
+        emitter.assembly.inst("s_cmp_lt_u32 s18, 28")
     return row_pointer
 
 
@@ -457,9 +433,9 @@ def _q6_emit_dot_wmma_and_integer_products(
     weight_fragment_base = layout.product_base + 8 * (layout.tile_count + 1) - shift
     wait_start = 7 + 2 * layout.output_tile_rows + layout.tile_count
     for tile in range(layout.tile_count):
-        emitter.instruction(f"s_waitcnt lgkmcnt({wait_start - tile})")
+        emitter.assembly.inst(f"s_waitcnt lgkmcnt({wait_start - tile})")
         fragment_start, fragment_end = _q6_dot_fragment_register(layout, tile)
-        emitter.instruction(
+        emitter.assembly.inst(
             f"{phase.schedule.wmma_opcode} "
             f"v[{wmma_output_base + 8 * tile}:{wmma_output_base + 8 * tile + 7}], "
             f"v[{weight_fragment_base}:{weight_fragment_base + 3}], "
@@ -469,22 +445,22 @@ def _q6_emit_dot_wmma_and_integer_products(
         )
     product_base = layout.product_base - shift
     for element in range(8):
-        emitter.instruction(
+        emitter.assembly.inst(
             f"s_waitcnt lgkmcnt({7 + layout.output_tile_rows * 2 - element})"
         )
-        emitter.instruction(
+        emitter.assembly.inst(
             f"v_mul_lo_u32 v{product_base + element}, "
             f"v{wmma_output_base + element}, v{layout.scale_base + element - shift}"
         )
     for tile in range(1, layout.tile_count):
         for element in range(8):
             destination = product_base + 8 * tile + element
-            emitter.instruction(
+            emitter.assembly.inst(
                 f"v_mul_lo_u32 v{destination}, v{wmma_output_base + 8 * tile + element}, "
                 f"v{layout.scale_base + element - shift}"
             )
     for register in range(product_base, product_base + 8 * layout.tile_count):
-        emitter.instruction(f"v_cvt_f32_i32_e32 v{register}, v{register}")
+        emitter.assembly.inst(f"v_cvt_f32_i32_e32 v{register}, v{register}")
 
 
 def _q6_dot_product_scale(
@@ -533,7 +509,7 @@ def _q6_emit_dot_product_scales(
     )
     for local, pointer in zip(pointer_locals, pointers, strict=True):
         _q6_emit_dot_product_scale(emitter, phase, layout, local, row_pointer, pointer)
-    emitter.instruction(
+    emitter.assembly.inst(
         f"v_dual_mul_f32 v{product_base}, v{_q6_dot_product_scale(phase, layout, 0)}, v{product_base} :: "
         f"v_dual_mul_f32 v{product_base + 1}, v{_q6_dot_product_scale(phase, layout, 1)}, v{product_base + 1}"
     )
@@ -541,12 +517,12 @@ def _q6_emit_dot_product_scales(
         pair_start = 5
     else:
         _q6_emit_dot_product_scale(emitter, phase, layout, 2, row_pointer)
-        emitter.instruction(
+        emitter.assembly.inst(
             f"v_dual_mul_f32 v{product_base + 4}, v{_q6_dot_product_scale(phase, layout, 4)}, v{product_base + 4} :: "
             f"v_dual_mul_f32 v{product_base + 5}, v{_q6_dot_product_scale(phase, layout, 5)}, v{product_base + 5}"
         )
         if shift == 0:
-            emitter.instruction(
+            emitter.assembly.inst(
                 f"v_dual_mul_f32 v{product_base + 7}, v{_q6_dot_product_scale(phase, layout, 7)}, v{product_base + 7} :: "
                 f"v_dual_mul_f32 v{product_base + 10}, v{_q6_dot_product_scale(phase, layout, 10)}, v{product_base + 10}"
             )
@@ -558,12 +534,12 @@ def _q6_emit_dot_product_scales(
     for local in range(pair_start, product_count - 1, 2):
         left = product_base + local
         right = left + 1
-        emitter.instruction(
+        emitter.assembly.inst(
             f"v_dual_mul_f32 v{left}, v{_q6_dot_product_scale(phase, layout, local)}, v{left} :: "
             f"v_dual_mul_f32 v{right}, v{_q6_dot_product_scale(phase, layout, local + 1)}, v{right}"
         )
     final = product_base + product_count - 1
-    emitter.instruction(
+    emitter.assembly.inst(
         f"v_mul_f32_e32 v{final}, v{_q6_dot_product_scale(phase, layout, product_count - 1)}, v{final}"
     )
 
@@ -577,32 +553,32 @@ def _q6_emit_dot_accumulation(
     product_base = layout.product_base - shift
     group_count = layout.tile_count // 2
     if layout.output_tile_rows == 1:
-        emitter.instruction("s_waitcnt lgkmcnt(1)")
+        emitter.assembly.inst("s_waitcnt lgkmcnt(1)")
         wait_counts = (None, 0)
     else:
         wait_counts = tuple(3 - group for group in range(group_count))
     for group in range(group_count):
         wait = wait_counts[group]
         if wait is not None:
-            emitter.instruction(f"s_waitcnt lgkmcnt({wait})")
+            emitter.assembly.inst(f"s_waitcnt lgkmcnt({wait})")
         factor_left = layout.factor_base + 2 * group - shift
         factor_right = factor_left + 1
         for role in layout.registers.group_output_roles(group):
-            emitter.instruction(
+            emitter.assembly.inst(
                 f"v_dual_fmac_f32 v{role.left_register}, v{factor_left}, "
                 f"v{product_base + role.left_product_index} :: "
                 f"v_dual_fmac_f32 v{role.right_register}, v{factor_right}, "
                 f"v{product_base + role.right_product_index}"
             )
     if layout.output_tile_rows == 2:
-        emitter.instruction("s_cmp_lt_u32 s18, 28")
+        emitter.assembly.inst("s_cmp_lt_u32 s18, 28")
 
 
 def _emit_q6_dot_phase(
     schedule: Q6ForwardSchedule,
     phase_index: int,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     phase = schedule.phase(phase_index)
     shift = phase.register_shift
     label = 2 + 2 * shift
@@ -610,13 +586,13 @@ def _emit_q6_dot_phase(
         ".i" if shift == 0 else ("89.i" if layout.output_tile_rows == 1 else "125.i")
     )
     emitter = Q6ScheduleEmitter(schedule, f"q6_dot_phase_{phase.phase}")
-    emitter.annotation(
+    emitter.assembly.line(
         f".LBB0_{label}:                                ; %.preheader8.i.i{suffix}"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;   Parent Loop BB0_1 Depth=1"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ; =>  This Inner Loop Header: Depth=2"
     )
     _q6_emit_dot_fragment_reads(emitter, phase, layout)
@@ -624,28 +600,33 @@ def _emit_q6_dot_phase(
     _q6_emit_dot_wmma_and_integer_products(emitter, phase, layout)
     _q6_emit_dot_product_scales(emitter, phase, layout, row_pointer)
     _q6_emit_dot_accumulation(emitter, phase, layout)
-    emitter.instruction(f"s_cbranch_scc1 .LBB0_{label}")
-    return emitter.module()
+    emitter.assembly.inst(f"s_cbranch_scc1 .LBB0_{label}")
+    return emitter.text()
 
 
 def _emit_q6_scheduled_body(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
     blocks_per_weight_row: int = 8,
-) -> code.Module:
-    assert blocks_per_weight_row > 0
-    assert len(schedule.dot_register_shifts) == 2
-    body = code.Module("Q6StructuredDecoded")
-    body.add(_q6_lane_and_address_setup(schedule, layout))
-    body.add(_q6_cooperative_global_loads(schedule, layout))
-    body.add(_q6_packed_decode(schedule, layout))
-    body.add(_q6_decoded_lds_writes(schedule, layout))
-    body.add(_q6_first_stage_barrier(schedule, layout))
-    body.add(_emit_q6_dot_phase(schedule, 0, layout))
-    body.add(_q6_second_stage_loads(schedule, layout))
-    body.add(_emit_q6_dot_phase(schedule, 1, layout))
-    body.add(_q6_bf16_epilogue(schedule, layout, blocks_per_weight_row))
-    return body
+) -> str:
+    require(blocks_per_weight_row > 0, "failed requirement: blocks_per_weight_row > 0")
+    require(
+        len(schedule.dot_register_shifts) == 2,
+        "failed requirement: len(schedule.dot_register_shifts) == 2",
+    )
+    return "".join(
+        (
+            _q6_lane_and_address_setup(schedule, layout),
+            _q6_cooperative_global_loads(schedule, layout),
+            _q6_packed_decode(schedule, layout),
+            _q6_decoded_lds_writes(schedule, layout),
+            _q6_first_stage_barrier(schedule, layout),
+            _emit_q6_dot_phase(schedule, 0, layout),
+            _q6_second_stage_loads(schedule, layout),
+            _emit_q6_dot_phase(schedule, 1, layout),
+            _q6_bf16_epilogue(schedule, layout, blocks_per_weight_row),
+        )
+    )
 
 
 def _q6_emit_lane_setup_annotations(
@@ -663,7 +644,7 @@ def _q6_emit_lane_setup_annotations(
         delay_annotation,
         "; %bb.0:",
     ):
-        emitter.annotation(annotation)
+        emitter.assembly.line(annotation)
 
 
 def _q6_emit_scalar_setup_tail(
@@ -683,22 +664,15 @@ def _q6_emit_scalar_setup_tail(
 def _q6_lane_and_address_setup(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     emitter = Q6ScheduleEmitter(schedule, "lane_and_address_setup")
     _q6_emit_lane_setup_annotations(emitter, layout)
-    if layout.m_wave_groups == 2:
-        emitter.inst("v_readfirstlane_b32", "s25, v0")
-        emitter.inst("s_and_b32", "s25, s25, 0x1000")
-        emitter.inst("s_lshr_b32", "s25, s25, 5")
-        emitter.inst("s_lshl_b32", "s26, s25, 5")
-        emitter.inst("s_sub_u32", "s26, 0, s26")
-        emitter.inst("v_add_nc_u32_e32", "v0, s26, v0")
     if layout.output_tile_rows == 1:
         _q6_emit_single_row_lane_and_address_setup(emitter)
     else:
         _q6_emit_dual_row_lane_and_address_setup(emitter, layout)
     _q6_emit_scalar_setup_tail(emitter, schedule)
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_emit_single_row_lane_and_address_setup(
@@ -778,7 +752,7 @@ def _q6_emit_single_row_lane_and_address_setup(
 def _q6_cooperative_global_loads(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     emitter = Q6ScheduleEmitter(schedule, "cooperative_global_loads")
     if layout.output_tile_rows == 1:
         _q6_emit_single_row_near_weight_reads(emitter, layout)
@@ -789,7 +763,7 @@ def _q6_cooperative_global_loads(
         _q6_emit_dual_row_near_weight_reads(emitter, layout, dependency_delay)
         _q6_emit_dual_row_far_weight_reads(emitter, layout, dependency_delay)
         _q6_emit_dual_row_activation_reads(emitter, layout, dependency_delay)
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_emit_single_row_near_weight_reads(
@@ -797,18 +771,18 @@ def _q6_emit_single_row_near_weight_reads(
     layout: Q6PhysicalLayout,
 ) -> None:
     packed_block_bytes = hex(_Q6_PACKED_BLOCK_BYTES)
-    emitter.annotation(
+    emitter.assembly.line(
         ".LBB0_1:                                ; =>This Loop Header: Depth=1"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;     Child Loop BB0_2 Depth 2"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;     Child Loop BB0_4 Depth 2"
     )
     emitter.inst("s_add_i32", "s18, s23, s20")
     emitter.inst("s_mul_i32", f"s19, s18, {packed_block_bytes}")
-    emitter.inst("s_mul_hi_i32", f"s24, s18, {packed_block_bytes}")
+    emitter.inst("s_mul_hi_u32", f"s24, s18, {packed_block_bytes}")
     emitter.inst("s_add_u32", "s18, s12, s19")
     emitter.inst("s_addc_u32", "s19, s13, s24")
     emitter.inst("s_mul_i32", "s24, s21, s23")
@@ -957,7 +931,7 @@ def _q6_emit_single_row_far_weight_reads(
         Q6AddressAdd(4, Q6Immediate(0x18000, hexadecimal=True), Q6Vgpr(4), Q6Vgpr(5))
     )
     emitter.inst("s_mov_b32", "s18, -4")
-    emitter.inst("v_ashrrev_i32_e32", "v3, 31, v2")
+    emitter.inst("v_mov_b32_e32", "v3, 0")
     emitter.add_u64(Q6AddressAdd(103, Q6Vgpr(103), Q6Vgpr(56), Q6Vgpr(104)))
     emitter.inst("v_lshlrev_b64", "v[116:117], 2, v[2:3]")
     emitter.add_u64(Q6AddressAdd(125, Q6Vgpr(114), Q6Vgpr(56), Q6Vgpr(115)))
@@ -1022,49 +996,18 @@ def _q6_emit_single_row_activation_reads(emitter: Q6ScheduleEmitter) -> None:
 def _q6_packed_decode(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     plan = layout.decode
     semantics = _Q6_SEMANTICS.q6_signed_decode()
     emitter = Q6ScheduleEmitter(schedule, "packed_decode")
     emitter.wait_vmem(0)
-    if layout.m_wave_groups == 2:
-        emitter.inst("s_cmp_eq_u32", "s25, 0")
-        emitter.inst("s_cbranch_scc0", ".LQ6SharedDecodeDone")
     emitter.inst(
         "v_cvt_f32_f16_e64",
         f"v{plan.factor_register}, {Q6HalfRegister(plan.factor_source_register, 'l')}",
     )
     lane_shift = Q6Vgpr(plan.lane_shift_register)
-    if schedule.semantic_policy.variant is StructuredQ6ScheduleVariant.Wavefront:
-        _q6_emit_decode_wavefront(emitter, plan, semantics, lane_shift)
-        if layout.m_wave_groups == 2:
-            emitter.annotation(".LQ6SharedDecodeDone:")
-        return emitter.module()
-    for source, output in zip(plan.sources, plan.outputs, strict=True):
-        ql = source.low_payload.first_register
-        qh = source.high_payload.first_register
-        low = output.low.first_register
-        high = output.high.first_register
-        emitter.shift_right_dword(high, semantics.high_bits_shift, ql)
-        emitter.mask_dword(high, hex(semantics.low_nibble_mask), high)
-        emitter.mask_dword(low, hex(semantics.low_nibble_mask), ql)
-        emitter.shift_right_dword(qh, lane_shift, qh)
-        emitter.merge_q6_dword(high, qh, high)
-        emitter.shift_left_dword(qh, semantics.high_bits_shift, qh)
-        emitter.merge_q6_dword(low, qh, low)
-        for register in (low, high):
-            emitter.inst(
-                "v_add_nc_u32_e32",
-                f"v{register}, {hex(semantics.signed_add)}, v{register}",
-            )
-        for register in (low, high):
-            emitter.inst(
-                "v_xor_b32_e32",
-                f"v{register}, {hex(semantics.signed_xor)}, v{register}",
-            )
-    if layout.m_wave_groups == 2:
-        emitter.annotation(".LQ6SharedDecodeDone:")
-    return emitter.module()
+    _q6_emit_decode_wavefront(emitter, plan, semantics, lane_shift)
+    return emitter.text()
 
 
 def _q6_emit_decode_wavefront(
@@ -1133,13 +1076,10 @@ def _q6_emit_decode_wavefront(
 def _q6_decoded_lds_writes(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     plan = layout.decode
     lds = layout.lds
     emitter = Q6ScheduleEmitter(schedule, "decoded_lds_writes")
-    if layout.m_wave_groups == 2:
-        emitter.inst("s_cmp_eq_u32", "s25, 0")
-        emitter.inst("s_cbranch_scc0", ".LQ6SharedActivationWrites")
     for output in plan.outputs:
         offset0, offset1 = layout.decoded_write_offsets(output.atom)
         emitter.local_write_pair(
@@ -1157,8 +1097,6 @@ def _q6_decoded_lds_writes(
     )
     emitter.local_write(plan.scale_write_address_base, 3, lds.scale_read_base)
     emitter.local_write(plan.scale_write_address_base + 1, 4, lds.scale_read_base)
-    if layout.m_wave_groups == 2:
-        emitter.annotation(".LQ6SharedActivationWrites:")
     payloads = plan.activation_payload_registers
     for pair in range(len(payloads) // 2):
         emitter.local_write_cooperative_pair(
@@ -1168,7 +1106,7 @@ def _q6_decoded_lds_writes(
             payloads[2 * pair + 1],
             pair,
         )
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_commit_stage(
@@ -1191,7 +1129,7 @@ def _q6_commit_stage(
 def _q6_first_stage_barrier(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     emitter = Q6ScheduleEmitter(schedule, "first_stage_barrier")
     if layout.first_stage_vmem_wait is not None:
         emitter.wait_vmem(layout.first_stage_vmem_wait)
@@ -1212,7 +1150,7 @@ def _q6_first_stage_barrier(
         ),
         3,
     )
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_begin_second_stage(
@@ -1220,19 +1158,19 @@ def _q6_begin_second_stage(
     layout: Q6PhysicalLayout,
 ) -> None:
     macro_tile_m = layout.macro_tile0
-    emitter.annotation(
+    emitter.assembly.line(
         "; %bb.3:                                ; "
         f"%_ZL18mmq_vec_dot_targetIL9ggml_type14ELi{macro_tile_m}"
         "ELb1ELb0EEvPKiS2_Pfi.exit.i"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;   in Loop: Header=BB0_1 Depth=1"
     )
     emitter.inst("v_add_nc_u32_e32", "v2, s22, v2")
     emitter.inst("s_barrier")
     emitter.invalidate_global_cache()
     emitter.inst("s_mov_b32", "s18, -4")
-    emitter.inst("v_ashrrev_i32_e32", "v3, 31, v2")
+    emitter.inst("v_mov_b32_e32", "v3, 0")
     explicit_delays = emitter.schedule.dependency_delay_mode == "Explicit"
     if explicit_delays:
         emitter.dependency_delay(Q6DependencyDelay("VALU_DEP", 1, "NEXT", 1))
@@ -1254,7 +1192,7 @@ def _q6_begin_second_stage(
 def _q6_second_stage_loads(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
-) -> code.Module:
+) -> str:
     emitter = Q6ScheduleEmitter(schedule, "second_stage_loads")
     _q6_begin_second_stage(emitter, layout)
     emitter.global_read_clause(
@@ -1274,7 +1212,7 @@ def _q6_second_stage_loads(
         (10, layout.row_pointer_base, layout.weight_address_base),
         2,
     )
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_emit_single_row_refill_reads(
@@ -1311,8 +1249,8 @@ def _q6_emit_epilogue_control_flow(
     layout: Q6PhysicalLayout,
     blocks_per_weight_row: int,
 ) -> None:
-    emitter.annotation(layout.loop_exit_annotation)
-    emitter.annotation(
+    emitter.assembly.line(layout.loop_exit_annotation)
+    emitter.assembly.line(
         "                                        ;   in Loop: Header=BB0_1 Depth=1"
     )
     emitter.inst("s_add_i32", "s23, s23, 1")
@@ -1322,7 +1260,7 @@ def _q6_emit_epilogue_control_flow(
     emitter.inst("s_barrier")
     emitter.invalidate_global_cache()
     emitter.inst("s_cbranch_scc1", ".LBB0_1")
-    emitter.annotation(
+    emitter.assembly.line(
         "; %bb.6:                                ; semantic BF16 output epilogue"
     )
 
@@ -1342,11 +1280,11 @@ def _q6_initialize_epilogue_address_cursor(
         f"v[0:1], null, s4, v{layout.output_index_register}, v[0:1]",
     )
     emitter.inst("s_mul_i32", "s2, s4, s3")
-    emitter.inst("s_ashr_i32", "s3, s2, 31")
+    emitter.inst("s_mul_hi_u32", "s3, s4, s3")
     emitter.inst("s_lshl_b64", "s[2:3], s[2:3], 1")
     emitter.inst("s_add_u32", "s2, s16, s2")
     emitter.inst("s_addc_u32", "s3, s17, s3")
-    emitter.inst("s_ashr_i32", "s1, s0, 31")
+    emitter.inst("s_mov_b32", "s1, 0")
     emitter.inst("s_lshl_b64", "s[0:1], s[0:1], 1")
     emitter.inst("s_add_u32", "s0, s2, s0")
     emitter.inst("s_addc_u32", "s1, s3, s1")
@@ -1354,7 +1292,7 @@ def _q6_initialize_epilogue_address_cursor(
 
 
 def _q6_emit_epilogue_store_address(emitter: Q6ScheduleEmitter) -> None:
-    emitter.inst("v_ashrrev_i32_e32", "v1, 31, v0")
+    emitter.inst("v_mov_b32_e32", "v1, 0")
     emitter.inst("v_lshlrev_b64", "v[1:2], 1, v[0:1]")
     emitter.add_u64(
         Q6AddressAdd(
@@ -1451,7 +1389,7 @@ def _q6_bf16_epilogue(
     schedule: Q6ForwardSchedule,
     layout: Q6PhysicalLayout,
     blocks_per_weight_row: int = 8,
-) -> code.Module:
+) -> str:
     emitter = Q6ScheduleEmitter(schedule, "bf16_epilogue")
     _q6_emit_epilogue_control_flow(emitter, layout, blocks_per_weight_row)
     _q6_initialize_epilogue_address_cursor(emitter, layout)
@@ -1459,7 +1397,7 @@ def _q6_bf16_epilogue(
     emitter.inst("s_nop", "0")
     emitter.inst("s_sendmsg", "sendmsg(MSG_DEALLOC_VGPRS)")
     emitter.inst("s_endpgm")
-    return emitter.module()
+    return emitter.text()
 
 
 def _q6_emit_dual_row_lane_and_address_setup(
@@ -1585,15 +1523,6 @@ def _q6_emit_dual_row_lane_and_address_setup(
             f"v{right}, 0",
         )
     emitter.inst("v_mov_b32_e32", "v105, 0")
-    if layout.m_wave_groups == 2:
-        address_scale = (
-            layout.lds.activation_wave_group_stride_bytes
-            // layout.macro_rows_per_wave_group
-        )
-        emitter.inst("s_mul_i32", f"s26, s25, {address_scale}")
-        emitter.inst("v_add_nc_u32_e32", "v77, s26, v77")
-        emitter.inst("v_add_nc_u32_e32", "v79, s26, v79")
-        emitter.inst("v_add_nc_u32_e32", "v61, s25, v61")
 
 
 def _q6_emit_dual_row_near_weight_reads(
@@ -1602,19 +1531,19 @@ def _q6_emit_dual_row_near_weight_reads(
     dependency_delay: Q6DependencyDelay,
 ) -> None:
     packed_block_bytes = hex(_Q6_PACKED_BLOCK_BYTES)
-    emitter.annotation(
+    emitter.assembly.line(
         ".LBB0_1:                                ; =>This Loop Header: Depth=1"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;     Child Loop BB0_2 Depth 2"
     )
-    emitter.annotation(
+    emitter.assembly.line(
         "                                        ;     Child Loop BB0_4 Depth 2"
     )
     emitter.dependency_delay(Q6DependencyDelay("SALU_CYCLE", 1, "NEXT", 1))
     emitter.inst("s_add_i32", "s18, s23, s20")
     emitter.inst("s_mul_i32", f"s19, s18, {packed_block_bytes}")
-    emitter.inst("s_mul_hi_i32", f"s24, s18, {packed_block_bytes}")
+    emitter.inst("s_mul_hi_u32", f"s24, s18, {packed_block_bytes}")
     emitter.inst("s_add_u32", "s18, s12, s19")
     emitter.inst("s_addc_u32", "s19, s13, s24")
     emitter.inst("s_mul_i32", "s24, s21, s23")
@@ -1767,13 +1696,6 @@ def _q6_emit_dual_row_far_weight_reads(
         )
     )
     emitter.inst("v_mad_u64_u32", "v[2:3], null, s24, 36, v[1:2]")
-    if layout.m_wave_groups == 2:
-        emitter.inst(
-            "s_mul_i32",
-            f"s26, s25, {layout.activation_row_dwords}",
-        )
-        emitter.inst("v_add_co_u32", "v2, vcc_lo, s26, v2")
-        emitter.inst("v_add_co_ci_u32_e64", "v3, null, 0, v3, vcc_lo")
     emitter.inst(
         "v_mad_u64_u32",
         f"v[135:136], null, {packed_block_bytes}, v73, s[18:19]",
@@ -1782,7 +1704,7 @@ def _q6_emit_dual_row_far_weight_reads(
         Q6AddressAdd(4, Q6Immediate(0x18000, hexadecimal=True), Q6Vgpr(4), Q6Vgpr(5))
     )
     emitter.inst("s_mov_b32", "s18, -4")
-    emitter.inst("v_ashrrev_i32_e32", "v3, 31, v2")
+    emitter.inst("v_mov_b32_e32", "v3, 0")
     emitter.add_u64(
         Q6AddressAdd(
             135,
@@ -1982,7 +1904,8 @@ class Q6StructuredLowering:
     def body(self) -> str:
         spec = self.context.state.kernel_spec
         physical = self.context.state.physical_plan
-        assert isinstance(physical, Q6StructuredPhysicalPlan)
+        if not isinstance(physical, Q6StructuredPhysicalPlan):
+            raise TypeError("expected Q6StructuredPhysicalPlan")
         schedule = q6_schedule_from_kernel_spec(spec)
         body = _emit_q6_scheduled_body(
             schedule,

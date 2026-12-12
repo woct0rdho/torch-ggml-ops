@@ -7,11 +7,14 @@ from tools.work_group_mapping import work_group_mapping_shift
 
 from .batched_mmq_bwd_spec import DerivedBatchedBackwardState
 from .kernel_writer_assembly import (
+    Assembly,
     LoweringResult,
+    emit_flatten_workitem_xy,
     emit_kernel_trailer,
     emit_pointer_kernarg_loads,
+    emit_scale_sgpr_u32,
+    emit_u64_stride_pointer_rebase,
 )
-from .mmq_bwd_emission import Assembly
 from .mmq_bwd_lowering import BackwardTileComputeEmitter
 from .mmq_bwd_lowering_quant import UnboundedBackwardTileAccess
 
@@ -43,13 +46,11 @@ class BatchedQ8BackwardLowering:
         registers = self.state.physical.ordinary.registers
         offset = self.state.physical.scalar.group_byte_offset
 
-        asm.comment("Flatten gfx11 packed workitem X/Y into the wave32 serial id.")
-        asm.inst(f"v_bfe_u32 v{registers.serial}, v0, 10, 10")
-        asm.inst(f"v_lshlrev_b32 v{registers.serial}, 5, v{registers.serial}")
-        asm.inst(f"v_and_b32 v{registers.temporary}, 0x3ff, v0")
-        asm.inst(
-            f"v_add_nc_u32 v{registers.serial}, "
-            f"v{registers.serial}, v{registers.temporary}"
+        emit_flatten_workitem_xy(
+            asm,
+            registers.serial,
+            registers.temporary,
+            comment="Flatten gfx11 packed workitem X/Y into the wave32 serial id.",
         )
         mapping = self.state.spec.compute.geometry.work_group_mapping
         if mapping == 1 and self.state.spec.work_group_order == "NMajor":
@@ -71,22 +72,27 @@ class BatchedQ8BackwardLowering:
                 asm.inst("s_mov_b32 s3, s2")
             asm.inst(f"s_add_u32 s2, s{offset}, s{registers.input_half}")
 
-        asm.comment("Load batched pointers and the packed-bank byte stride.")
-        emit_pointer_kernarg_loads(asm, registers.kernarg, BATCHED_BWD_ABI)
+        asm.comment("Load batched pointers and the 64-bit packed-bank byte stride.")
+        emit_pointer_kernarg_loads(asm, registers.kernarg, BATCHED_BWD_ABI, wait=False)
         asm.inst(
-            f"s_load_dword s{offset}, s[0:1], "
+            f"s_load_dwordx2 s[{offset}:{offset + 1}], s[0:1], "
             f"0x{BATCHED_BWD_ABI.offset('bytes_per_group'):x}"
         )
         asm.inst("s_waitcnt lgkmcnt(0)")
 
         asm.comment("Offset all bases to the batched group selected by workgroup Z.")
-        asm.inst(f"s_mul_i32 s{offset}, s4, s{offset}")
-        self._emit_pointer_offset(asm, registers.kernarg + 2, offset)
-        grad_output_shift = (2 * self.state.problem.out_features).bit_length() - 1
-        asm.inst(f"s_lshl_b32 s{offset}, s4, {grad_output_shift}")
+        emit_u64_stride_pointer_rebase(
+            asm,
+            index_sgpr=4,
+            stride_sgpr=offset,
+            temporary_lo=offset,
+            temporary_hi=offset + 1,
+            pointers=(registers.kernarg + 2,),
+            scratch_sgpr=registers.input_half,
+        )
+        emit_scale_sgpr_u32(asm, offset, 2 * self.state.problem.out_features, 4)
         self._emit_pointer_offset(asm, registers.kernarg, offset)
-        grad_input_shift = (2 * self.state.problem.in_features).bit_length() - 1
-        asm.inst(f"s_lshl_b32 s{offset}, s4, {grad_input_shift}")
+        emit_scale_sgpr_u32(asm, offset, 2 * self.state.problem.in_features, 4)
         self._emit_pointer_offset(asm, registers.kernarg + 4, offset)
 
         emitter.emit_quant_constants(asm)

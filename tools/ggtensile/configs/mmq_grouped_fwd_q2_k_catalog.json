@@ -32,11 +32,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -51,15 +46,7 @@
         "ActivationStaging": "AggregateRowsTiled"
       },
       "Decode": {
-        "Kind": "ScaleMinimumBitfield",
-        "MetadataConversion": "DirectQ2Float16NibblePairs",
-        "UnrolledGroups": true,
-        "HipAssociation": true,
-        "PartialLds": true,
-        "PreNegatedDm": true,
-        "PairedPayloadWrites": true,
-        "PairedMetadataWrites": true,
-        "DistributedProducer": true
+        "MetadataConversion": "DirectQ2Float16NibblePairs"
       },
       "Epilogue": {
         "TilesAhead": 1,
@@ -78,11 +65,6 @@
           16,
           16,
           16,
-          1,
-          1,
-          1,
-          4,
-          4,
           1
         ],
         "MacroTile": [
@@ -97,15 +79,7 @@
         "ActivationStaging": "AggregateRowsTiled"
       },
       "Decode": {
-        "Kind": "ScaleMinimumBitfield",
-        "MetadataConversion": "DirectQ2Float16NibblePairs",
-        "UnrolledGroups": true,
-        "HipAssociation": true,
-        "PartialLds": true,
-        "PreNegatedDm": true,
-        "PairedPayloadWrites": true,
-        "PairedMetadataWrites": true,
-        "DistributedProducer": true
+        "MetadataConversion": "DirectQ2Float16NibblePairs"
       },
       "Epilogue": {
         "TilesAhead": 4,

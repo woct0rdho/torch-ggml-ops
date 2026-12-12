@@ -1,23 +1,33 @@
 """Fused two-projection lowering for grouped MMQ backward."""
 
-from tools.abi import GROUPED_PAIR_BWD_ABI
+from tools.abi import GROUPED_PAIR_BWD_ABI, GROUPED_PAIR_BWD_ROW_TASK_ABI
 from tools.work_group_mapping import mapped_route_stride, work_group_mapping_shift
 
 from .grouped_mmq_bwd_lowering import (
     GroupedBackwardTileAccess,
     GroupedBackwardTileComputeEmitter,
 )
+from .grouped_mmq_bwd_pair_model import GroupedBackwardPairProjectionPolicy
 from .grouped_mmq_bwd_pair_physical import (
     GroupedBackwardPairPhysicalPlan,
     GroupedBackwardPairScalarPlan,
 )
 from .grouped_mmq_bwd_pair_spec import DerivedGroupedBackwardPairState
+from .grouped_route import (
+    emit_exact_shape_guard,
+    emit_grouped_backward_kernarg_loads,
+    emit_grouped_pointer_rebase,
+    emit_row_task_load_and_guard,
+    emit_serial_route_load_and_guard,
+)
 from .kernel_writer_assembly import (
+    Assembly,
     LoweringResult,
+    emit_flatten_workitem_xy,
     emit_kernel_trailer,
     emit_scale_sgpr_u32,
+    emit_srd_setup,
 )
-from .mmq_bwd_emission import Assembly
 from .mmq_bwd_lowering_quant import UnboundedBackwardTileAccess
 
 
@@ -30,19 +40,16 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         physical,
         *,
         route: GroupedBackwardPairScalarPlan,
+        policy: GroupedBackwardPairProjectionPolicy,
         label_suffix: str = "",
         bounded: bool = True,
-        concurrent_reads: bool = False,
-        prefetch_pair_a: bool = False,
-        direct_second_pointers: bool = False,
-        overlap_second_read_prefetch_a: bool = False,
-        k_pipeline: bool = False,
+        a_srd_sgpr: int | None = None,
     ) -> None:
         super().__init__(
             state,
             physical,
             access=(
-                GroupedBackwardTileAccess(route)
+                GroupedBackwardTileAccess(route, a_srd_sgpr=a_srd_sgpr)
                 if bounded
                 else UnboundedBackwardTileAccess()
             ),
@@ -50,15 +57,16 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             enabled=bounded,
             label_suffix=label_suffix,
             clause_batch_store=(
-                k_pipeline and not physical.lds.codebook_in_lds and not bounded
+                policy.pipeline_k and not physical.lds.codebook_in_lds and not bounded
             ),
         )
         self.pair_route = route
-        self.concurrent_reads = concurrent_reads
-        self.prefetch_pair_a = prefetch_pair_a
-        self.direct_second_pointers = direct_second_pointers
-        self.overlap_second_read_prefetch_a = overlap_second_read_prefetch_a
-        self.k_pipeline = k_pipeline
+        self.policy = policy
+        self.concurrent_reads = policy.concurrent_reads
+        self.prefetch_pair_a = state.spec.pipeline.iteration.prefetch_activation
+        self.direct_second_pointers = policy.direct_second_pointers
+        self.overlap_second_read_prefetch_a = policy.overlaps_second_read
+        self.k_pipeline = policy.pipeline_k
         self._pipeline_wait_index = 0
         self.second_projection: GroupedBackwardPairTileComputeEmitter | None = None
 
@@ -71,7 +79,6 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         geometry = self.state.spec.geometry
         asm.inst(f"s_mov_b32 s{r.loop_counter}, 0")
         self._emit_static_thread_coordinates(asm)
-        asm.flush_zero_moves()
 
         asm.label(self._label("PairDepthULoop"))
         self._emit_projection(asm, "First")
@@ -96,7 +103,6 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         geometry = self.state.spec.geometry
         asm.inst(f"s_mov_b32 s{r.loop_counter}, 0")
         self._emit_static_thread_coordinates(asm)
-        asm.flush_zero_moves()
 
         asm.label(self._label("PairDepthULoop"))
         if self.concurrent_reads:
@@ -107,9 +113,14 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 asm.comment(
                     "Issue the second packed projection reads alongside first A prefetch."
                 )
+                a_load_count = (
+                    2
+                    * self.state.spec.geometry.matrix_instruction[5]
+                    * self.state.spec.pipeline.global_read_prefetch
+                )
                 second._emit_quant_global_reads(asm, wait_for_reads=False)
                 self._emit_first_a_global_reads(asm)
-                asm.inst("s_waitcnt vmcnt(0)")
+                asm.inst(f"s_waitcnt vmcnt({a_load_count})")
                 second._emit_packed_load_grouping(asm)
                 second._emit_quant_decode(
                     asm,
@@ -171,7 +182,6 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         depth_u = self.state.spec.geometry.depth_u
         asm.inst(f"s_mov_b32 s{r.loop_counter}, 0")
         self._emit_static_thread_coordinates(asm)
-        asm.flush_zero_moves()
 
         asm.comment("Prime packed weights and first-projection A for K0.")
         self._emit_concurrent_projection_decodes(asm, second)
@@ -208,56 +218,57 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 self._emit_a_half_with_safe_pointers(asm, k_half)
             asm.label(self._label(f"PairKPipelineNoNextA{k_half}"))
 
+        packed_total = (
+            self.physical.decoder.packed_load_count
+            + second.physical.decoder.packed_load_count
+        )
+        next_a_loads = 4 * self.state.spec.geometry.matrix_instruction[5]
         second._emit_wmma(
             asm,
             after_k_half=(
                 prefetch_next_a if self.physical.lds.codebook_in_lds else None
             ),
             pending_vmem_by_k_tile={
-                0: pending_second_a_half,
-                16: pending_second_a_half,
+                0: min(63, pending_second_a_half + packed_total),
+                16: min(
+                    63,
+                    packed_total
+                    + (
+                        pending_second_a_half
+                        if self.physical.lds.codebook_in_lds
+                        else 0
+                    ),
+                ),
             },
         )
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        asm.inst("s_barrier")
         asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
         asm.inst(f"s_cbranch_scc0 {self._label('PairKPipelineDone')}")
+        asm.inst("s_waitcnt lgkmcnt(0)")
+        asm.inst("s_barrier")
 
         asm.comment("Decode prefetched banks after their LDS consumers retire.")
         if self.physical.lds.codebook_in_lds:
-            if self.state.contract.quant_type == "IQ2_XXS":
-                next_a_loads = 4 * self.state.spec.geometry.matrix_instruction[5]
-                self._emit_k_pipeline_wait(
-                    asm,
-                    active_vmcnt=next_a_loads,
-                    inactive_vmcnt=0,
-                )
-                self._emit_packed_load_grouping(asm)
-                self._emit_concurrent_iq2_xxs_codebook_decodes(
-                    asm,
-                    second,
-                    a_load_count=next_a_loads,
-                )
-            else:
-                self._emit_k_pipeline_wait(asm, active_vmcnt=13, inactive_vmcnt=5)
-                self._emit_packed_load_grouping(asm)
-                self._emit_quant_decode(
-                    asm,
-                    label_suffix=self._decode_label_suffix("PairPipelineFirst"),
-                )
-                self._emit_k_pipeline_wait(asm, active_vmcnt=8, inactive_vmcnt=0)
-                second._emit_packed_load_grouping(asm)
-                second._emit_quant_decode(
-                    asm,
-                    label_suffix=second._decode_label_suffix("PairPipelineSecond"),
-                )
+            self._emit_paired_lds_concurrent_decode(
+                asm,
+                second,
+                first_suffix=self._decode_label_suffix("PairPipelineFirst"),
+                second_suffix=second._decode_label_suffix("PairPipelineSecond"),
+                active_a_loads=next_a_loads,
+                emit_wait=lambda active, inactive: self._emit_k_pipeline_wait(
+                    asm, active_vmcnt=active, inactive_vmcnt=inactive
+                ),
+            )
         else:
             asm.inst("s_waitcnt vmcnt(0)")
-            self._emit_batched_global_codebook_issue(asm, second)
+            self._emit_paired_global_codebook_issue(asm, second)
             self._emit_a_half_with_safe_pointers(asm, 0)
             self._emit_a_half_with_safe_pointers(asm, 1)
-            self._emit_k_pipeline_wait(asm, active_vmcnt=8, inactive_vmcnt=0)
-            self._emit_batched_global_codebook_finish(asm, second)
+            self._emit_k_pipeline_wait(
+                asm,
+                active_vmcnt=next_a_loads,
+                inactive_vmcnt=0,
+            )
+            self._emit_paired_global_codebook_finish(asm, second)
         asm.inst("s_waitcnt lgkmcnt(0)")
         asm.inst("s_barrier")
         asm.inst(f"s_branch {self._label('PairKPipelineCompute')}")
@@ -290,20 +301,21 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
     def _emit_a_half_with_safe_pointers(self, asm: Assembly, k_half: int) -> None:
         r = self.registers
         m_tiles = self.state.spec.geometry.matrix_instruction[5]
+        a_row_base = self.physical.address.a_row_base
         pointers = tuple(r.temporary + 4 + m_tile for m_tile in range(m_tiles))
         if k_half == 0:
             asm.inst(f"s_lshl_b32 s{r.scalar_temporary + 1}, s{r.loop_counter}, 1")
             for m_tile, pointer in enumerate(pointers):
                 asm.inst(
                     f"v_add_nc_u32 v{pointer}, s{r.scalar_temporary + 1}, "
-                    f"v{r.address + 4 + m_tile}"
+                    f"v{a_row_base + m_tile}"
                 )
         else:
             for pointer in pointers:
                 asm.inst(f"v_add_nc_u32 v{pointer}, 32, v{pointer}")
         for m_tile, pointer in enumerate(pointers):
             valu_a = r.valu_a + 8 * (k_half * m_tiles + m_tile)
-            self._emit_a_global_loads(asm, valu_a, pointer, pointer)
+            self._emit_a_global_loads(asm, valu_a, pointer)
 
     def _emit_concurrent_projection_decodes(
         self,
@@ -327,7 +339,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             )
         if not self.physical.lds.codebook_in_lds:
             asm.inst("s_waitcnt vmcnt(0)")
-            self._emit_batched_global_codebook_issue(asm, second)
+            self._emit_paired_global_codebook_issue(asm, second)
             if self.prefetch_pair_a:
                 self._emit_first_a_global_reads(asm)
             self._emit_k_pipeline_wait(
@@ -335,86 +347,18 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 active_vmcnt=a_load_count,
                 inactive_vmcnt=0,
             )
-            self._emit_batched_global_codebook_finish(asm, second)
+            self._emit_paired_global_codebook_finish(asm, second)
             return
         if self.prefetch_pair_a:
             self._emit_first_a_global_reads(asm)
-        asm.inst(
-            f"s_waitcnt vmcnt("
-            f"{second.physical.decoder.packed_load_count + a_load_count})"
-        )
-        self._emit_packed_load_grouping(asm)
-        if self.state.contract.quant_type == "IQ2_XXS":
-            self._emit_concurrent_iq2_xxs_codebook_decodes(
-                asm,
-                second,
-                a_load_count=a_load_count,
-            )
-            return
-        self._emit_quant_decode(
+        self._emit_paired_lds_concurrent_decode(
             asm,
-            label_suffix=self._decode_label_suffix("PairFirst"),
+            second,
+            first_suffix=self._decode_label_suffix("PairFirst"),
+            second_suffix=second._decode_label_suffix("PairSecond"),
+            active_a_loads=a_load_count,
+            emit_wait=lambda active, _inactive: asm.inst(f"s_waitcnt vmcnt({active})"),
         )
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
-        second._emit_packed_load_grouping(asm)
-        second._emit_quant_decode(
-            asm,
-            label_suffix=second._decode_label_suffix("PairSecond"),
-        )
-
-    def _emit_concurrent_iq2_xxs_codebook_decodes(
-        self,
-        asm: Assembly,
-        second: "GroupedBackwardPairTileComputeEmitter",
-        *,
-        a_load_count: int,
-    ) -> None:
-        first_lane_group = self.registers.temporary + 6
-        second_lane_group = second.registers.temporary + 5
-        self._emit_iq2_xxs_codebook_reads(asm, first_lane_group)
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
-        second._emit_packed_load_grouping(asm)
-        second._emit_iq2_xxs_codebook_reads(asm, second_lane_group)
-
-        second_codebook_loads = 2 * second.physical.decoder.rows
-        self._emit_iq2_xxs_decode_prepare_finish(
-            asm,
-            first_lane_group,
-            outstanding_lgkm=second_codebook_loads,
-        )
-        self._emit_iq2_xxs_decode_values(asm)
-
-        first_decoded_stores = 16 * self.physical.decoder.rows
-        second._emit_iq2_xxs_decode_prepare_finish(
-            asm,
-            second_lane_group,
-            outstanding_lgkm=first_decoded_stores,
-        )
-        second._emit_iq2_xxs_decode_values(asm)
-
-    def _emit_batched_global_codebook_issue(
-        self,
-        asm: Assembly,
-        second: "GroupedBackwardPairTileComputeEmitter",
-    ) -> None:
-        self._emit_packed_load_grouping(asm)
-        second._emit_packed_load_grouping(asm)
-        self._emit_iq2_s_decode_prepare_addresses(asm)
-        second._emit_iq2_s_decode_prepare_addresses(asm)
-        load_count = 2 * (self.physical.decoder.rows + second.physical.decoder.rows)
-        asm.inst(f"s_clause {load_count - 1}")
-        self._emit_iq2_s_global_codebook_reads(asm, emit_clause=False)
-        second._emit_iq2_s_global_codebook_reads(asm, emit_clause=False)
-
-    def _emit_batched_global_codebook_finish(
-        self,
-        asm: Assembly,
-        second: "GroupedBackwardPairTileComputeEmitter",
-    ) -> None:
-        self._emit_iq2_s_decode_prepare_finish(asm)
-        self._emit_iq2_s_decode_chunks(asm)
-        second._emit_iq2_s_decode_prepare_finish(asm)
-        second._emit_iq2_s_decode_chunks(asm)
 
     def _emit_projection_decode(self, asm: Assembly, name: str) -> None:
         asm.comment(f"Decode the {name.lower()} pair projection into disjoint LDS.")
@@ -442,22 +386,22 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
     def _swap_projection_pointers(self, asm: Assembly) -> None:
         r = self.registers
         route = self.pair_route
-        temporary = route.pointer_temporary
         asm.comment("Swap the active gradient and packed-bank pointer pairs.")
-        for first, second in (
-            (r.kernarg, route.second_grad_output),
-            (r.kernarg + 2, route.second_packed_weight),
-        ):
-            asm.inst(
-                f"s_mov_b64 s[{temporary}:{temporary + 1}], s[{first}:{first + 1}]"
-            )
-            asm.inst(f"s_mov_b64 s[{first}:{first + 1}], s[{second}:{second + 1}]")
-            asm.inst(
-                f"s_mov_b64 s[{second}:{second + 1}], s[{temporary}:{temporary + 1}]"
-            )
+        self._swap_active_grad_output_pair(asm)
+        self._swap_pointer_pair(asm, r.kernarg + 2, route.second_packed_weight)
 
     def _swap_grad_output_pointer(self, asm: Assembly) -> None:
         asm.comment("Swap only the active gradient pointer pair.")
+        self._swap_active_grad_output_pair(asm)
+
+    def _swap_active_grad_output_pair(self, asm: Assembly) -> None:
+        if self.access.input_srd_sgpr() is not None:
+            self._swap_pointer_pair(
+                asm,
+                self.pair_route.grad_output_srd,
+                self.pair_route.second_grad_output_srd,
+            )
+            return
         self._swap_pointer_pair(
             asm,
             self.registers.kernarg,
@@ -501,66 +445,54 @@ class GroupedBackwardPairKernelLowering:
         )
         policy = state.kernel_spec.projection_policy
         split_full_tiles = policy.split_full_tiles
-        concurrent_reads = policy.concurrent_reads
-        prefetch_pair_a = policy.activation_prefetch
-        direct_second_pointers = policy.direct_second_pointers
-        overlap_second_read_prefetch_a = policy.overlaps_second_read
-        k_pipeline = policy.pipeline_k
-        self.compute = GroupedBackwardPairTileComputeEmitter(
-            state.ordinary,
+
+        def make_emitter(
+            plan,
+            label_suffix: str,
+            *,
+            bounded: bool = True,
+            is_second: bool = False,
+        ) -> GroupedBackwardPairTileComputeEmitter:
+            a_srd = (
+                physical.scalar.second_grad_output_srd
+                if is_second and policy.direct_second_pointers
+                else physical.scalar.grad_output_srd
+            )
+            return GroupedBackwardPairTileComputeEmitter(
+                state.ordinary,
+                plan,
+                route=physical.scalar,
+                policy=policy,
+                label_suffix=label_suffix,
+                bounded=bounded,
+                a_srd_sgpr=a_srd,
+            )
+
+        self.compute = make_emitter(
             physical.ordinary,
-            route=physical.scalar,
-            label_suffix="Tail" if split_full_tiles else "",
-            concurrent_reads=concurrent_reads,
-            prefetch_pair_a=prefetch_pair_a,
-            direct_second_pointers=direct_second_pointers,
-            overlap_second_read_prefetch_a=overlap_second_read_prefetch_a,
-            k_pipeline=k_pipeline,
+            "Tail" if split_full_tiles else "",
         )
         self.second_compute = (
-            GroupedBackwardPairTileComputeEmitter(
-                state.ordinary,
+            make_emitter(
                 physical.second_projection,
-                route=physical.scalar,
-                label_suffix="TailSecondLds" if split_full_tiles else "SecondLds",
-                concurrent_reads=concurrent_reads,
-                prefetch_pair_a=prefetch_pair_a,
-                direct_second_pointers=direct_second_pointers,
-                overlap_second_read_prefetch_a=overlap_second_read_prefetch_a,
-                k_pipeline=k_pipeline,
+                "TailSecondLds" if split_full_tiles else "SecondLds",
+                is_second=True,
             )
             if physical.second_projection is not None
             else None
         )
         self.compute.second_projection = self.second_compute
         self.full_compute = (
-            GroupedBackwardPairTileComputeEmitter(
-                state.ordinary,
-                physical.ordinary,
-                route=physical.scalar,
-                label_suffix="Full",
-                bounded=False,
-                concurrent_reads=concurrent_reads,
-                prefetch_pair_a=prefetch_pair_a,
-                direct_second_pointers=direct_second_pointers,
-                overlap_second_read_prefetch_a=overlap_second_read_prefetch_a,
-                k_pipeline=k_pipeline,
-            )
+            make_emitter(physical.ordinary, "Full", bounded=False)
             if split_full_tiles
             else None
         )
         self.full_second_compute = (
-            GroupedBackwardPairTileComputeEmitter(
-                state.ordinary,
+            make_emitter(
                 physical.second_projection,
-                route=physical.scalar,
-                label_suffix="FullSecondLds",
+                "FullSecondLds",
                 bounded=False,
-                concurrent_reads=concurrent_reads,
-                prefetch_pair_a=prefetch_pair_a,
-                direct_second_pointers=direct_second_pointers,
-                overlap_second_read_prefetch_a=overlap_second_read_prefetch_a,
-                k_pipeline=k_pipeline,
+                is_second=True,
             )
             if split_full_tiles and physical.second_projection is not None
             else None
@@ -573,11 +505,7 @@ class GroupedBackwardPairKernelLowering:
         r = self.compute.registers
         route = self.physical.scalar
 
-        asm.comment("Flatten gfx11 packed workitem X/Y before v0 becomes C storage.")
-        asm.inst(f"v_bfe_u32 v{r.serial}, v0, 10, 10")
-        asm.inst(f"v_lshlrev_b32 v{r.serial}, 5, v{r.serial}")
-        asm.inst(f"v_and_b32 v{r.temporary}, 0x3ff, v0")
-        asm.inst(f"v_add_nc_u32 v{r.serial}, v{r.serial}, v{r.temporary}")
+        emit_flatten_workitem_xy(asm, r.serial, r.temporary)
 
         self._emit_kernarg_loads(asm)
         self._emit_exact_shape_guard(asm)
@@ -599,6 +527,7 @@ class GroupedBackwardPairKernelLowering:
             asm.inst(f"s_add_u32 s{r.input_half}, s{r.input_half}, s{route.tile_end}")
         self._emit_route_load_and_guard(asm)
         self._emit_pointer_rebase(asm)
+        self._emit_srd_setup(asm)
         self.compute.emit_quant_constants(asm)
 
         asm.comment("Map grid X to N and walk this grid-Y route in M tiles.")
@@ -626,7 +555,21 @@ class GroupedBackwardPairKernelLowering:
 
         self.compute.emit_quant_codebook_stage(asm)
         self.compute.emit_static_coordinates(asm)
-        if self.full_compute is None:
+        if self.state.kernel_spec.route_ownership.is_row_tasks:
+            if self.full_compute is None:
+                self.compute.emit_tile(asm)
+            else:
+                tile_rows = self.compute.state.spec.geometry.macro_tile0
+                tail_label = ".LGroupedBackwardPairTailRowTile"
+                done_label = ".LGroupedBackwardPairRowTileDone"
+                asm.inst(f"s_cmp_lt_u32 s{route.route_rows}, {tile_rows}")
+                asm.inst(f"s_cbranch_scc1 {tail_label}")
+                self.full_compute.emit_tile(asm)
+                asm.inst(f"s_branch {done_label}")
+                asm.label(tail_label)
+                self.compute.emit_tile(asm)
+                asm.label(done_label)
+        elif self.full_compute is None:
             asm.label(".LGroupedBackwardPairRowTile")
             self.compute.emit_tile(asm)
             asm.inst(f"s_add_u32 s2, s2, {self.effective_route_split_factor}")
@@ -639,10 +582,10 @@ class GroupedBackwardPairKernelLowering:
             asm.inst(f"s_cmp_lt_u32 s{route.tile_end}, s{route.route_rows}")
             asm.inst("s_cbranch_scc1 .LGroupedBackwardPairRowTile")
         else:
-            if self.effective_route_split_factor > 1:
-                self._emit_split_full_and_tail_route_tiles(asm)
-            else:
-                self._emit_full_and_tail_route_tiles(asm)
+            self._emit_full_and_tail_route_tiles(
+                asm,
+                split=self.effective_route_split_factor > 1,
+            )
 
         asm.label(self.EXIT_LABEL)
         emit_kernel_trailer(asm, self.kernel_name)
@@ -654,52 +597,46 @@ class GroupedBackwardPairKernelLowering:
             self.compute.trailing_sections(),
         )
 
-    def _emit_full_and_tail_route_tiles(self, asm: Assembly) -> None:
+    def _emit_full_and_tail_route_tiles(
+        self,
+        asm: Assembly,
+        *,
+        split: bool,
+    ) -> None:
         if self.full_compute is None:
             raise RuntimeError("full-tile split emitter is not configured")
         route = self.physical.scalar
         tile_rows = self.compute.state.spec.geometry.macro_tile0
-        full_label = ".LGroupedBackwardPairFullRowTile"
-        tail_label = ".LGroupedBackwardPairTailRowTile"
-        done_label = ".LGroupedBackwardPairRowTileDone"
+        token = "Split" if split else ""
+        full_label = f".LGroupedBackwardPair{token}FullRowTile"
+        tail_label = f".LGroupedBackwardPair{token}TailRowTile"
+        done_label = f".LGroupedBackwardPair{token}RowTileDone"
 
-        asm.inst(f"s_cmp_lt_u32 s{route.route_rows}, {tile_rows}")
-        asm.inst(f"s_cbranch_scc1 {tail_label}")
+        if split:
+            emit_scale_sgpr_u32(asm, route.tile_end, tile_rows, 2)
+            asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
+            asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
+            asm.inst(f"s_cbranch_scc0 {tail_label}")
+        else:
+            asm.inst(f"s_cmp_lt_u32 s{route.route_rows}, {tile_rows}")
+            asm.inst(f"s_cbranch_scc1 {tail_label}")
         asm.label(full_label)
         self.full_compute.emit_tile(asm)
-        asm.inst("s_add_u32 s2, s2, 1")
+        stride = self.effective_route_split_factor if split else 1
+        asm.inst(f"s_add_u32 s2, s2, {stride}")
         emit_scale_sgpr_u32(asm, route.tile_end, tile_rows, 2)
-        asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
-        asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
-        asm.inst(f"s_cbranch_scc1 {full_label}")
-        asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
-        asm.inst(f"s_cbranch_scc1 {done_label}")
-        asm.label(tail_label)
-        self.compute.emit_tile(asm)
-        asm.label(done_label)
-
-    def _emit_split_full_and_tail_route_tiles(self, asm: Assembly) -> None:
-        if self.full_compute is None:
-            raise RuntimeError("split full-tile emitter is not configured")
-        route = self.physical.scalar
-        tile_rows = self.compute.state.spec.geometry.macro_tile0
-        full_label = ".LGroupedBackwardPairSplitFullRowTile"
-        tail_label = ".LGroupedBackwardPairSplitTailRowTile"
-        done_label = ".LGroupedBackwardPairSplitRowTileDone"
-
-        emit_scale_sgpr_u32(asm, route.tile_end, tile_rows, 2)
-        asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
-        asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
-        asm.inst(f"s_cbranch_scc0 {tail_label}")
-        asm.label(full_label)
-        self.full_compute.emit_tile(asm)
-        asm.inst(f"s_add_u32 s2, s2, {self.effective_route_split_factor}")
-        emit_scale_sgpr_u32(asm, route.tile_end, tile_rows, 2)
-        asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
-        asm.inst(f"s_cbranch_scc1 {done_label}")
-        asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
-        asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
-        asm.inst(f"s_cbranch_scc1 {full_label}")
+        if split:
+            asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
+            asm.inst(f"s_cbranch_scc1 {done_label}")
+            asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
+            asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
+            asm.inst(f"s_cbranch_scc1 {full_label}")
+        else:
+            asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
+            asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
+            asm.inst(f"s_cbranch_scc1 {full_label}")
+            asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
+            asm.inst(f"s_cbranch_scc1 {done_label}")
         asm.label(tail_label)
         self.compute.emit_tile(asm)
         asm.label(done_label)
@@ -707,121 +644,157 @@ class GroupedBackwardPairKernelLowering:
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.compute.registers
         route = self.physical.scalar
-        abi = GROUPED_PAIR_BWD_ABI
-        asm.comment(f"Load the routed {abi.segment_size}-byte backward-pair ABI.")
-        for register, name in (
-            (r.kernarg, "first_grad_output"),
-            (route.second_grad_output, "second_grad_output"),
-            (r.kernarg + 2, "first_packed_weight"),
-            (route.second_packed_weight, "second_packed_weight"),
-            (r.kernarg + 4, "grad_input"),
-            (route.expert_indices, "expert_indices"),
-            (route.expert_offsets, "expert_offsets"),
-        ):
-            asm.inst(
-                f"s_load_dwordx2 s[{register}:{register + 1}], s[0:1], "
-                f"0x{abi.offset(name):x}"
+        if self.state.kernel_spec.route_ownership.is_row_tasks:
+            abi = GROUPED_PAIR_BWD_ROW_TASK_ABI
+            emit_grouped_backward_kernarg_loads(
+                asm,
+                abi=abi,
+                comment=f"Load the device row-task {abi.segment_size}-byte backward-pair ABI.",
+                pointer_pairs=(
+                    (r.kernarg, "first_grad_output"),
+                    (route.second_grad_output, "second_grad_output"),
+                    (r.kernarg + 2, "first_packed_weight"),
+                    (route.second_packed_weight, "second_packed_weight"),
+                    (r.kernarg + 4, "grad_input"),
+                    (route.task_count, "task_count"),
+                    (route.task_experts, "task_experts"),
+                    (route.task_row_starts, "task_row_starts"),
+                    (route.task_row_ends, "task_row_ends"),
+                ),
+                scalar_dwords=(
+                    (route.num_experts, "num_experts"),
+                    (route.rows, "rows"),
+                ),
+                bytes_per_expert=route.bytes_per_expert,
             )
-        asm.inst(
-            f"s_load_dword s{route.num_experts}, s[0:1], "
-            f"0x{abi.offset('num_experts'):x}"
+            return
+        abi = GROUPED_PAIR_BWD_ABI
+        emit_grouped_backward_kernarg_loads(
+            asm,
+            abi=abi,
+            comment=f"Load the routed {abi.segment_size}-byte backward-pair ABI.",
+            pointer_pairs=(
+                (r.kernarg, "first_grad_output"),
+                (route.second_grad_output, "second_grad_output"),
+                (r.kernarg + 2, "first_packed_weight"),
+                (route.second_packed_weight, "second_packed_weight"),
+                (r.kernarg + 4, "grad_input"),
+                (route.expert_indices, "expert_indices"),
+                (route.expert_offsets, "expert_offsets"),
+            ),
+            scalar_dwords=(
+                (route.num_experts, "num_experts"),
+                (route.rows, "rows"),
+            ),
+            bytes_per_expert=route.bytes_per_expert,
         )
-        asm.inst(f"s_load_dword s{route.rows}, s[0:1], 0x{abi.offset('rows'):x}")
-        asm.inst(
-            f"s_load_dwordx2 s[{route.bytes_per_expert}:"
-            f"{route.bytes_per_expert + 1}], s[0:1], "
-            f"0x{abi.offset('bytes_per_expert'):x}"
-        )
-        asm.inst("s_waitcnt lgkmcnt(0)")
 
     def _emit_exact_shape_guard(self, asm: Assembly) -> None:
         route = self.physical.scalar
-        asm.comment("Reject arguments outside this exact paired grouped key.")
-        for register, expected in (
-            (route.num_experts, self.state.contract.physical_experts),
-            (route.rows, self.state.ordinary.contract.problem_size.m),
-            (route.bytes_per_expert, self.state.bytes_per_expert),
-            (route.bytes_per_expert + 1, 0),
-        ):
-            asm.inst(f"s_cmp_lg_u32 s{register}, {expected}")
-            asm.inst(f"s_cbranch_scc1 {self.EXIT_LABEL}")
+        emit_exact_shape_guard(
+            asm,
+            (
+                (route.rows, self.state.ordinary.contract.problem_size.m),
+                (route.bytes_per_expert, self.state.bytes_per_expert),
+                (route.bytes_per_expert + 1, 0),
+            ),
+            self.EXIT_LABEL,
+            "Reject arguments outside this exact paired grouped key.",
+        )
 
     def _emit_route_load_and_guard(self, asm: Assembly) -> None:
         route = self.physical.scalar
-        gemm = route.gemm_index
-        offset = route.tile_end
-        asm.inst(f"s_mov_b32 s{gemm}, s3")
-        asm.inst(f"s_cmp_ge_u32 s{gemm}, {self.state.contract.max_route_entries}")
-        asm.inst(f"s_cbranch_scc1 {self.EXIT_LABEL}")
-        asm.comment("Load cumulative row bounds and the shared physical expert.")
-        asm.inst(f"s_lshl_b32 s{offset}, s{gemm}, 2")
-        asm.inst(
-            f"s_load_dword s{route.row_end}, s[{route.expert_offsets}:"
-            f"{route.expert_offsets + 1}], s{offset}"
-        )
-        asm.inst(f"s_lshl_b32 s{offset}, s{gemm}, 3")
-        asm.inst(
-            f"s_load_dwordx2 s[{route.expert}:{route.expert + 1}], "
-            f"s[{route.expert_indices}:{route.expert_indices + 1}], s{offset}"
-        )
-        asm.inst(f"s_cmp_eq_u32 s{gemm}, 0")
-        asm.inst("s_cbranch_scc1 .LGroupedBackwardPairFirstRoute")
-        asm.inst(f"s_lshl_b32 s{offset}, s{gemm}, 2")
-        asm.inst(f"s_sub_u32 s{offset}, s{offset}, 4")
-        asm.inst(
-            f"s_load_dword s{route.row_begin}, s[{route.expert_offsets}:"
-            f"{route.expert_offsets + 1}], s{offset}"
-        )
-        asm.inst("s_branch .LGroupedBackwardPairRouteLoaded")
-        asm.label(".LGroupedBackwardPairFirstRoute")
-        asm.inst(f"s_mov_b32 s{route.row_begin}, 0")
-        asm.label(".LGroupedBackwardPairRouteLoaded")
-        asm.inst("s_waitcnt lgkmcnt(0)")
-        for instruction in (
-            f"s_cmp_lg_u32 s{route.expert + 1}, 0",
-            f"s_cmp_ge_u32 s{route.expert}, s{route.num_experts}",
-            f"s_cmp_lt_i32 s{route.row_begin}, 0",
-            f"s_cmp_le_i32 s{route.row_end}, s{route.row_begin}",
-            f"s_cmp_gt_u32 s{route.row_end}, s{route.rows}",
-        ):
-            asm.inst(instruction)
-            asm.inst(f"s_cbranch_scc1 {self.EXIT_LABEL}")
-        asm.inst(f"s_sub_u32 s{route.route_rows}, s{route.row_end}, s{route.row_begin}")
-        row_stride = self.state.contract.out_features * 2
-        asm.inst(
-            f"s_lshl_b32 s{route.route_output_bytes}, s{route.route_rows}, "
-            f"{row_stride.bit_length() - 1}"
+        asm.inst(f"s_mov_b32 s{route.gemm_index}, s3")
+        if self.state.kernel_spec.route_ownership.is_row_tasks:
+            emit_row_task_load_and_guard(
+                asm,
+                task_index=route.gemm_index,
+                offset_reg=route.tile_end,
+                task_count=route.task_count,
+                task_experts=route.task_experts,
+                task_row_starts=route.task_row_starts,
+                task_row_ends=route.task_row_ends,
+                expert=route.expert,
+                row_begin=route.row_begin,
+                row_end=route.row_end,
+                num_experts=route.num_experts,
+                rows_reg=route.rows,
+                expected_rows=self.state.ordinary.contract.problem_size.m,
+                route_rows=route.route_rows,
+                route_output_bytes=route.route_output_bytes,
+                row_stride_bytes=self.state.contract.out_features * 2,
+                exit_label=self.EXIT_LABEL,
+                load_comment="Load one bounded device-built paired row task.",
+            )
+            return
+        emit_serial_route_load_and_guard(
+            asm,
+            gemm_index=route.gemm_index,
+            offset_reg=route.tile_end,
+            expert_indices=route.expert_indices,
+            expert_offsets=route.expert_offsets,
+            expert=route.expert,
+            row_begin=route.row_begin,
+            row_end=route.row_end,
+            num_experts=route.num_experts,
+            rows_reg=route.rows,
+            route_rows=route.route_rows,
+            route_output_bytes=route.route_output_bytes,
+            row_stride_bytes=self.state.contract.out_features * 2,
+            label_prefix=".LGroupedBackwardPair",
+            exit_label=self.EXIT_LABEL,
+            load_comment="Load cumulative row bounds and the shared physical expert.",
         )
 
     def _emit_pointer_rebase(self, asm: Assembly) -> None:
         r = self.compute.registers
         route = self.physical.scalar
-        temporary = route.pointer_temporary
-
-        asm.comment("Rebase both packed banks with one full u64 expert stride.")
-        asm.inst(f"s_mul_i32 s{temporary}, s{route.expert}, s{route.bytes_per_expert}")
-        asm.inst(
-            f"s_mul_hi_u32 s{temporary + 1}, s{route.expert}, s{route.bytes_per_expert}"
-        )
-        asm.inst(
-            f"s_mul_i32 s{route.tile_end}, s{route.expert}, "
-            f"s{route.bytes_per_expert + 1}"
-        )
-        asm.inst(f"s_add_u32 s{temporary + 1}, s{temporary + 1}, s{route.tile_end}")
-        for pointer in (r.kernarg + 2, route.second_packed_weight):
-            asm.inst(f"s_add_u32 s{pointer}, s{pointer}, s{temporary}")
-            asm.inst(f"s_addc_u32 s{pointer + 1}, s{pointer + 1}, s{temporary + 1}")
-
-        asm.comment("Rebase both gradients and the shared destination by route start.")
-        for stride, pointers in (
-            (
-                self.state.contract.out_features * 2,
-                (r.kernarg, route.second_grad_output),
+        emit_grouped_pointer_rebase(
+            asm,
+            expert=route.expert,
+            bytes_per_expert=route.bytes_per_expert,
+            row_begin=route.row_begin,
+            temporary_lo=route.pointer_temporary,
+            temporary_hi=route.pointer_temporary + 1,
+            weight_pointers=(r.kernarg + 2, route.second_packed_weight),
+            row_rebased_groups=(
+                (
+                    self.state.contract.out_features * 2,
+                    (r.kernarg, route.second_grad_output),
+                ),
+                (self.state.contract.in_features * 2, (r.kernarg + 4,)),
             ),
-            (self.state.contract.in_features * 2, (r.kernarg + 4,)),
-        ):
-            asm.inst(f"s_mul_i32 s{temporary}, s{route.row_begin}, {stride}")
-            asm.inst(f"s_mul_hi_u32 s{temporary + 1}, s{route.row_begin}, {stride}")
-            for pointer in pointers:
-                asm.inst(f"s_add_u32 s{pointer}, s{pointer}, s{temporary}")
-                asm.inst(f"s_addc_u32 s{pointer + 1}, s{pointer + 1}, s{temporary + 1}")
+            weight_comment="Rebase both packed banks with one full u64 expert stride.",
+            row_comment="Rebase both gradients and the shared destination by route start.",
+        )
+
+    def _emit_srd_setup(self, asm: Assembly) -> None:
+        r = self.compute.registers
+        route = self.physical.scalar
+        asm.comment(
+            "Populate gfx11 MUBUF SRDs for hardware OOB clamping on both A banks and C."
+        )
+        emit_srd_setup(
+            asm,
+            route.grad_output_srd,
+            r.kernarg,
+            f"s{route.route_output_bytes}",
+        )
+        emit_srd_setup(
+            asm,
+            route.second_grad_output_srd,
+            route.second_grad_output,
+            f"s{route.route_output_bytes}",
+        )
+        emit_scale_sgpr_u32(
+            asm,
+            route.grad_input_srd + 2,
+            self.state.contract.in_features * 2,
+            route.route_rows,
+        )
+        emit_srd_setup(
+            asm,
+            route.grad_input_srd,
+            r.kernarg + 4,
+            f"s{route.grad_input_srd + 2}",
+        )

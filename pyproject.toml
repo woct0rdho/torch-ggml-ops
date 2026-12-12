@@ -10,7 +10,6 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 # We deliberately avoid declaring torch as a dependency because it's nontrivial to install
-# Also, we need the Python package rocisa from rocm-libraries
 dependencies = []
 
 [tool.coverage.run]

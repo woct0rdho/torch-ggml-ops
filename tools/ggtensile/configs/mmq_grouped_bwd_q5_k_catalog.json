@@ -21,42 +21,43 @@
   },
   "KernelSpecs": [
     {
-      "Geometry": {
-        "WorkGroup": [
-          32,
-          4,
-          1
-        ],
-        "MIWaveTile": [
-          2,
-          4
-        ],
-        "DepthU": 32,
-        "WorkGroupMapping": 1
-      },
-      "Memory": {
-        "LdsLayout": {
-          "Kind": "Padded",
-          "LdsPadB": 8
+      "Compute": {
+        "Geometry": {
+          "WorkGroup": [
+            32,
+            4,
+            1
+          ],
+          "MIWaveTile": [
+            2,
+            4
+          ],
+          "DepthU": 32,
+          "WorkGroupMapping": 1
+        },
+        "Memory": {
+          "LdsLayout": {
+            "Kind": "Padded",
+            "LdsPadB": 8
+          }
+        },
+        "Pipeline": {
+          "PrefetchGlobalRead": 2,
+          "PrefetchLocalRead": 1,
+          "LdsBuffering": "Single",
+          "PrefetchActivation": true,
+          "InterleaveWmmaWaits": true,
+          "PrefetchNextPackedWeight": false,
+          "PackedLoadGrouping": "PerLane"
+        },
+        "Store": {
+          "Priority": "Raised"
+        },
+        "Decode": {
+          "PayloadExtraction": "Packed",
+          "BitfieldShiftPlacement": "Hoisted",
+          "MetadataLoad": "Scalar"
         }
-      },
-      "Pipeline": {
-        "PrefetchGlobalRead": 2,
-        "PrefetchLocalRead": 1,
-        "LdsBuffering": "Single",
-        "PrefetchActivation": true,
-        "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
-        "PrefetchNextPackedWeight": false,
-        "PackedLoadGrouping": "PerLane"
-      },
-      "Store": {
-        "Priority": "Raised"
-      },
-      "Decode": {
-        "PayloadExtraction": "Packed",
-        "BitfieldShiftPlacement": "Hoisted",
-        "MetadataLoad": "Scalar"
       },
       "Ownership": {
         "Kind": "Serial",
@@ -69,42 +70,43 @@
       }
     },
     {
-      "Geometry": {
-        "WorkGroup": [
-          32,
-          4,
-          1
-        ],
-        "MIWaveTile": [
-          2,
-          8
-        ],
-        "DepthU": 32,
-        "WorkGroupMapping": 1
-      },
-      "Memory": {
-        "LdsLayout": {
-          "Kind": "Padded",
-          "LdsPadB": 8
+      "Compute": {
+        "Geometry": {
+          "WorkGroup": [
+            32,
+            4,
+            1
+          ],
+          "MIWaveTile": [
+            2,
+            8
+          ],
+          "DepthU": 32,
+          "WorkGroupMapping": 1
+        },
+        "Memory": {
+          "LdsLayout": {
+            "Kind": "Padded",
+            "LdsPadB": 8
+          }
+        },
+        "Pipeline": {
+          "PrefetchGlobalRead": 2,
+          "PrefetchLocalRead": 1,
+          "LdsBuffering": "Single",
+          "PrefetchActivation": true,
+          "InterleaveWmmaWaits": true,
+          "PrefetchNextPackedWeight": false,
+          "PackedLoadGrouping": "PerLane"
+        },
+        "Store": {
+          "Priority": "Raised"
+        },
+        "Decode": {
+          "PayloadExtraction": "Packed",
+          "BitfieldShiftPlacement": "Hoisted",
+          "MetadataLoad": "Scalar"
         }
-      },
-      "Pipeline": {
-        "PrefetchGlobalRead": 2,
-        "PrefetchLocalRead": 1,
-        "LdsBuffering": "Single",
-        "PrefetchActivation": true,
-        "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
-        "PrefetchNextPackedWeight": false,
-        "PackedLoadGrouping": "PerLane"
-      },
-      "Store": {
-        "Priority": "Raised"
-      },
-      "Decode": {
-        "PayloadExtraction": "Packed",
-        "BitfieldShiftPlacement": "Hoisted",
-        "MetadataLoad": "Scalar"
       },
       "Ownership": {
         "Kind": "RouteSplit",
@@ -116,42 +118,43 @@
       }
     },
     {
-      "Geometry": {
-        "WorkGroup": [
-          32,
-          4,
-          1
-        ],
-        "MIWaveTile": [
-          2,
-          8
-        ],
-        "DepthU": 32,
-        "WorkGroupMapping": 1
-      },
-      "Memory": {
-        "LdsLayout": {
-          "Kind": "Padded",
-          "LdsPadB": 8
+      "Compute": {
+        "Geometry": {
+          "WorkGroup": [
+            32,
+            4,
+            1
+          ],
+          "MIWaveTile": [
+            2,
+            8
+          ],
+          "DepthU": 32,
+          "WorkGroupMapping": 1
+        },
+        "Memory": {
+          "LdsLayout": {
+            "Kind": "Padded",
+            "LdsPadB": 8
+          }
+        },
+        "Pipeline": {
+          "PrefetchGlobalRead": 2,
+          "PrefetchLocalRead": 1,
+          "LdsBuffering": "Single",
+          "PrefetchActivation": true,
+          "InterleaveWmmaWaits": true,
+          "PrefetchNextPackedWeight": false,
+          "PackedLoadGrouping": "PerLane"
+        },
+        "Store": {
+          "Priority": "Raised"
+        },
+        "Decode": {
+          "PayloadExtraction": "Packed",
+          "BitfieldShiftPlacement": "Hoisted",
+          "MetadataLoad": "Scalar"
         }
-      },
-      "Pipeline": {
-        "PrefetchGlobalRead": 2,
-        "PrefetchLocalRead": 1,
-        "LdsBuffering": "Single",
-        "PrefetchActivation": true,
-        "InterleaveWmmaWaits": true,
-        "PrefetchPackedWeight": true,
-        "PrefetchNextPackedWeight": false,
-        "PackedLoadGrouping": "PerLane"
-      },
-      "Store": {
-        "Priority": "Raised"
-      },
-      "Decode": {
-        "PayloadExtraction": "Packed",
-        "BitfieldShiftPlacement": "Hoisted",
-        "MetadataLoad": "Scalar"
       },
       "Ownership": {
         "Kind": "RouteSplit",

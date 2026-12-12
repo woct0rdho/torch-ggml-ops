@@ -2,24 +2,21 @@ from pathlib import Path
 
 import pytest
 
-from tools.ggtensile.batched_mmq_fwd_model import BatchedForwardProblem
 from tools.ggtensile.batched_mmq_fwd_spec import (
     BatchedForwardKernelSpec,
     DerivedBatchedForwardState,
 )
-from tools.ggtensile.batched_mmq_fwd_validation import (
-    validate_batched_forward_solution,
-)
 from tools.ggtensile.campaign import load_catalog
 from tools.ggtensile.family_registry import (
+    emission_plan_for_instance,
     mapping_for_instance,
     parse_instance,
-    writer_for_instance,
 )
 from tools.ggtensile.inspection import inspect_artifact
-from tools.ggtensile.kernel_instance import KernelInstance
+from tools.ggtensile.model import BatchedForwardProblem, KernelInstance
 from tools.ggtensile.schema import SchemaError
 from tools.ggtensile.toolchain import Toolchain
+from tools.ggtensile.validation import validate_batched_forward_solution
 
 _CONFIG = Path(__file__).resolve().parents[2] / "tools/ggtensile/configs"
 
@@ -68,8 +65,8 @@ def test_batched_forward_writer_is_deterministic_and_inspectable(
 ) -> None:
     instance = _instances()[0]
     toolchain = Toolchain.discover()
-    writer = writer_for_instance(instance, toolchain)
-    assert writer.source() == writer.source()
+    writer = emission_plan_for_instance(instance)
+    assert writer.render() == writer.render()
     assembly = tmp_path / "kernel.s"
     obj = tmp_path / "kernel.o"
     code_object = tmp_path / "kernel.hsaco"
@@ -110,6 +107,6 @@ def test_batched_forward_problem_axes_are_not_repaired() -> None:
         problem.in_features,
         problem.groups,
     )
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         assert isinstance(instance.kernel_spec, BatchedForwardKernelSpec)
         validate_batched_forward_solution(invalid, instance.kernel_spec)

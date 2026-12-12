@@ -512,7 +512,7 @@ class GGTensileCatalogEntry:
 
 @lru_cache(maxsize=1)
 def mmq_ggtensile_catalog() -> Mapping[ProblemKey, GGTensileCatalogEntry]:
-    from tools.ggtensile.campaign import load_catalog
+    from tools.ggtensile.campaign import load_all_catalogs
     from tools.ggtensile.family_registry import (
         family_for_instance,
         instance_name,
@@ -520,8 +520,7 @@ def mmq_ggtensile_catalog() -> Mapping[ProblemKey, GGTensileCatalogEntry]:
     )
 
     table: dict[ProblemKey, GGTensileCatalogEntry] = {}
-    for path in sorted(GGTENSILE_CONFIG_DIR.glob("mmq_*_catalog.json")):
-        catalog = load_catalog(path)
+    for catalog in load_all_catalogs(GGTENSILE_CONFIG_DIR):
         for entry in catalog.entries:
             instance = entry.instance
             op = operation_from_ggtensile(family_for_instance(instance).value)
@@ -603,11 +602,11 @@ def select_kernel(
             in_features=key.in_features,
             groups=key.groups,
         )
-        if plan.row_task_rows and effective_entries:
+        if plan.row_task_rows and route_entries is not None:
             plan = dataclasses.replace(
                 plan,
                 row_task_capacity=row_task_capacity(
-                    key.rows, effective_entries, plan.row_task_rows
+                    key.rows, route_entries, plan.row_task_rows
                 ),
             )
         return ResolvedKernel(
@@ -635,18 +634,11 @@ def select_kernel(
             out_features=key.out_features,
             in_features=key.in_features,
         )
-        experts = (
-            route_entries
-            if route_entries is not None
-            else workload_for(
-                key.operation, key.quant_type, key.out_features, key.in_features
-            ).experts
-        )
-        if plan.row_task_rows and experts:
+        if plan.row_task_rows and route_entries is not None:
             plan = dataclasses.replace(
                 plan,
                 row_task_capacity=row_task_capacity(
-                    key.rows, experts, plan.row_task_rows
+                    key.rows, route_entries, plan.row_task_rows
                 ),
             )
         return ResolvedKernel(
