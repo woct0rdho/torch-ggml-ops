@@ -67,8 +67,12 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
         self.direct_second_pointers = policy.direct_second_pointers
         self.overlap_second_read_prefetch_a = policy.overlaps_second_read
         self.k_pipeline = policy.pipeline_k
-        self._pipeline_wait_index = 0
         self.second_projection: GroupedBackwardPairTileComputeEmitter | None = None
+
+    @property
+    def needs_inter_tile_lds_barrier(self) -> bool:
+        """Dual-LDS K-pipelined tiles exit without a trailing LDS retirement barrier."""
+        return self.second_projection is not None and self.k_pipeline
 
     def _emit_compute_tile(self, asm: Assembly) -> None:
         if self.second_projection is not None:
@@ -120,7 +124,9 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 )
                 second._emit_quant_global_reads(asm, wait_for_reads=False)
                 self._emit_first_a_global_reads(asm)
-                asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+                self._emit_active_vmem_wait(
+                    asm, active_vmcnt=a_load_count, inactive_vmcnt=0
+                )
                 second._emit_packed_load_grouping(asm)
                 second._emit_quant_decode(
                     asm,
@@ -254,16 +260,24 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
                 first_suffix=self._decode_label_suffix("PairPipelineFirst"),
                 second_suffix=second._decode_label_suffix("PairPipelineSecond"),
                 active_a_loads=next_a_loads,
-                emit_wait=lambda active, inactive: self._emit_k_pipeline_wait(
+                emit_wait=lambda active, inactive: self._emit_active_vmem_wait(
                     asm, active_vmcnt=active, inactive_vmcnt=inactive
                 ),
             )
         else:
             asm.inst("s_waitcnt vmcnt(0)")
             self._emit_paired_global_codebook_issue(asm, second)
-            self._emit_a_half_with_safe_pointers(asm, 0)
-            self._emit_a_half_with_safe_pointers(asm, 1)
-            self._emit_k_pipeline_wait(
+            if self.enabled:
+                skip_a = self._consumer_label("InactivePipelineNextA")
+                asm.inst(f"s_cmp_eq_u32 s{self._active_m_tiles}, 0")
+                asm.inst(f"s_cbranch_scc1 {skip_a}")
+                self._emit_a_half_with_safe_pointers(asm, 0)
+                self._emit_a_half_with_safe_pointers(asm, 1)
+                asm.label(skip_a)
+            else:
+                self._emit_a_half_with_safe_pointers(asm, 0)
+                self._emit_a_half_with_safe_pointers(asm, 1)
+            self._emit_active_vmem_wait(
                 asm,
                 active_vmcnt=next_a_loads,
                 inactive_vmcnt=0,
@@ -275,28 +289,6 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
 
         asm.label(self._label("PairKPipelineDone"))
         self._emit_store(asm)
-
-    def _emit_k_pipeline_wait(
-        self,
-        asm: Assembly,
-        *,
-        active_vmcnt: int,
-        inactive_vmcnt: int,
-    ) -> None:
-        if not self.enabled:
-            asm.inst(f"s_waitcnt vmcnt({active_vmcnt})")
-            return
-        wait_index = self._pipeline_wait_index
-        self._pipeline_wait_index += 1
-        inactive = self._label(f"PairKPipelineWaitInactive{active_vmcnt}_{wait_index}")
-        done = self._label(f"PairKPipelineWaitDone{active_vmcnt}_{wait_index}")
-        asm.inst(f"s_cmp_eq_u32 s{self._active_m_tiles}, 0")
-        asm.inst(f"s_cbranch_scc1 {inactive}")
-        asm.inst(f"s_waitcnt vmcnt({active_vmcnt})")
-        asm.inst(f"s_branch {done}")
-        asm.label(inactive)
-        asm.inst(f"s_waitcnt vmcnt({inactive_vmcnt})")
-        asm.label(done)
 
     def _emit_a_half_with_safe_pointers(self, asm: Assembly, k_half: int) -> None:
         r = self.registers
@@ -342,7 +334,7 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             self._emit_paired_global_codebook_issue(asm, second)
             if self.prefetch_pair_a:
                 self._emit_first_a_global_reads(asm)
-            self._emit_k_pipeline_wait(
+            self._emit_active_vmem_wait(
                 asm,
                 active_vmcnt=a_load_count,
                 inactive_vmcnt=0,
@@ -357,7 +349,9 @@ class GroupedBackwardPairTileComputeEmitter(GroupedBackwardTileComputeEmitter):
             first_suffix=self._decode_label_suffix("PairFirst"),
             second_suffix=second._decode_label_suffix("PairSecond"),
             active_a_loads=a_load_count,
-            emit_wait=lambda active, _inactive: asm.inst(f"s_waitcnt vmcnt({active})"),
+            emit_wait=lambda active, inactive: self._emit_active_vmem_wait(
+                asm, active_vmcnt=active, inactive_vmcnt=inactive
+            ),
         )
 
     def _emit_projection_decode(self, asm: Assembly, name: str) -> None:
@@ -580,7 +574,18 @@ class GroupedBackwardPairKernelLowering:
                 2,
             )
             asm.inst(f"s_cmp_lt_u32 s{route.tile_end}, s{route.route_rows}")
-            asm.inst("s_cbranch_scc1 .LGroupedBackwardPairRowTile")
+            if self.compute.needs_inter_tile_lds_barrier:
+                asm.inst("s_cbranch_scc0 .LGroupedBackwardPairRowTileLoopDone")
+                asm.comment(
+                    "Retire the previous tile's LDS readers before the next tile "
+                    "restages decoded banks."
+                )
+                asm.inst("s_waitcnt lgkmcnt(0)")
+                asm.inst("s_barrier")
+                asm.inst("s_branch .LGroupedBackwardPairRowTile")
+                asm.label(".LGroupedBackwardPairRowTileLoopDone")
+            else:
+                asm.inst("s_cbranch_scc1 .LGroupedBackwardPairRowTile")
         else:
             self._emit_full_and_tail_route_tiles(
                 asm,
@@ -625,18 +630,18 @@ class GroupedBackwardPairKernelLowering:
         stride = self.effective_route_split_factor if split else 1
         asm.inst(f"s_add_u32 s2, s2, {stride}")
         emit_scale_sgpr_u32(asm, route.tile_end, tile_rows, 2)
-        if split:
-            asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
-            asm.inst(f"s_cbranch_scc1 {done_label}")
-            asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
-            asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
-            asm.inst(f"s_cbranch_scc1 {full_label}")
-        else:
-            asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
-            asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
-            asm.inst(f"s_cbranch_scc1 {full_label}")
-            asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
-            asm.inst(f"s_cbranch_scc1 {done_label}")
+        asm.inst(f"s_cmp_ge_u32 s{route.tile_end}, s{route.route_rows}")
+        asm.inst(f"s_cbranch_scc1 {done_label}")
+        if self.full_compute.needs_inter_tile_lds_barrier:
+            asm.comment(
+                "Retire the previous tile's LDS readers before the next tile "
+                "restages decoded banks."
+            )
+            asm.inst("s_waitcnt lgkmcnt(0)")
+            asm.inst("s_barrier")
+        asm.inst(f"s_add_u32 s{route.gemm_index}, s{route.tile_end}, {tile_rows}")
+        asm.inst(f"s_cmp_le_u32 s{route.gemm_index}, s{route.route_rows}")
+        asm.inst(f"s_cbranch_scc1 {full_label}")
         asm.label(tail_label)
         self.compute.emit_tile(asm)
         asm.label(done_label)

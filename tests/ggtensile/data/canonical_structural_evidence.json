@@ -9939,7 +9939,7 @@
     },
     "ExactHash": "ggsol_04256daf3b28ae09",
     "Symbol": "grouped_mmq_bwd_iq2_s_r16384_n2048_k512_04256daf3b28ae09",
-    "NormalizedSourceDigest": "9268706d3d9e42c0f00d3fe43ae310b8e1dcf9f2b25e89dc7dd004cee1f839ef",
+    "NormalizedSourceDigest": "3364bec4847065e893031d1fea3f82df24365e830adf44023a31bf9321e6de4f",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -10018,7 +10018,7 @@
     "TotalVGPRs": 139,
     "TotalSGPRs": 30,
     "InstructionCounts": {
-      "Instructions": 1194,
+      "Instructions": 1206,
       "Wmma": 24,
       "Barriers": 5,
       "ValuIssues": 849,
@@ -10026,7 +10026,7 @@
       "Vopd": 64,
       "Vmem": 50,
       "Lds": 72,
-      "Waits": 30,
+      "Waits": 32,
       "Clauses": 0
     }
   },
@@ -10042,7 +10042,7 @@
     },
     "ExactHash": "ggsol_ffe958a0ecb75106",
     "Symbol": "grouped_mmq_bwd_iq2_s_r65536_n2048_k512_ffe958a0ecb75106",
-    "NormalizedSourceDigest": "7a40aa61fb9e0371c2c8e9347f3182597549330a513c35c7e5a070dfd5723c92",
+    "NormalizedSourceDigest": "275b2d6d6b8bb0bed25d0e1b7b136cc38b51e3bde806e55a88689ee089fc4a3e",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -10121,7 +10121,7 @@
     "TotalVGPRs": 212,
     "TotalSGPRs": 30,
     "InstructionCounts": {
-      "Instructions": 1285,
+      "Instructions": 1291,
       "Wmma": 32,
       "Barriers": 3,
       "ValuIssues": 946,
@@ -10129,7 +10129,7 @@
       "Vopd": 80,
       "Vmem": 54,
       "Lds": 72,
-      "Waits": 26,
+      "Waits": 27,
       "Clauses": 0
     }
   },
@@ -10145,7 +10145,7 @@
     },
     "ExactHash": "ggsol_96640291f0e82cb7",
     "Symbol": "grouped_mmq_bwd_iq2_s_r262144_n2048_k512_96640291f0e82cb7",
-    "NormalizedSourceDigest": "80593643e2ccfd7c0127ed0267bf3f213f6a8c122ef112dc187996eee484f31f",
+    "NormalizedSourceDigest": "9e787e45a9a452e6cfc9079a4a17d1501ca0d5cc2af79bd2bc3cb0150ad26059",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -10224,7 +10224,7 @@
     "TotalVGPRs": 212,
     "TotalSGPRs": 30,
     "InstructionCounts": {
-      "Instructions": 1285,
+      "Instructions": 1291,
       "Wmma": 32,
       "Barriers": 3,
       "ValuIssues": 946,
@@ -10232,7 +10232,7 @@
       "Vopd": 80,
       "Vmem": 54,
       "Lds": 72,
-      "Waits": 26,
+      "Waits": 27,
       "Clauses": 0
     }
   },
@@ -10249,7 +10249,7 @@
     },
     "ExactHash": "ggbpair_c5960bfb89c25b8c",
     "Symbol": "grouped_mmq_bwd_pair_iq2_s_r16384_n512_k2048_c5960bfb89c25b8c",
-    "NormalizedSourceDigest": "7047c698523add3ae0e258eaa809097046d95e00b36ad3790911e044876a8cd1",
+    "NormalizedSourceDigest": "c4393484bbcf49026918cc9d0265dc3190f0a11e3e3276c862217151a0557529",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10342,15 +10342,15 @@
     "TotalVGPRs": 149,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 1993,
+      "Instructions": 1999,
       "Wmma": 64,
-      "Barriers": 6,
+      "Barriers": 7,
       "ValuIssues": 1330,
       "ValuOperations": 1394,
       "Vopd": 64,
       "Vmem": 136,
       "Lds": 192,
-      "Waits": 60,
+      "Waits": 61,
       "Clauses": 4
     }
   },
@@ -10367,7 +10367,7 @@
     },
     "ExactHash": "ggbpair_361b09019e6aec6d",
     "Symbol": "grouped_mmq_bwd_pair_iq2_s_r65536_n512_k2048_361b09019e6aec6d",
-    "NormalizedSourceDigest": "30a6c9f01e03908805587c66440a19650757d45a4e2572111ae75080939d5a98",
+    "NormalizedSourceDigest": "87a54983bc64cddac914a46f87bd5f987972a316a6b2fe8fedfcced8ddbb2746",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10460,15 +10460,15 @@
     "TotalVGPRs": 149,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 1993,
+      "Instructions": 1999,
       "Wmma": 64,
-      "Barriers": 6,
+      "Barriers": 7,
       "ValuIssues": 1330,
       "ValuOperations": 1394,
       "Vopd": 64,
       "Vmem": 136,
       "Lds": 192,
-      "Waits": 60,
+      "Waits": 61,
       "Clauses": 4
     }
   },
@@ -10485,7 +10485,7 @@
     },
     "ExactHash": "ggbpair_4bdd9e7f5971c38d",
     "Symbol": "grouped_mmq_bwd_pair_iq2_s_r262144_n512_k2048_4bdd9e7f5971c38d",
-    "NormalizedSourceDigest": "4ba8d82fb8540d8bad37e02717b4f3c7588d98d9943e690f605f0604aaf7d536",
+    "NormalizedSourceDigest": "80d1ee3b834a47a3a14c154c1e5a09274bc4a4b8c9ae49e4029efd6affa163ce",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10578,15 +10578,15 @@
     "TotalVGPRs": 149,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 1993,
+      "Instructions": 1999,
       "Wmma": 64,
-      "Barriers": 6,
+      "Barriers": 7,
       "ValuIssues": 1330,
       "ValuOperations": 1394,
       "Vopd": 64,
       "Vmem": 136,
       "Lds": 192,
-      "Waits": 60,
+      "Waits": 61,
       "Clauses": 4
     }
   },
@@ -10603,7 +10603,7 @@
     },
     "ExactHash": "ggbpair_11ca4948ad9d4345",
     "Symbol": "grouped_mmq_bwd_pair_iq2_xxs_r12288_n2048_k4096_11ca4948ad9d4345",
-    "NormalizedSourceDigest": "9d3525a9bd238cb257424c35b8814d70282c138a5c7536997a05218ea45d440f",
+    "NormalizedSourceDigest": "523cf77535242a1f1a4b777bfb0d05ec91f67697c3fe7ce624f36e8660371d55",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10696,15 +10696,15 @@
     "TotalVGPRs": 99,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 1669,
+      "Instructions": 1681,
       "Wmma": 32,
-      "Barriers": 7,
+      "Barriers": 8,
       "ValuIssues": 1130,
       "ValuOperations": 1162,
       "Vopd": 32,
       "Vmem": 58,
       "Lds": 210,
-      "Waits": 62,
+      "Waits": 65,
       "Clauses": 0
     }
   },
@@ -10721,7 +10721,7 @@
     },
     "ExactHash": "ggbpair_8a8d36d264efccc3",
     "Symbol": "grouped_mmq_bwd_pair_iq2_xxs_r49152_n2048_k4096_8a8d36d264efccc3",
-    "NormalizedSourceDigest": "448ef2f6a0cecb18bb38f1eaf8e40d77ed3346776a2b65c507a9f971d1231670",
+    "NormalizedSourceDigest": "e915dd2c169506e2aa2906760789b7963fa0748e58410da414bad7624e841c10",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10814,7 +10814,7 @@
     "TotalVGPRs": 147,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 1665,
+      "Instructions": 1675,
       "Wmma": 64,
       "Barriers": 5,
       "ValuIssues": 1174,
@@ -10822,7 +10822,7 @@
       "Vopd": 64,
       "Vmem": 74,
       "Lds": 138,
-      "Waits": 32,
+      "Waits": 34,
       "Clauses": 0
     }
   },
@@ -10839,7 +10839,7 @@
     },
     "ExactHash": "ggbpair_74311e4795cdde00",
     "Symbol": "grouped_mmq_bwd_pair_iq2_xxs_r196608_n2048_k4096_74311e4795cdde00",
-    "NormalizedSourceDigest": "c4447db21f123752e33138d49ffa16d44245f48dbdb3daf48440e4cf09f11747",
+    "NormalizedSourceDigest": "a75e18ef8f1940ebed4aea8da3f3e584704388ed28c103898747b34e54e08396",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -10932,7 +10932,7 @@
     "TotalVGPRs": 188,
     "TotalSGPRs": 40,
     "InstructionCounts": {
-      "Instructions": 2129,
+      "Instructions": 2135,
       "Wmma": 96,
       "Barriers": 5,
       "ValuIssues": 1542,
@@ -10940,7 +10940,7 @@
       "Vopd": 96,
       "Vmem": 106,
       "Lds": 138,
-      "Waits": 32,
+      "Waits": 33,
       "Clauses": 0
     }
   },
@@ -10957,7 +10957,7 @@
     },
     "ExactHash": "ggbpair_e38a4844f8d2e28d",
     "Symbol": "grouped_mmq_bwd_pair_q3_k_r16384_n512_k2048_e38a4844f8d2e28d",
-    "NormalizedSourceDigest": "980f2305b4318488b7b34e3026aa5a21c95b62667b7efa3a61043aabaf1a8026",
+    "NormalizedSourceDigest": "9c73ada89b773b1b537011eef335a465ab635936eae948d0301144b781a9f5e0",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -11050,7 +11050,7 @@
     "TotalVGPRs": 95,
     "TotalSGPRs": 38,
     "InstructionCounts": {
-      "Instructions": 1327,
+      "Instructions": 1329,
       "Wmma": 32,
       "Barriers": 4,
       "ValuIssues": 942,
@@ -11075,7 +11075,7 @@
     },
     "ExactHash": "ggbpair_b1fa38b4d9818629",
     "Symbol": "grouped_mmq_bwd_pair_q3_k_r65536_n512_k2048_b1fa38b4d9818629",
-    "NormalizedSourceDigest": "1b1b47a329026321660d436afa11b4f2846bdd97b2b0b1e6a2412f4a81598232",
+    "NormalizedSourceDigest": "ceb604b8beeafe1e7ab7f40b463efac1ab513d9e4fb103e76e89307a6d47a18d",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -11168,7 +11168,7 @@
     "TotalVGPRs": 143,
     "TotalSGPRs": 38,
     "InstructionCounts": {
-      "Instructions": 1771,
+      "Instructions": 1773,
       "Wmma": 64,
       "Barriers": 4,
       "ValuIssues": 1290,
@@ -11193,7 +11193,7 @@
     },
     "ExactHash": "ggbpair_584230d1596340ae",
     "Symbol": "grouped_mmq_bwd_pair_q3_k_r262144_n512_k2048_584230d1596340ae",
-    "NormalizedSourceDigest": "824068f35a9b34757704d89b2f8803d05c0dbce4002f72486891cd5845806816",
+    "NormalizedSourceDigest": "74e225d85a10d4e2e727069245c9ea352347e4d0c0e503dbaf56daea6427e0d3",
     "ABIName": "GroupedBackwardPair",
     "KernargSegmentSize": 72,
     "ABIArguments": [
@@ -11286,7 +11286,7 @@
     "TotalVGPRs": 143,
     "TotalSGPRs": 38,
     "InstructionCounts": {
-      "Instructions": 1771,
+      "Instructions": 1777,
       "Wmma": 64,
       "Barriers": 4,
       "ValuIssues": 1290,
@@ -11294,7 +11294,7 @@
       "Vopd": 128,
       "Vmem": 84,
       "Lds": 128,
-      "Waits": 26,
+      "Waits": 27,
       "Clauses": 0
     }
   },
@@ -11310,7 +11310,7 @@
     },
     "ExactHash": "ggsol_8392eaf4b1141ec1",
     "Symbol": "grouped_mmq_bwd_q2_k_r12288_n4096_k2048_8392eaf4b1141ec1",
-    "NormalizedSourceDigest": "5d1cc6f55901f76fcdeeef8f477426cc45f32a8077b8d555ab29de58d6d30e2a",
+    "NormalizedSourceDigest": "6bc7c5ec5252ac8280c754642326c5fc010ded1f86bc8b04e44edd1d1d3a6aac",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11389,7 +11389,7 @@
     "TotalVGPRs": 87,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 491,
+      "Instructions": 497,
       "Wmma": 8,
       "Barriers": 2,
       "ValuIssues": 311,
@@ -11397,7 +11397,7 @@
       "Vopd": 16,
       "Vmem": 15,
       "Lds": 32,
-      "Waits": 9,
+      "Waits": 10,
       "Clauses": 0
     }
   },
@@ -11413,7 +11413,7 @@
     },
     "ExactHash": "ggsol_b7eb05312d497884",
     "Symbol": "grouped_mmq_bwd_q2_k_r49152_n4096_k2048_b7eb05312d497884",
-    "NormalizedSourceDigest": "d57c3beec9579df54200b24162bb2d90e24e290589010bfc6cd79b6d3830ae85",
+    "NormalizedSourceDigest": "31cfc65af3cc299106e74982529f8f9f14baa65d07d6aef5f520b87b78e0c226",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11492,7 +11492,7 @@
     "TotalVGPRs": 135,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1112,
+      "Instructions": 1124,
       "Wmma": 24,
       "Barriers": 4,
       "ValuIssues": 791,
@@ -11500,7 +11500,7 @@
       "Vopd": 48,
       "Vmem": 42,
       "Lds": 64,
-      "Waits": 26,
+      "Waits": 28,
       "Clauses": 0
     }
   },
@@ -11516,7 +11516,7 @@
     },
     "ExactHash": "ggsol_e070bafaab092404",
     "Symbol": "grouped_mmq_bwd_q2_k_r196608_n4096_k2048_e070bafaab092404",
-    "NormalizedSourceDigest": "fd601098d02680c4eecf9868b3bc18d187b153e1da17bb9e424ce2ab887c42b5",
+    "NormalizedSourceDigest": "6690b5df336524ea392739b8244fc71c3851b64f767106edc7e24ea213284488",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11595,7 +11595,7 @@
     "TotalVGPRs": 206,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1202,
+      "Instructions": 1208,
       "Wmma": 32,
       "Barriers": 2,
       "ValuIssues": 886,
@@ -11603,7 +11603,7 @@
       "Vopd": 64,
       "Vmem": 46,
       "Lds": 64,
-      "Waits": 23,
+      "Waits": 24,
       "Clauses": 0
     }
   },
@@ -11619,7 +11619,7 @@
     },
     "ExactHash": "ggsol_89ee5c4c5d5249c5",
     "Symbol": "grouped_mmq_bwd_q4_k_r16384_n2048_k512_89ee5c4c5d5249c5",
-    "NormalizedSourceDigest": "de7de1c4aa25320c30384a62573fa75c7bb745ebeceb62b4b36a5b634ead823a",
+    "NormalizedSourceDigest": "cb263e90482e81c00ff075e5f275a5f74e742d2ea65df483cca7c028fe2aeb4c",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11698,7 +11698,7 @@
     "TotalVGPRs": 136,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1138,
+      "Instructions": 1150,
       "Wmma": 24,
       "Barriers": 4,
       "ValuIssues": 805,
@@ -11706,7 +11706,7 @@
       "Vopd": 48,
       "Vmem": 46,
       "Lds": 64,
-      "Waits": 26,
+      "Waits": 28,
       "Clauses": 0
     }
   },
@@ -11722,7 +11722,7 @@
     },
     "ExactHash": "ggsol_b24b33690299cf85",
     "Symbol": "grouped_mmq_bwd_q4_k_r65536_n2048_k512_b24b33690299cf85",
-    "NormalizedSourceDigest": "010d04ad3daeee72fb1c441b5150ad52e607fffee8ab7a4611efa123b1db3395",
+    "NormalizedSourceDigest": "c59d5253296bdfa38c5069ebd7269409a24979533b96aeb6520e5bb42ac4c74f",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11801,7 +11801,7 @@
     "TotalVGPRs": 208,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1221,
+      "Instructions": 1227,
       "Wmma": 32,
       "Barriers": 2,
       "ValuIssues": 897,
@@ -11809,7 +11809,7 @@
       "Vopd": 64,
       "Vmem": 50,
       "Lds": 64,
-      "Waits": 23,
+      "Waits": 24,
       "Clauses": 0
     }
   },
@@ -11825,7 +11825,7 @@
     },
     "ExactHash": "ggsol_db7646ffcc59ec0e",
     "Symbol": "grouped_mmq_bwd_q4_k_r262144_n2048_k512_db7646ffcc59ec0e",
-    "NormalizedSourceDigest": "32ed5e5f889ff6408ee0703b284410423757f3536dec67d962a34cf6c699ef13",
+    "NormalizedSourceDigest": "b107801b7f59dc3957b774671a1dfb9cacb2866cf85c83ae4dd3671f2f75faf8",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -11904,7 +11904,7 @@
     "TotalVGPRs": 208,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1221,
+      "Instructions": 1227,
       "Wmma": 32,
       "Barriers": 2,
       "ValuIssues": 897,
@@ -11912,7 +11912,7 @@
       "Vopd": 64,
       "Vmem": 50,
       "Lds": 64,
-      "Waits": 23,
+      "Waits": 24,
       "Clauses": 0
     }
   },
@@ -11928,7 +11928,7 @@
     },
     "ExactHash": "ggsol_ceb92e5ab41abc68",
     "Symbol": "grouped_mmq_bwd_q5_k_r16384_n2048_k512_ceb92e5ab41abc68",
-    "NormalizedSourceDigest": "ef5217c8cb3a9932c89415235d606e391f264791e9e39d502311204923592cb6",
+    "NormalizedSourceDigest": "6a3cfcc79b12f7d05c64dcc27ba301b9240f04539fe8ad14c7703879209126f3",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -12007,7 +12007,7 @@
     "TotalVGPRs": 140,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1180,
+      "Instructions": 1192,
       "Wmma": 24,
       "Barriers": 4,
       "ValuIssues": 845,
@@ -12015,7 +12015,7 @@
       "Vopd": 48,
       "Vmem": 48,
       "Lds": 64,
-      "Waits": 26,
+      "Waits": 28,
       "Clauses": 0
     }
   },
@@ -12031,7 +12031,7 @@
     },
     "ExactHash": "ggsol_a6840535383a70dd",
     "Symbol": "grouped_mmq_bwd_q5_k_r65536_n2048_k512_a6840535383a70dd",
-    "NormalizedSourceDigest": "75ca8cb1b3367e3b8337f80af0b0deacf3a6d285e64869abfd71d4d496534b33",
+    "NormalizedSourceDigest": "55d96ee9ed13ffd72f257cf95d8c2929c1146f642f2a3ed655a0a22bfabc9b34",
     "ABIName": "GroupedBackward",
     "KernargSegmentSize": 56,
     "ABIArguments": [
@@ -12110,7 +12110,7 @@
     "TotalVGPRs": 216,
     "TotalSGPRs": 28,
     "InstructionCounts": {
-      "Instructions": 1258,
+      "Instructions": 1264,
       "Wmma": 32,
       "Barriers": 2,
       "ValuIssues": 932,
@@ -12118,7 +12118,7 @@
       "Vopd": 64,
       "Vmem": 52,
       "Lds": 64,
-      "Waits": 23,
+      "Waits": 24,
       "Clauses": 0
     }
   },

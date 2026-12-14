@@ -114,6 +114,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         self.route = route
         self.enabled = enabled
         self._consumer_label_index = 0
+        self._in_inactive_wave_decode = False
 
     @property
     def _active_m_tiles(self) -> int:
@@ -151,6 +152,41 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         asm.inst(f"s_cselect_b32 s{active}, {m_tiles}, s{active}")
         super().emit_tile(asm)
 
+    def _emit_active_vmem_wait(
+        self,
+        asm: Assembly,
+        *,
+        active_vmcnt: int,
+        inactive_vmcnt: int,
+    ) -> None:
+        if not self.enabled or active_vmcnt == inactive_vmcnt:
+            asm.inst(f"s_waitcnt vmcnt({active_vmcnt})")
+            return
+        inactive = self._consumer_label(f"VmemWaitInactive{active_vmcnt}")
+        done = self._consumer_label(f"VmemWaitDone{active_vmcnt}")
+        asm.inst(f"s_cmp_eq_u32 s{self._active_m_tiles}, 0")
+        asm.inst(f"s_cbranch_scc1 {inactive}")
+        asm.inst(f"s_waitcnt vmcnt({active_vmcnt})")
+        asm.inst(f"s_branch {done}")
+        asm.label(inactive)
+        asm.inst(f"s_waitcnt vmcnt({inactive_vmcnt})")
+        asm.label(done)
+
+    def _emit_first_a_global_reads(self, asm: Assembly) -> None:
+        if not self.enabled:
+            super()._emit_first_a_global_reads(asm)
+            return
+        done = self._consumer_label("InactiveFirstA")
+        asm.inst(f"s_cmp_eq_u32 s{self._active_m_tiles}, 0")
+        asm.inst(f"s_cbranch_scc1 {done}")
+        super()._emit_first_a_global_reads(asm)
+        asm.label(done)
+
+    def _emit_next_a_half(self, asm: Assembly, k_half: int) -> None:
+        if self._in_inactive_wave_decode:
+            return
+        super()._emit_next_a_half(asm, k_half)
+
     def _emit_wmma(self, asm: Assembly, **kwargs) -> None:
         if not self.enabled:
             super()._emit_wmma(asm, **kwargs)
@@ -165,6 +201,7 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
             return
         # Double-buffered B decode runs inside after_pair across all waves.
         # Inactive waves skip WMMA/A loads but must still execute after_pair.
+        # Decode pass 1 labels the re-emission apart from the primary schedule.
         inactive = self._consumer_label("InactiveWaveDecode")
         done = self._consumer_label("InactiveWave")
         asm.inst(f"s_cmp_eq_u32 s{self._active_m_tiles}, 0")
@@ -174,9 +211,13 @@ class GroupedBackwardTileComputeEmitter(BackwardTileComputeEmitter):
         asm.label(inactive)
         geometry = self.state.spec.geometry
         n_tiles = geometry.matrix_instruction[6]
-        for k_tile in range(0, geometry.depth_u, 16):
-            for n_tile in range(0, n_tiles, 2):
-                after_pair(k_tile, n_tile)
+        self._in_inactive_wave_decode = True
+        try:
+            for k_tile in range(0, geometry.depth_u, 16):
+                for n_tile in range(0, n_tiles, 2):
+                    after_pair(k_tile, n_tile, 1)
+        finally:
+            self._in_inactive_wave_decode = False
         asm.label(done)
 
     def _emit_wmma_instruction(
@@ -339,7 +380,18 @@ class GroupedBackwardKernelLowering:
             f"{self.state.spec.compute.geometry.macro_tile0}"
         )
         asm.inst(f"s_cmp_lt_u32 s{route.tile_end}, s{route.route_rows}")
-        asm.inst("s_cbranch_scc1 .LGroupedBackwardRowTile")
+        if self.primary.needs_inter_tile_lds_barrier:
+            asm.inst("s_cbranch_scc0 .LGroupedBackwardRowTileDone")
+            asm.comment(
+                "Retire the previous tile's LDS readers before the next tile "
+                "restages decoded banks."
+            )
+            asm.inst("s_waitcnt lgkmcnt(0)")
+            asm.inst("s_barrier")
+            asm.inst("s_branch .LGroupedBackwardRowTile")
+            asm.label(".LGroupedBackwardRowTileDone")
+        else:
+            asm.inst("s_cbranch_scc1 .LGroupedBackwardRowTile")
 
     def _emit_kernarg_loads(self, asm: Assembly) -> None:
         r = self.primary.registers

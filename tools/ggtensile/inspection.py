@@ -274,8 +274,20 @@ def _expectation_for_instance(instance: KernelInstance) -> _InspectionExpectatio
         state = DerivedGroupedBackwardState.from_problem_spec(problem, spec)
         physical = derive_grouped_backward_physical_plan(state)
         wmmas = _backward_static_wmma_count(state.primary)
-        barriers = _backward_static_barrier_count(state.primary) + int(
-            quant_type in ("IQ2_S", "IQ2_XXS") and physical.primary.lds.codebook_in_lds
+        inter_tile_barrier = int(
+            not spec.ownership.is_row_tasks
+            and (
+                spec.compute.pipeline.decoded_b_pipeline
+                or spec.compute.pipeline.prefetches_next_packed_tile
+            )
+        )
+        barriers = (
+            _backward_static_barrier_count(state.primary)
+            + inter_tile_barrier
+            + int(
+                quant_type in ("IQ2_S", "IQ2_XXS")
+                and physical.primary.lds.codebook_in_lds
+            )
         )
         if state.secondary is not None:
             wmmas += _backward_static_wmma_count(state.secondary)
@@ -330,11 +342,17 @@ def _expectation_for_instance(instance: KernelInstance) -> _InspectionExpectatio
         )
         if policy.split_full_tiles:
             wmmas *= 2
+        inter_tile_barrier = int(
+            not spec.route_ownership.is_row_tasks
+            and policy.dual_lds
+            and policy.pipeline_k
+        )
         barriers = (
             2
             + 2 * (not policy.dual_lds)
             + 2 * policy.split_full_tiles
             + 2 * policy.pipeline_k
+            + inter_tile_barrier
             + int(
                 quant_type in ("IQ2_S", "IQ2_XXS")
                 and physical.ordinary.lds.codebook_in_lds

@@ -78,6 +78,7 @@ Validation uses explicit exceptions (`require()` -> `ValueError`, `SchemaError`,
 | `grouped_mmq_bwd_*.py`, `grouped_mmq_bwd_pair_*.py` | Single and paired grouped backward contracts, staged-lifetime scalar allocation (`grouped_mmq_bwd_physical.py`), hardware-OOB MUBUF SRD tile access, and lowerers |
 | `batched_mmq_fwd_*.py`, `batched_mmq_bwd_*.py` | Batched multi-group Q8_0 contracts, physical plans, and thin ABI wrappers delegating to shared signed-int8 and backward compute emitters |
 | `inspection.py`, `toolchain.py`, `equivalence.py`, `campaign.py`, `cli.py` | Unified ELF/disassembly artifact inspection across all families, `amdclang++`/`llvm-readelf`/`llvm-objdump` wrapper, canonical structural evidence capture, catalog discovery (`load_all_catalogs`, `catalog_instances`), and CLI |
+| `asm_hazards.py` | Static AMDGPU control-flow hazard linter over generated bodies: LDS WAR/RAW and bank/codebook awareness, pending DS operations at `s_barrier`, VMEM/LGKM `s_waitcnt` RAW/WAW, wave-divergent barriers, `s_clause` coverage, and duplicate labels (`lint_assembly`, `lint_instance`, `lint_catalog`, `python -m tools.ggtensile.asm_hazards`) |
 
 Pure specification, validation, and physical-planning modules do not invoke the toolchain, read catalogs, or depend on PyTorch/benchmarking. Lowerers do not import catalogs, model names, or timing reports.
 
@@ -96,7 +97,7 @@ All forward and backward physical plans allocate registers deterministically thr
 - Zero-spill contract: all accepted kernels must assemble with `private_segment_bytes == 0`, `vgpr_spill_count == 0`, `sgpr_spill_count == 0`, no scratch instructions, no function calls, and no dynamic stack.
 - 32-bank LDS analysis: `lds_access_no_block_carry(byte_offsets, access_bytes)` analytically checks whether a wave's LDS accesses avoid bank conflicts.
 
-Resource usage is derived once in the physical plan and enforced identically by validation, `.amdhsa_kernel` metadata emission, and ELF/disassembly inspection (`inspection.py`).
+Resource usage is derived once in the physical plan and enforced identically by validation, `.amdhsa_kernel` metadata emission, and ELF/disassembly inspection (`inspection.py`). Control-flow hazards that cannot be seen in a single kernel's structure - missing LDS retirement between tiles, pending `ds_write` at an `s_barrier`, and load/wait mismatches - are enforced statically over every catalog body by `asm_hazards.py`, and `tests/ggtensile/test_asm_hazards.py` wraps it together with GPU regression cases for the multi-tile routes.
 
 ## Offline search and qualification boundary
 

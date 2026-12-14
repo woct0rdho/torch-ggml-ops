@@ -417,7 +417,7 @@ def test_iq2_xxs_m64_sia5_k_pipeline_identity_and_source() -> None:
     assert "Swap only the active gradient pointer pair" not in source
     loop_ctr = physical.ordinary.registers.loop_counter
     assert source.count("v_wmma_f32_16x16x16_bf16") == 32
-    assert source.count("s_barrier") == 7
+    assert source.count("s_barrier") == 8
     assert source.count(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32") == 2
     assert source.count("s_waitcnt vmcnt(2) lgkmcnt(2)") == 4
     assert source.count("s_waitcnt vmcnt(6) lgkmcnt(2)") == 4
@@ -731,7 +731,7 @@ def test_backward_pair_k_pipeline_identity_and_synchronized_tail() -> None:
     loop_ctr = physical.ordinary.registers.loop_counter
     source = _writer(key, Toolchain.discover()).render()
     assert source.count("v_wmma_f32_16x16x16_bf16") == 64
-    assert source.count("s_barrier") == 7
+    assert source.count("s_barrier") == 8
     assert source.count(f"s_add_u32 s{loop_ctr}, s{loop_ctr}, 32") == 2
     assert source.count("s_waitcnt vmcnt(4) lgkmcnt(0)") == 4
     assert source.count("s_waitcnt vmcnt(14) lgkmcnt(0)") == 4
@@ -761,7 +761,7 @@ def test_backward_pair_sia5_global_codebook_packed_split_routes_8() -> None:
     assert "Stage the IQ2_S codebook once in disjoint LDS" not in source
     assert "global_load_b128" in source
     assert "v_bfi_b32" in source
-    assert source.count("s_barrier") == 6
+    assert source.count("s_barrier") == 7
     input_half = physical.ordinary.registers.input_half
     assert f"s_and_b32 s{input_half}, s3, 7" in source
     assert "s_lshr_b32 s3, s3, 3" in source
@@ -874,7 +874,7 @@ def test_iq2_xxs_m64_sia5_pipeline_build_is_deterministic_and_inspectable(
     assert result.vgpr_spill_count == 0
     assert result.sgpr_spill_count == 0
     assert result.wmma_count == 32
-    assert result.barrier_count == 7
+    assert result.barrier_count == 8
 
 
 def test_iq2_xxs_backward_pair_build_and_inspection(tmp_path) -> None:

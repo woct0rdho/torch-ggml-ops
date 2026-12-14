@@ -33,6 +33,12 @@ from .mmq_bwd_physical import (
 from .mmq_bwd_spec import DerivedBackwardState
 from .schema import require
 
+# Emitted after each WMMA N-tile pair as `(k_tile, n_tile, decode_pass)`.
+# `decode_pass` numbers the emission sites that share one logical pair loop: `0` is the
+# primary schedule and `1` the inactive-wave re-emission, so generated labels stay
+# unique within a single kernel body without mutable closure state.
+AfterWmmaPair = Callable[[int, int, int], None]
+
 
 class BackwardTileComputeEmitter(BackwardQuantLowering):
     """Emit the reusable BF16-WMMA backward tile mechanism."""
@@ -100,6 +106,22 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
     def emit_static_coordinates(self, asm: Assembly) -> None:
         self._emit_static_packed_coordinates(asm)
 
+    @property
+    def needs_inter_tile_lds_barrier(self) -> bool:
+        """Whether `_emit_compute_tile` exits without a trailing LDS retirement barrier."""
+        pipeline = self.state.spec.pipeline
+        return pipeline.decoded_b_pipeline or pipeline.prefetches_next_packed_tile
+
+    def _emit_active_vmem_wait(
+        self,
+        asm: Assembly,
+        *,
+        active_vmcnt: int,
+        inactive_vmcnt: int,
+    ) -> None:
+        del inactive_vmcnt
+        asm.inst(f"s_waitcnt vmcnt({active_vmcnt})")
+
     def emit_tile(self, asm: Assembly) -> None:
         self._emit_accumulator_zero(asm)
         self._emit_compute_tile(asm)
@@ -145,7 +167,9 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                     * self.state.spec.geometry.matrix_instruction[5]
                     * self.state.spec.pipeline.global_read_prefetch
                 )
-                asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+                self._emit_active_vmem_wait(
+                    asm, active_vmcnt=a_load_count, inactive_vmcnt=0
+                )
             self._emit_packed_load_grouping(asm)
             self._emit_quant_decode(asm, label_suffix=self._decode_label_suffix(""))
             if self.state.spec.geometry.num_threads > 128:
@@ -189,7 +213,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             asm.label(self._label("PackedPrimeReadSkip"))
         self._emit_first_a_global_reads(asm)
         self._emit_decoder_wave_guard_begin(asm, self._label("PackedPrimeDecodeSkip"))
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+        self._emit_active_vmem_wait(asm, active_vmcnt=a_load_count, inactive_vmcnt=0)
         self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(asm, label_suffix=self._decode_label_suffix("Initial"))
         if wide_wg:
@@ -207,7 +231,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             self._emit_quant_global_reads(asm, wait_for_reads=False)
             asm.label(self._label("PackedNoPrefetch"))
 
-        self._emit_wmma(asm)
+        self._emit_wmma(asm, a_preawaited=True)
         if geometry.depth_u == 64:
             asm.comment("Preserve current A addresses through the second DepthU half.")
             asm.inst(f"s_cmp_lt_u32 s{r.loop_counter}, {size.n}")
@@ -224,7 +248,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
         self._emit_first_a_global_reads(asm)
         self._emit_decoder_wave_guard_begin(asm, self._label("PackedSteadyDecodeSkip"))
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+        self._emit_active_vmem_wait(asm, active_vmcnt=a_load_count, inactive_vmcnt=0)
         self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(asm, label_suffix=self._decode_label_suffix("Steady"))
         if wide_wg:
@@ -258,7 +282,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             asm.label(self._label("PipePrimeReadSkip"))
         self._emit_first_a_global_reads(asm)
         self._emit_decoder_wave_guard_begin(asm, self._label("PipePrimeDecodeSkip"))
-        asm.inst(f"s_waitcnt vmcnt({a_load_count})")
+        self._emit_active_vmem_wait(asm, active_vmcnt=a_load_count, inactive_vmcnt=0)
         self._emit_packed_load_grouping(asm)
         self._emit_quant_decode(
             asm, label_suffix=self._decode_label_suffix("PipelinePrime")
@@ -290,17 +314,21 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 self._emit_quant_global_reads(asm, wait_for_reads=False)
                 asm.inst(f"s_waitcnt vmcnt({packed_load_count})")
 
-            def after_wmma_pair(k_tile: int, n_tile: int) -> None:
+            def after_wmma_pair(k_tile: int, n_tile: int, decode_pass: int) -> None:
                 pair = (k_tile // 16) * (geometry.matrix_instruction[6] // 2)
                 pair += n_tile // 2
-                skip_decode = self._label(f"PipeDecodeSkip{pair}")
+                pass_token = "" if decode_pass == 0 else f"Pass{decode_pass + 1}"
+                skip_decode = self._label(f"PipeDecodeSkip{pair}{pass_token}")
                 if wide_wg:
                     self._emit_decoder_wave_guard_begin(asm, skip_decode)
                 if pair == 0:
                     asm.inst("s_waitcnt vmcnt(0)")
                     self._emit_packed_load_grouping(asm)
                     self._emit_quant_decode_prepare(
-                        asm, label_suffix=self._decode_label_suffix("PipelineSteady")
+                        asm,
+                        label_suffix=self._decode_label_suffix(
+                            f"PipelineSteady{pass_token}"
+                        ),
                     )
                 self._emit_quant_decode_chunk(asm, pair)
                 if wide_wg:
@@ -312,6 +340,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
             self._emit_wmma(
                 asm,
                 pipeline=True,
+                a_preawaited=True,
                 after_pair=after_wmma_pair,
                 current_a_loop_offset=-geometry.depth_u,
             )
@@ -323,7 +352,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
 
         asm.label(self._label("DecodedBPipelineFinal"))
         asm.inst("s_waitcnt vmcnt(0)")
-        self._emit_wmma(asm, pipeline=True)
+        self._emit_wmma(asm, pipeline=True, a_preawaited=True)
 
     def _emit_next_a_half(self, asm: Assembly, k_half: int) -> None:
         r = self.registers
@@ -419,7 +448,8 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         asm: Assembly,
         *,
         pipeline: bool = False,
-        after_pair: Callable[[int, int], None] | None = None,
+        a_preawaited: bool = False,
+        after_pair: AfterWmmaPair | None = None,
         after_k_half: Callable[[int], None] | None = None,
         current_a_loop_offset: int = 0,
         pending_vmem_by_k_tile: dict[int, int] | None = None,
@@ -558,9 +588,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 )
             )
             wait_for_a = not (
-                (pipeline or self.state.spec.pipeline.prefetches_next_packed_tile)
-                and k_tile < 32
-                and pending_vmem_by_k_tile is None
+                a_preawaited and k_tile < 32 and pending_vmem_by_k_tile is None
             )
             if self.state.spec.pipeline.uses_prefetched_local_read:
                 self._emit_prefetched_wmma_pairs(
@@ -597,10 +625,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                     else:
                         if self.state.spec.pipeline.iteration.uses_prefetch_activation_waits:
                             needs_depth64_a_wait = (
-                                (
-                                    pipeline
-                                    or self.state.spec.pipeline.prefetches_next_packed_tile
-                                )
+                                a_preawaited
                                 and geometry.depth_u == 64
                                 and self.state.spec.pipeline.uses_two_global_reads
                                 and k_tile >= 32
@@ -609,10 +634,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                             if needs_depth64_a_wait:
                                 pending_a = 2 * m_tiles if k_tile % 32 == 0 else 0
                                 asm.inst(f"s_waitcnt vmcnt({pending_a}) lgkmcnt(0)")
-                            elif (
-                                pipeline
-                                or self.state.spec.pipeline.prefetches_next_packed_tile
-                            ) and pending_vmem_by_k_tile is None:
+                            elif a_preawaited and pending_vmem_by_k_tile is None:
                                 asm.inst("s_waitcnt lgkmcnt(0)")
                             elif n_tile == 0:
                                 pending_a = (
@@ -652,7 +674,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                             valu_a_base=valu_a_base,
                         )
                     if after_pair is not None:
-                        after_pair(k_tile, n_tile)
+                        after_pair(k_tile, n_tile, 0)
             if after_k_half is not None:
                 after_k_half(k_tile)
 
@@ -701,7 +723,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
         valu_a_base: int,
         trailing_a_loads: int,
         wait_for_a: bool = True,
-        after_pair: Callable[[int, int], None] | None = None,
+        after_pair: AfterWmmaPair | None = None,
     ) -> None:
         r = self.registers
         m_tiles = self.state.spec.geometry.matrix_instruction[5]
@@ -739,7 +761,7 @@ class BackwardTileComputeEmitter(BackwardQuantLowering):
                 emit_wmma=self._emit_wmma_instruction,
             )
             if after_pair is not None:
-                after_pair(k_tile, n_tile)
+                after_pair(k_tile, n_tile, 0)
 
     def _emit_wmma_pair(
         self,

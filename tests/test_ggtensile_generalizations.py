@@ -47,6 +47,8 @@ def _build_and_run_gpu(
     case: Case,
     *,
     experts: int | None = None,
+    route_sizes: tuple[int, ...] | None = None,
+    repeats: int = 1,
 ) -> tuple[tuple[torch.Tensor, ...], torch.Tensor | tuple[torch.Tensor, ...]]:
     device = torch.device("cuda")
     symbol = instance_name(instance)
@@ -66,10 +68,16 @@ def _build_and_run_gpu(
             w[:experts].contiguous() for w in prepared.packed_weights
         )
         # Keep only route entries with expert index < experts (re-distributing all rows).
-        entries = min(experts, 8)
-        chosen = tuple(range(entries))
-        base, rem = divmod(case.rows, entries)
-        sizes = tuple(base + (i < rem) for i in range(entries))
+        if route_sizes is not None:
+            assert sum(route_sizes) == case.rows
+            entries = len(route_sizes)
+            chosen = tuple(range(entries))
+            sizes = route_sizes
+        else:
+            entries = min(experts, 8)
+            chosen = tuple(range(entries))
+            base, rem = divmod(case.rows, entries)
+            sizes = tuple(base + (i < rem) for i in range(entries))
         indices = torch.tensor(chosen, device=device, dtype=torch.int64).contiguous()
         group_sizes = torch.tensor(sizes, device=device, dtype=torch.int32).contiguous()
         offsets = group_sizes.cumsum(0).to(dtype=torch.int32).contiguous()
@@ -114,7 +122,8 @@ def _build_and_run_gpu(
         )
         outputs = allocate_outputs(case.key, device)
         bound = launcher.prepare_route(prepared.route, stack).bind(outputs)
-        bound()
+        for _ in range(repeats):
+            bound()
         torch.cuda.synchronize()
     return outputs, expected
 
@@ -375,3 +384,148 @@ def test_grouped_backward_pair_swapped_nonprefetch_srd_gpu(tmp_path: Path) -> No
         tmp_path, Operation.GROUPED_PAIR_BWD, inst, case, experts=32
     )
     _assert_matches(outputs, expected, "grouped_pair_bwd-IQ2_XXS-swapped-srd")
+
+
+@pytest.mark.parametrize(
+    ("catalog_file", "quant_type", "rows", "out_f", "in_f", "route_sizes", "family"),
+    (
+        (
+            "mmq_grouped_bwd_pair_iq2_s_catalog.json",
+            "IQ2_S",
+            4096,
+            512,
+            2048,
+            (3395, 19, 128, 37, 256, 13, 191, 57),
+            "qwen",
+        ),
+        (
+            "mmq_grouped_bwd_pair_iq2_xxs_catalog.json",
+            "IQ2_XXS",
+            1024,
+            2048,
+            4096,
+            (603, 17, 64, 191, 29, 120),
+            "deepseek",
+        ),
+    ),
+)
+def test_grouped_backward_pair_pipeline_k_multitile_skewed_gpu(
+    tmp_path: Path,
+    catalog_file: str,
+    quant_type: str,
+    rows: int,
+    out_f: int,
+    in_f: int,
+    route_sizes: tuple[int, ...],
+    family: str,
+) -> None:
+    """Stress inter-tile LDS retirement on PipelineK multi-tile full+tail routes."""
+    cat = load_catalog(_CONFIGS / catalog_file)
+    mapping = _clone_mapping(cat.entries[0].instance)
+    mapping["Problem"]["M"] = rows
+    mapping["Problem"]["PhysicalExpertCount"] = 16
+    mapping["Problem"]["MaxRouteEntries"] = 16
+    inst = parse_instance(mapping)
+    case = Case(
+        ProblemKey(Operation.GROUPED_PAIR_BWD, quant_type, rows, out_f, in_f, 1),
+        (family,),
+    )
+    outputs, expected = _build_and_run_gpu(
+        tmp_path,
+        Operation.GROUPED_PAIR_BWD,
+        inst,
+        case,
+        experts=16,
+        route_sizes=route_sizes,
+        repeats=8,
+    )
+    _assert_matches(
+        outputs, expected, f"grouped_pair_bwd-{quant_type}-skewed-multitile"
+    )
+
+
+@pytest.mark.parametrize(
+    ("label", "n_size", "pipe_patch", "geom_patch"),
+    (
+        (
+            "double-odd-k-wide-wg",
+            96,
+            {
+                "LdsBuffering": "Double",
+                "PrefetchLocalRead": 1,
+                "PrefetchNextPackedWeight": False,
+            },
+            {"WorkGroup": [32, 8, 1], "MIWaveTile": [1, 4]},
+        ),
+        (
+            "prefetch-next-packed-serial",
+            512,
+            {"LdsBuffering": "Single", "PrefetchNextPackedWeight": True},
+            None,
+        ),
+    ),
+)
+def test_grouped_backward_pipelined_multitile_gpu(
+    tmp_path: Path,
+    label: str,
+    n_size: int,
+    pipe_patch: dict[str, object],
+    geom_patch: dict[str, object] | None,
+) -> None:
+    """Stress inter-tile LDS retirement and unique decode labels on GroupedBackward."""
+    cat = load_catalog(_CONFIGS / "mmq_grouped_bwd_q4_k_catalog.json")
+    mapping = _clone_mapping(cat.entries[0].instance)
+    mapping["Problem"]["M"] = 1024
+    mapping["Problem"]["N"] = n_size
+    mapping["Problem"]["PhysicalExpertCount"] = 16
+    mapping["Problem"]["MaxRouteEntries"] = 16
+    mapping["KernelSpec"]["RowTail"] = {"Kind": "Masked"}
+    mapping["KernelSpec"]["Compute"]["Pipeline"].update(pipe_patch)
+    if geom_patch is not None:
+        mapping["KernelSpec"]["Compute"]["Geometry"].update(geom_patch)
+    inst = parse_instance(mapping)
+    case = Case(
+        ProblemKey(Operation.GROUPED_BWD, "Q4_K", 1024, n_size, 512, 1),
+        ("qwen",),
+    )
+    outputs, expected = _build_and_run_gpu(
+        tmp_path,
+        Operation.GROUPED_BWD,
+        inst,
+        case,
+        experts=16,
+        route_sizes=(603, 17, 128, 191, 29, 56),
+        repeats=8,
+    )
+    _assert_matches(outputs, expected, f"grouped_bwd-Q4_K-{label}")
+
+
+def test_grouped_backward_pair_concurrent_with_prefetch_next_packed_gpu(
+    tmp_path: Path,
+) -> None:
+    """Regression test: PipelineK=False with PrefetchNextPackedWeight=True must wait for A."""
+    cat = load_catalog(_CONFIGS / "mmq_grouped_bwd_pair_iq2_xxs_catalog.json")
+    mapping = _clone_mapping(cat.entries[0].instance)
+    mapping["Problem"]["M"] = 256
+    mapping["Problem"]["PhysicalExpertCount"] = 16
+    mapping["Problem"]["MaxRouteEntries"] = 16
+    mapping["KernelSpec"]["Projection"].update(
+        {
+            "DualLds": True,
+            "PipelineK": False,
+            "ReadConcurrency": "Concurrent",
+            "PointerMode": "Direct",
+        }
+    )
+    mapping["KernelSpec"]["Compute"]["Pipeline"]["PrefetchNextPackedWeight"] = True
+    inst = parse_instance(mapping)
+    case = Case(
+        ProblemKey(Operation.GROUPED_PAIR_BWD, "IQ2_XXS", 256, 2048, 4096, 1),
+        ("deepseek",),
+    )
+    outputs, expected = _build_and_run_gpu(
+        tmp_path, Operation.GROUPED_PAIR_BWD, inst, case, experts=16
+    )
+    _assert_matches(
+        outputs, expected, "grouped_pair_bwd-IQ2_XXS-concurrent-prefetch-next-packed"
+    )
