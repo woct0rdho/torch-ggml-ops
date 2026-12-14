@@ -9,7 +9,11 @@ independent:
   guards of the grouped kernels do not turn into phantom reports.
 - the rules (`DuplicateLabelRule`, `ClauseRule`, `DivergentBarrierRule`,
   `LdsRaceRule`, `WaitCounterRule`) are independent checks that return
-  `Finding`s and never mutate the IR.
+  `Finding`s and never mutate the IR. `WaitCounterRule` models the hardware
+  counters themselves: completion order (in-order for VMEM, per-operation for
+  the LGKM domain), saturation at the counter depth, and waits that retire more
+  than the following code consumes (a backward liveness pass proves a value
+  dead).
 - the engine (`forward_flow`, `lint_assembly`) runs a rule set over one body.
 - the drivers (`lint_instance`, `lint_catalog`, `main`) wire the rules to the
   checked-in catalogs and to the command line.
@@ -889,25 +893,96 @@ class _LdsFlow:
         return phase
 
 
-_VMEM_QUEUE_LIMIT = _COUNTER_DEPTH
-_LGKM_QUEUE_LIMIT = _COUNTER_DEPTH
 _WAIT_MAX_STATES_PER_PC = 64
 
 
 class WaitCounterRule:
-    """`s_waitcnt` must retire a load before its destination registers are reused."""
+    """`s_waitcnt` must retire what the next reads need, and nothing older.
+
+    Three counter behaviours drive this rule:
+    - completion is in issue order for the whole VMEM domain, but only for the DS
+      operations of the LGKM domain - a scalar load may return out of order, so
+      a partial `lgkmcnt(N)` proves nothing about it (only `lgkmcnt(0)` does).
+    - both counters saturate at their depth, so a wait whose count is the depth
+      waits for nothing, and once saturated no partial wait can be replayed onto
+      the operations the counter no longer distinguishes.
+    - a wait that retires only values nobody reads before they are redefined
+      stalls the pipeline for nothing.
+    """
 
     def check(self, assembly: Assembly, config: HazardConfig) -> list[Finding]:
         del config
-        return _WaitFlow(assembly).run()
+        return _WaitFlow(assembly, _live_in(assembly)).run()
+
+
+class RedundantWaitRule:
+    """A wait whose counter is already empty has nothing to retire.
+
+    Kept out of the default rule set: a redundant wait is one instruction that
+    passes the scoreboard immediately, not a correctness defect. `TIGHTNESS_RULES`
+    runs it so the known instruction-count debt can be tracked.
+    """
+
+    def check(self, assembly: Assembly, config: HazardConfig) -> list[Finding]:
+        del config
+        return _WaitFlow(assembly, None, report_redundant=True).run()
+
+
+@dataclass(frozen=True)
+class _InFlight:
+    """One issued operation: the registers it writes and whether it retires in order."""
+
+    registers: frozenset[Registers]
+    ordered: bool
+
+
+@dataclass(frozen=True)
+class _Queues:
+    """Operations outstanding on one wait counter, oldest first."""
+
+    entries: tuple[_InFlight, ...] = ()
+    unknown: frozenset[Registers] = frozenset()
+
+    def issue(self, entry: _InFlight) -> "_Queues":
+        if len(self.entries) >= _COUNTER_DEPTH:
+            # The counter saturates at its depth: its bookkeeping cannot distinguish
+            # this operation from the ones it already holds, so nothing short of a
+            # full wait may claim it retired.
+            return _Queues(self.entries, self.unknown | entry.registers)
+        return _Queues((*self.entries, entry), self.unknown)
+
+    def surviving(self, keep: int) -> "_Queues":
+        """The operations still outstanding after `s_waitcnt <domain>(keep)`."""
+        if keep == 0:
+            return _Queues()
+        if self.unknown:
+            return self
+        cut = max(0, len(self.entries) - keep)
+        unordered = tuple(entry for entry in self.entries[:cut] if not entry.ordered)
+        return _Queues(unordered + self.entries[cut:])
+
+    def retired(self, keep: int) -> tuple[_InFlight, ...]:
+        """The operations `s_waitcnt <domain>(keep)` provably completes."""
+        if keep == 0:
+            return self.entries
+        if self.unknown:
+            return ()
+        cut = max(0, len(self.entries) - keep)
+        return tuple(entry for entry in self.entries[:cut] if entry.ordered)
+
+    def pending(self) -> frozenset[Registers]:
+        merged = set(self.unknown)
+        for entry in self.entries:
+            merged |= entry.registers
+        return frozenset(merged)
 
 
 @dataclass(frozen=True)
 class _WaitState:
-    """In-flight VMEM and LGKM operations, oldest first, with their destinations."""
+    """Outstanding VMEM and LGKM operations, plus the scalar predicates of the path."""
 
-    vmem: tuple[frozenset[Registers], ...] = ()
-    lgkm: tuple[frozenset[Registers], ...] = ()
+    vmem: _Queues = _Queues()
+    lgkm: _Queues = _Queues()
     predicates: Predicates = Predicates()
 
     def with_predicates(self, predicates: Predicates) -> "_WaitState":
@@ -917,6 +992,8 @@ class _WaitState:
 @dataclass(frozen=True)
 class _WaitFlow:
     assembly: Assembly
+    live_in: tuple[frozenset[Registers], ...] | None
+    report_redundant: bool = False
 
     def run(self) -> list[Finding]:
         return forward_flow(
@@ -931,16 +1008,58 @@ class _WaitFlow:
         defs, uses = def_use(instruction)
         state = replace(state, predicates=state.predicates.after(instruction, defs))
         if instruction.op == "s_waitcnt":
-            return self._on_wait(instruction, state), []
+            return self._on_wait(pc, instruction, state)
         return self._on_issue(instruction, defs, uses, state)
 
-    @staticmethod
-    def _on_wait(instruction: Instruction, state: _WaitState) -> _WaitState:
-        return replace(
-            state,
-            vmem=_trimmed_to_wait(state.vmem, _VMCNT_RE.search(instruction.args)),
-            lgkm=_trimmed_to_wait(state.lgkm, _LGKMCNT_RE.search(instruction.args)),
+    def _on_wait(
+        self, pc: int, instruction: Instruction, state: _WaitState
+    ) -> tuple[_WaitState, list[Finding]]:
+        findings = self._tightness_findings(pc, instruction, state)
+        vmem_count = _wait_count(instruction, _VMCNT_RE)
+        lgkm_count = _wait_count(instruction, _LGKMCNT_RE)
+        return (
+            replace(
+                state,
+                vmem=(
+                    state.vmem
+                    if vmem_count is None
+                    else state.vmem.surviving(vmem_count)
+                ),
+                lgkm=(
+                    state.lgkm
+                    if lgkm_count is None
+                    else state.lgkm.surviving(lgkm_count)
+                ),
+            ),
+            findings,
         )
+
+    def _tightness_findings(
+        self, pc: int, instruction: Instruction, state: _WaitState
+    ) -> list[Finding]:
+        findings: list[Finding] = []
+        live = None if self.live_in is None else self.live_in[pc]
+        for domain, queue, pattern in (
+            ("vmcnt", state.vmem, _VMCNT_RE),
+            ("lgkmcnt", state.lgkm, _LGKMCNT_RE),
+        ):
+            count = _wait_count(instruction, pattern)
+            if count is None:
+                continue
+            if self.report_redundant and not queue.entries and not queue.unknown:
+                findings.append(_redundant_wait_finding(domain, instruction))
+                continue
+            retired = queue.retired(count)
+            if not retired:
+                continue
+            # Only operations with a register destination can be proven dead. An
+            # LDS store is consumed through memory, which this rule does not model.
+            if any(not entry.registers for entry in retired):
+                continue
+            if live is None or any(entry.registers & live for entry in retired):
+                continue
+            findings.append(_over_wait_finding(domain, instruction, retired))
+        return findings
 
     @staticmethod
     def _on_issue(
@@ -949,8 +1068,8 @@ class _WaitFlow:
         uses: frozenset[Registers],
         state: _WaitState,
     ) -> tuple[_WaitState, list[Finding]]:
-        vmem_pending = _union(state.vmem)
-        lgkm_pending = _union(state.lgkm)
+        vmem_pending = state.vmem.pending()
+        lgkm_pending = state.lgkm.pending()
         findings: list[Finding] = []
         for code, pending, touched in (
             ("VM_RAW", vmem_pending, uses),
@@ -962,6 +1081,45 @@ class _WaitFlow:
             if overlap:
                 findings.append(_overlap_finding(code, instruction, overlap))
         return _enqueue(instruction, defs, state), findings
+
+
+def _live_in(assembly: Assembly) -> tuple[frozenset[Registers], ...]:
+    """Registers read on some path before they are next written, per instruction."""
+    live: list[frozenset[Registers]] = [frozenset()] * len(assembly)
+    changed = True
+    while changed:
+        changed = False
+        for pc in range(len(assembly) - 1, -1, -1):
+            defs, uses = def_use(assembly.at(pc))
+            after: set[Registers] = set()
+            for successor in assembly.cfg_successors(pc):
+                after |= live[successor]
+            reached = frozenset(uses | (after - defs))
+            if reached != live[pc]:
+                live[pc] = reached
+                changed = True
+    return tuple(live)
+
+
+def _redundant_wait_finding(domain: str, instruction: Instruction) -> Finding:
+    return Finding(
+        "REDUNDANT_WAIT_VM" if domain == "vmcnt" else "REDUNDANT_WAIT_LGKM",
+        instruction.line_no,
+        f"{domain} waits on a counter where nothing is outstanding",
+    )
+
+
+def _over_wait_finding(
+    domain: str, instruction: Instruction, retired: tuple[_InFlight, ...]
+) -> Finding:
+    registers = set().union(*(entry.registers for entry in retired))
+    names = ", ".join(f"{kind}{register}" for kind, register in sorted(registers))
+    return Finding(
+        "OVER_WAIT_VM" if domain == "vmcnt" else "OVER_WAIT_LGKM",
+        instruction.line_no,
+        f"{domain} retires {len(retired)} operation(s) whose values nothing "
+        f"reads before their registers are rewritten ({names})",
+    )
 
 
 def _overlap_finding(
@@ -978,28 +1136,19 @@ def _enqueue(
     vmem = state.vmem
     lgkm = state.lgkm
     if is_vmem_load(instruction.op):
-        vmem = (vmem + (defs,))[-_VMEM_QUEUE_LIMIT:]
-    elif is_lds_read(instruction.op) or is_scalar_load(instruction.op):
-        lgkm = (lgkm + (defs,))[-_LGKM_QUEUE_LIMIT:]
+        vmem = vmem.issue(_InFlight(defs, ordered=True))
+    elif is_lds_read(instruction.op):
+        lgkm = lgkm.issue(_InFlight(defs, ordered=True))
     elif is_lds_write(instruction.op):
-        lgkm = (lgkm + (frozenset(),))[-_LGKM_QUEUE_LIMIT:]
+        lgkm = lgkm.issue(_InFlight(frozenset(), ordered=True))
+    elif is_scalar_load(instruction.op):
+        lgkm = lgkm.issue(_InFlight(defs, ordered=False))
     return replace(state, vmem=vmem, lgkm=lgkm)
 
 
-def _union(queue: tuple[frozenset[Registers], ...]) -> frozenset[Registers]:
-    merged: set[Registers] = set()
-    for entry in queue:
-        merged |= entry
-    return frozenset(merged)
-
-
-def _trimmed_to_wait(
-    queue: tuple[frozenset[Registers], ...], match: re.Match[str] | None
-) -> tuple[frozenset[Registers], ...]:
-    if match is None:
-        return queue
-    keep = int(match.group(1))
-    return queue[-keep:] if keep > 0 else ()
+def _wait_count(instruction: Instruction, pattern: re.Pattern[str]) -> int | None:
+    match = pattern.search(instruction.args)
+    return None if match is None else int(match.group(1))
 
 
 DEFAULT_RULES: tuple[Rule, ...] = (
@@ -1009,6 +1158,10 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     LdsRaceRule(),
     WaitCounterRule(),
 )
+# Waits that do nothing cost an instruction, not correctness, so they are tracked
+# separately from the gate above.
+REDUNDANCY_RULES: tuple[Rule, ...] = (RedundantWaitRule(),)
+TIGHTNESS_RULES: tuple[Rule, ...] = (*DEFAULT_RULES, *REDUNDANCY_RULES)
 
 
 def lint_assembly(
@@ -1029,8 +1182,18 @@ def lint_assembly(
     ]
 
 
-def lint_instance(instance: KernelInstance) -> list[Finding]:
+def lint_instance(
+    instance: KernelInstance,
+    *,
+    rules: Sequence[Rule] = DEFAULT_RULES,
+) -> list[Finding]:
     """Lint one kernel instance, deriving the rules' config from its spec."""
+    return _lint_instance_with(instance, rules)
+
+
+def _lint_instance_with(
+    instance: KernelInstance, rules: Sequence[Rule]
+) -> list[Finding]:
     mapping: dict[str, Any] = mapping_for_instance(instance)
     spec: dict[str, Any] = mapping["KernelSpec"]
     compute: dict[str, Any] = spec.get("Compute", spec)
@@ -1042,15 +1205,18 @@ def lint_instance(instance: KernelInstance) -> list[Finding]:
             codebook_lds_offset=codebook_lds_offset(body),
             double_buffered_b=pipeline.get("LdsBuffering") == "Double",
         ),
+        rules=rules,
     )
 
 
 def lint_catalog(
     directory: Path = DEFAULT_CATALOG_DIR,
+    *,
+    rules: Sequence[Rule] = DEFAULT_RULES,
 ) -> dict[str, list[Finding]]:
     """Lint every selected kernel of every catalog in `directory`, by kernel name."""
     return {
-        instance_name(instance): lint_instance(instance)
+        instance_name(instance): _lint_instance_with(instance, rules)
         for instance in catalog_instances(directory)
     }
 
@@ -1064,17 +1230,23 @@ def main() -> None:
         help="kernel bodies to lint. Defaults to every checked-in catalog instance",
     )
     parser.add_argument("--catalog-dir", type=Path, default=DEFAULT_CATALOG_DIR)
+    parser.add_argument(
+        "--tightness",
+        action="store_true",
+        help="also report waits that do nothing (instruction-count debt)",
+    )
     args = parser.parse_args()
+    rules = TIGHTNESS_RULES if args.tightness else DEFAULT_RULES
 
     if args.assembly:
         problems = [
             f"{path}: {finding}"
             for path in args.assembly
-            for finding in lint_assembly(path.read_text(encoding="utf-8"))
+            for finding in lint_assembly(path.read_text(encoding="utf-8"), rules=rules)
         ]
         checked = f"{len(args.assembly)} assembly files"
     else:
-        catalog = lint_catalog(args.catalog_dir)
+        catalog = lint_catalog(args.catalog_dir, rules=rules)
         problems = [
             f"{name}: {finding}"
             for name, findings in catalog.items()

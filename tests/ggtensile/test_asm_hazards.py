@@ -7,8 +7,10 @@ from typing import Any
 import pytest
 
 from tools.ggtensile.asm_hazards import (
+    REDUNDANCY_RULES,
     HazardConfig,
     lint_assembly,
+    lint_catalog,
     lint_instance,
 )
 from tools.ggtensile.campaign import catalog_instances
@@ -298,3 +300,91 @@ def test_linter_reports_injected_waitcnt_and_barrier_hazards() -> None:
 """
     codes = {finding.code for finding in lint_assembly(body)}
     assert {"VM_RAW", "BARRIER_PEND_W", "BARRIER_DIV"} <= codes
+
+
+def test_linter_reports_an_over_wait() -> None:
+    wasted = """\
+  global_load_b128 v[32:35], v10, s[4:5]
+  s_waitcnt vmcnt(0)
+  v_mov_b32 v32, 0
+  s_endpgm
+"""
+    assert [finding.code for finding in lint_assembly(wasted)] == ["OVER_WAIT_VM"]
+
+    consumed = """\
+  global_load_b128 v[32:35], v10, s[4:5]
+  s_waitcnt vmcnt(0)
+  v_wmma_f32_16x16x16_bf16 v[0:7], v[32:39], v[40:47], v[0:7]
+  s_endpgm
+"""
+    assert lint_assembly(consumed) == []
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    ((63, "VM_RAW"), (62, None)),
+)
+def test_linter_treats_a_wait_at_the_counter_depth_as_a_no_op(
+    count: int, expected: str | None
+) -> None:
+    body = "\n".join(
+        [
+            *(f"  global_load_b32 v{index}, v70, s[4:5]" for index in range(63)),
+            f"  s_waitcnt vmcnt({count})",
+            "  v_mov_b32 v100, v0",
+            "  s_endpgm",
+        ]
+    )
+    codes = {finding.code for finding in lint_assembly(body)}
+    assert codes == (set() if expected is None else {expected})
+
+
+def test_linter_reports_a_saturated_counter() -> None:
+    loads = [f"  global_load_b32 v{index}, v70, s[4:5]" for index in range(64)]
+    partial = "\n".join(
+        [*loads, "  s_waitcnt vmcnt(2)", "  v_mov_b32 v100, v0", "  s_endpgm"]
+    )
+    # Past the counter depth the hardware cannot distinguish the older loads, so
+    # a partial wait proves nothing about them.
+    assert [finding.code for finding in lint_assembly(partial)] == ["VM_RAW"]
+
+    full = "\n".join(
+        [*loads, "  s_waitcnt vmcnt(0)", "  v_mov_b32 v100, v0", "  s_endpgm"]
+    )
+    assert lint_assembly(full) == []
+
+
+@pytest.mark.parametrize(
+    ("count", "expected"),
+    ((1, "LGKM_RAW"), (0, None)),
+)
+def test_linter_treats_a_scalar_load_as_out_of_order(
+    count: int, expected: str | None
+) -> None:
+    body = "\n".join(
+        [
+            "  s_load_dword s4, s[0:1], 0",
+            "  ds_read_b32 v10, v0",
+            f"  s_waitcnt lgkmcnt({count})",
+            "  v_mov_b32 v11, s4",
+            "  s_endpgm",
+        ]
+    )
+    codes = {finding.code for finding in lint_assembly(body)}
+    assert codes == (set() if expected is None else {expected})
+
+
+def test_redundant_waits_do_not_grow() -> None:
+    """Waits whose counter is already empty cost an instruction, not correctness.
+
+    Known instruction-count debt: the `s_waitcnt lgkmcnt(0); s_barrier` pairs and
+    the trailing `vmcnt(0)` wait of the staged-decode blocks, where the preceding
+    code drained the counter on that path. Lower these counts when an emitter is
+    cleaned up. Never raise them.
+    """
+    catalog = lint_catalog(rules=REDUNDANCY_RULES)
+    counts: dict[str, int] = {}
+    for findings in catalog.values():
+        for finding in findings:
+            counts[finding.code] = counts.get(finding.code, 0) + 1
+    assert counts == {"REDUNDANT_WAIT_LGKM": 80, "REDUNDANT_WAIT_VM": 33}
